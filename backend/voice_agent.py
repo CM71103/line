@@ -88,6 +88,25 @@ class Unequal(Agent):
                                            client_session_timeout_seconds=180)],
         )
 
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
+        """Before replying, run Unequal's intent layer (rules + names + money/dates, ~3 ms) and hand the result to the
+        model as a hint, so it picks the right tool and device first time and asks when a name is ambiguous."""
+        text = getattr(new_message, "text_content", None) or ""
+        if not text:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=3, headers=HEADERS) as c:
+                u = (await c.post(f"{BACKEND}/api/v1/intent", json={"text": text})).json()
+            hint = "; ".join(f"“{x['text']}” → {x['intent']} via {x['route']}" + (f" on {x['device']}" if x.get("device") else "")
+                             for x in u.get("clauses", []))
+            ask = [p for p in u.get("needs_clarification", [])]
+            note = f"Intent analysis (hint, verify against what the user said): {hint}."
+            if ask:
+                note += f" Needs clarification before acting: {ask}."
+            turn_ctx.add_message(role="system", content=note)
+        except Exception:
+            pass
+
     async def on_enter(self) -> None:
         await self.session.generate_reply(instructions="Greet the user in one short friendly sentence and ask what "
                                                        "they need. Use English with a light Indian touch.")

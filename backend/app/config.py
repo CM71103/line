@@ -75,7 +75,7 @@ class Settings:
     browser_max_steps = _int("BROWSER_MAX_STEPS", 12)
 
     # ---- Concurrency / lifecycle (PRD 3.5) --------------------------------
-    max_active_agents = _int("AGENT_MAX_CONCURRENCY", 6)
+    max_active_agents = _int("AGENT_MAX_CONCURRENCY", 3)   # at most 3 agents run at once; others queue for a slot
     max_browser_workers = _int("BROWSER_MAX_CONCURRENCY", 2)
     task_timeout_s = _int("TASK_TIMEOUT_SECONDS", 600)
     worker_retries = _int("WORKER_RETRIES", 2)

@@ -1,0 +1,197 @@
+"""Intent detection: the first layer every request passes through (typed or spoken, phone or laptop).
+
+Tier 1  rules (<5 ms): code-mixed Telugu/Hindi/English patterns, Latin or native script.
+Tier 2  fast model with a structured answer, only when tier 1 is unsure.
+Plus    multi-intent splitting ("open YouTube and in the background find the weather"), slots from the Indian
+        name / money / date layers, device targeting, and a route per clause:
+          direct tool (instant)  |  ask the user (ambiguous)  |  multi-agent plan (complex).
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from . import indic_itn, names
+from .names import to_latin
+
+Intent = Literal["open_app", "web_search", "background_web", "personal_recall", "whats_due", "remember",
+                 "send_message", "reminder", "device_task", "approve", "decline", "cancel", "smalltalk", "task"]
+
+APPS = {
+    "youtube": "youtube", "yt": "youtube", "whatsapp": "whatsapp", "insta": "instagram", "instagram": "instagram",
+    "spotify": "spotify", "maps": "maps", "google maps": "maps", "gmail": "gmail", "chrome": "chrome",
+    "phonepe": "phonepe", "gpay": "gpay", "google pay": "gpay", "paytm": "paytm", "swiggy": "swiggy",
+    "zomato": "zomato", "uber": "uber", "ola": "ola", "settings": "settings", "camera": "camera", "calendar": "calendar",
+    "play store": "play store", "netflix": "netflix", "hotstar": "hotstar", "jiohotstar": "hotstar", "amazon": "amazon",
+    "flipkart": "flipkart", "linkedin": "linkedin", "twitter": "x", "x": "x",
+    # native-script spellings after transliteration (Telugu యూట్యూబ్ -> yutyub, Hindi यूट्यूब -> yutyuba, ...)
+    "yutyub": "youtube", "yutyuba": "youtube", "vatsap": "whatsapp", "vatsaap": "whatsapp", "whatsaap": "whatsapp",
+    "vhatsaep": "whatsapp", "spotiphai": "spotify", "swigi": "swiggy", "jomato": "zomato",
+}
+ACTION_VERBS = r"\b(check|make|create|prepare|build|research|compare|find|email|mail|send|book|download|upload|summari[sz]e|draft|write|collect|update|schedule)\b"
+DESKTOP_WORDS = r"(on|in) (my )?(pc|laptop|computer|desktop|mac|system)|pc lo|laptop lo|laptop me|laptop pe|pc pe|pc me|computer me|system lo"
+PHONE_WORDS = r"(on|in) (my )?(phone|mobile)|phone lo|mobile lo|phone me|phone pe|mobile me|mobile pe"
+BACKGROUND = r"\b(in the background|background lo|background me|while i|meanwhile|find out and tell me|and get back|report back|check and tell|kanukkoni cheppu|pata karke batao)\b"
+PLAY = r"\b(play|pettu|pet|chalao|chala do|lagao|laga do|start|vey|veyyi|open cheyyi|open chey|kholo|open)\b"
+SEARCH = r"\b(search|find|look up|dhundo|vetuku|vethuku|search cheyyi|google)\b"
+
+RULES: list[tuple[str, str, float]] = [
+    # (intent, pattern, confidence) — first strong match wins per clause; order = priority
+    ("cancel", r"^(stop|cancel|wait|aapu|aapey|aagu|ruko|ruk jao|bas|enough|leave it|vaddule)\b", 0.95),
+    ("decline", r"^(no|nope|don'?t|do not|vaddu|vadhu|nahi|nahin|mat|cancel that|not now)\b", 0.9),
+    ("approve", r"^(yes|yeah|yep|ok(ay)?|sure|go ahead|send it|do it|haan|haa|ha ji|avunu|sare|sari|cheyyi|kar do|approve)\b", 0.9),
+    ("remember", r"\b(remember (that|this)|note (that|this)|gurthu pettuko|gurtupettuko|yaad rakh(na|o)?|save this)\b", 0.92),
+    ("reminder", r"\b(remind me|reminder|gurthu cheyyi|gurtu cheyyi|yaad dila(na|o|ana)|alarm)\b", 0.9),
+    ("personal_recall", r"\b(my|naa|na|mera|meri|mere)\b.{0,30}\b(rent|bill|emi|salary|balance|appointment|flight|pnr|"
+                        r"order|delivery|number|address|birthday)\b", 0.88),
+    ("whats_due", r"\b(what('?s| is) due|what do i have|my (day|schedule|agenda)|ee roju emi|aaj kya hai|today'?s plan|"
+                  r"anything (due|pending)|what needs me|bills? (pending)|mera schedule|naa schedule)\b", 0.9),
+    ("send_message", r"\b(send|mail|email|message|text|whatsapp|tell|inform|pampu|pampinchu|bhejo|bhej do|cheppu|batao)\b"
+                     r".{0,40}\b(to|ki|ku|ko|ke)\b|\b(mail|email|message) (to|cheyyi|karo)\b|"
+                     r"\b(ki|ku|ko|ke|to)\b.{0,50}\b(message|mail|email)\b.{0,15}\b(pampu|pampinchu|bhejo|bhej do|send|cheyyi|karo)\b", 0.8),
+    ("personal_recall", r"\b(my|naa|na|mera|meri|mere)\b.{0,30}\b(rent|bill|emi|salary|balance|appointment|flight|pnr|"
+                        r"order|delivery|number|address|birthday|password)\b|\b(entha|kitna|kab|eppudu|evaru|kaun)\b", 0.75),
+]
+
+
+@dataclass
+class Clause:
+    text: str
+    intent: str
+    confidence: float
+    route: str                       # tool:<name> | plan | ask
+    device: str = ""                 # phone | desktop | ""
+    slots: dict = field(default_factory=dict)
+    tier: str = "rules"
+
+
+class LLMClause(BaseModel):
+    text: str
+    intent: Intent
+    confidence: float = Field(ge=0, le=1)
+    app: str | None = None
+    query: str | None = None
+    device: Literal["phone", "desktop", ""] = ""
+
+
+class LLMIntents(BaseModel):
+    clauses: list[LLMClause]
+
+
+SPLIT = re.compile(r"\s*(?:,\s*)?\b(?:and then|and also|and in the background|then|also|after that|tarvata|taruvata|"
+                   r"aur phir|phir|uske baad|inka|alage)\b\s*|\s*;\s*", re.I)
+
+
+def split_clauses(text: str) -> list[str]:
+    parts = [p.strip(" ,.") for p in SPLIT.split(text) if p and p.strip(" ,.")]
+    # keep "in the background" with the clause it introduces
+    if re.search(r"\band in the background\b", text, re.I) and len(parts) >= 2:
+        parts[-1] = "in the background " + parts[-1]
+    return parts or [text.strip()]
+
+
+def _device(t: str, default: str) -> str:
+    if re.search(DESKTOP_WORDS, t, re.I):
+        return "desktop"
+    if re.search(PHONE_WORDS, t, re.I):
+        return "phone"
+    return default
+
+
+def _app_and_query(t: str) -> tuple[str | None, str | None]:
+    low = t.lower()
+    app = None
+    for k in sorted(APPS, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(k)}\b", low):
+            app = APPS[k]
+            break
+    query = None
+    if app:
+        rest = re.sub(rf"\b({'|'.join(map(re.escape, [k for k, v in APPS.items() if v == app]))})\b", " ", low)
+        rest = re.sub(PLAY + r"|\b(lo|me|pe|on|in|my|the|a|songs?|video|please|can you|could you|for me|ki|ko)\b|"
+                      + DESKTOP_WORDS + "|" + PHONE_WORDS, " ", rest, flags=re.I)
+        rest = re.sub(r"\s+", " ", rest).strip(" ,.?")
+        if rest:
+            query = rest + (" songs" if re.search(r"\bsongs?\b", low) else "")
+    return app, query
+
+
+def classify_clause(text: str, active_device: str = "") -> Clause:
+    t = to_latin(text).lower().strip()
+    device = _device(t, "")
+    bg = bool(re.search(BACKGROUND, t, re.I))
+    app, query = _app_and_query(t)
+
+    if bg:
+        return Clause(text, "background_web", 0.9, "tool:browse_in_background", device or "desktop",
+                      {"task": re.sub(BACKGROUND, "", text, flags=re.I).strip(" ,.")})
+    if len(set(re.findall(ACTION_VERBS, t))) >= 2 and not device:   # several actions -> multi-agent plan
+        return Clause(text, "task", 0.85, "plan", device, {})
+    if device == "desktop" and not app and len(t.split()) > 3:
+        return Clause(text, "device_task", 0.88, "tool:do_on_device", "desktop", {"instruction": text})
+    if app and (re.search(PLAY, t) or query or len(t.split()) <= 3):
+        dev = device or (active_device if active_device in ("phone", "desktop") else "phone")
+        tool = "tool:open_on_phone" if dev == "phone" else "tool:open_on_laptop"
+        return Clause(text, "open_app", 0.92 if (re.search(PLAY, t) or len(t.split()) <= 3) else 0.8, tool, dev,
+                      {"app": app, "query": query})
+    for intent, pat, conf in RULES:
+        if re.search(pat, t, re.I):
+            route = {"cancel": "tool:cancel", "decline": "tool:answer_approval", "approve": "tool:answer_approval",
+                     "remember": "tool:remember", "whats_due": "tool:whats_due", "personal_recall": "tool:ask_memory",
+                     "reminder": "plan", "send_message": "plan"}[intent]
+            return Clause(text, intent, conf, route, device, {})
+    if re.search(r"\b(my|naa|na|mera|meri|mere|nenu|main|mujhe)\b", t) and \
+            re.search(r"^(what|who|when|where|which|how|is|did|do|have)\b|\?$|\b(eppudu|entha|evaru|ekkada|kab|kitna|kaun|kahan)\b", t):
+        return Clause(text, "personal_recall", 0.85, "tool:ask_memory", device, {})   # about *me*: memory, never the web
+    if re.search(SEARCH, t) or re.search(r"^(what|who|when|where|why|how|which)\b.{6,}", t):
+        return Clause(text, "web_search", 0.7, "tool:search_web", device, {"query": text})
+    if re.search(r"^(hi|hello|hey|namaste|namaskaram|thanks|thank you|good (morning|night|evening))\b", t):
+        return Clause(text, "smalltalk", 0.9, "reply", device, {})
+    return Clause(text, "task", 0.5, "plan", device, {})
+
+
+async def understand(text: str, active_device: str = "", use_llm: bool = True) -> dict:
+    t0 = time.perf_counter()
+    clauses = [classify_clause(c, active_device) for c in split_clauses(text)]
+    tier = "rules"
+    if use_llm and any(c.confidence < 0.75 for c in clauses):
+        try:
+            from .llm import llm
+            res = await llm.json(
+                "Split the user's request into clauses and classify each. The user is Indian and may mix Telugu, Hindi "
+                "and English. Intents: open_app (open/play something in an app), web_search, background_web (a web job "
+                "to do in the background and report back), personal_recall (a question about the user's own life), "
+                "whats_due, remember, send_message, reminder, device_task (explicitly on the PC/laptop or phone), "
+                "approve, decline, cancel, smalltalk, task (anything multi-step).",
+                f"User is on: {active_device or 'unknown'}\nRequest: {text}", LLMIntents, tier="fast", max_tokens=700)
+            merged = []
+            for lc in res.clauses:
+                rule = classify_clause(lc.text, active_device)
+                if rule.confidence >= 0.85 and rule.intent == lc.intent:
+                    merged.append(rule)
+                    continue
+                route = {"open_app": "tool:open_on_phone" if (lc.device or active_device) != "desktop" else "tool:open_on_laptop",
+                         "web_search": "tool:search_web", "background_web": "tool:browse_in_background",
+                         "personal_recall": "tool:ask_memory", "whats_due": "tool:whats_due", "remember": "tool:remember",
+                         "device_task": "tool:do_on_device", "approve": "tool:answer_approval",
+                         "decline": "tool:answer_approval", "cancel": "tool:cancel", "smalltalk": "reply"}.get(lc.intent, "plan")
+                merged.append(Clause(lc.text, lc.intent, lc.confidence, route, lc.device or rule.device,
+                                     {"app": lc.app, "query": lc.query} if lc.app else rule.slots, "model"))
+            clauses, tier = merged or clauses, "rules+model"
+        except Exception:
+            pass
+    # slots shared by every clause: people (with ambiguity), money, dates
+    corrected, hits = names.find_names(text)
+    people = [{"heard": h.span, "candidates": h.names, "ambiguous": h.ambiguous} for h in hits]
+    entities = indic_itn.annotate(corrected)
+    needs = [p for p in people if p["ambiguous"]] + entities["needs_clarification"]
+    for c in clauses:
+        if c.route.startswith("tool:") and c.confidence < 0.7:
+            c.route = "plan"
+    return {"text": text, "clauses": [asdict(c) for c in clauses], "people": people, "entities": entities["entities"],
+            "needs_clarification": needs, "tier": tier, "ms": round((time.perf_counter() - t0) * 1000, 1)}

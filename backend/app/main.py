@@ -107,9 +107,28 @@ async def create_task(body: TaskIn, request: Request):
     if device:
         devices.set_active(device)
     sessions.add_turn("user", body.instruction, device)
-    task = supervisor.submit(body.instruction, source=body.source, language=body.language, attachments=body.attachments,
-                             origin_device=device or None)
+    if body.attachments:   # shared content always goes through the planner
+        return supervisor.submit(body.instruction, source=body.source, language=body.language,
+                                 attachments=body.attachments, origin_device=device or None)
+    from . import router
+    out = await router.handle(body.instruction, device=device, source=body.source, language=body.language)
+    if out["plan_task"]:
+        return out["plan_task"]
+    task = router.record_quick_task(body.instruction, out["reply"], out["understood"], device)
+    sessions.add_turn("assistant", out["reply"], device, {"task_id": task["id"]})
     return task
+
+
+class IntentIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    device: str = ""
+
+
+@app.post(f"{API}/intent", dependencies=[Depends(auth)])
+async def detect_intent(body: IntentIn):
+    """Intent layer only (no action): clauses, intents, routes, device, slots, people, money/dates."""
+    from . import devices, intent
+    return await intent.understand(body.text, body.device or devices.active())
 
 
 @app.get(f"{API}/tasks", dependencies=[Depends(auth)])

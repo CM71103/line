@@ -16,3 +16,4 @@ tools/livekit/*.exe
 tools/livekit/*.zip
 .venv-voice/
 desktop/.venv/
+tools/aws/
