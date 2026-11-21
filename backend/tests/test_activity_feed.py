@@ -68,9 +68,9 @@ def test_activity_endpoint_includes_steps_agents_and_pending_approvals():
 def test_feed_items_carry_their_own_logo_and_color():
     s = brands.style("groww")
     assert s["color"] == "#00D09C" and s["logo"] == "/app2/logos/groww.ico"
-    assert brands.style("youtube") == {"color": "#FF0000", "logo": "/app2/logos/youtube.svg"}
+    assert brands.style("youtube") == {"color": "#FF0000", "logo": "/api/v1/logo?brand=youtube"}
     assert brands.style("unequal") == {"color": "#0a0a0a", "logo": None}                  # neutral icon: no file
     steps = brands.activity([{"seq": 1, "type": "mcp.call", "ts": 1.0, "data": {"tool": "open_on_phone", "args": {"app": "spotify"}}}])
-    assert steps[0]["color"] == "#1ED760" and steps[0]["logo"].endswith("spotify.svg")
+    assert steps[0]["color"] == "#1ED760" and steps[0]["logo"].endswith("brand=spotify")
     assert brands.approval_brand("trade.groww.place_order") == "groww" and brands.approval_brand("message.email") == "gmail"
     assert brands.approval_brand("device.welcome_back") is None

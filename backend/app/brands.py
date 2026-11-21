@@ -88,6 +88,8 @@ def style(brand: str) -> dict:
         return {"color": logos.hash_color(n), "logo": f"/api/v1/logo?name={quote(n)}"}
     ext = LOGO_EXT.get(brand, "svg")
     have = (REPO_DIR / "web" / "public" / "logos" / f"{brand}.{ext}").is_file()
+    if have and ext == "svg":                      # the monochrome mark, filled with the brand's own color
+        return {"color": BRAND_COLOR.get(brand, "#0a0a0a"), "logo": f"/api/v1/logo?brand={brand}"}
     return {"color": BRAND_COLOR.get(brand, "#0a0a0a"), "logo": f"/app2/logos/{brand}.{ext}" if have else None}
 
 

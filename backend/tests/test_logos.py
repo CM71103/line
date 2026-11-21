@@ -31,7 +31,7 @@ def test_brand_keys_cover_known_sites_unknown_sites_and_unknown_apps():
     assert brands.step_info("open_on_phone", {"app": "MyFancyApp"})["brand"] == "app:MyFancyApp"       # still gets a tile
     assert brands.style("site:thehindu.com")["logo"] == "/api/v1/logo?domain=thehindu.com"
     assert brands.style("app:MyFancyApp")["logo"] == "/api/v1/logo?name=MyFancyApp"
-    assert brands.style("wikipedia")["logo"] == "/app2/logos/wikipedia.svg" and brands.style("wikipedia")["color"] == "#000000"
+    assert brands.style("wikipedia")["logo"] == "/api/v1/logo?brand=wikipedia" and brands.style("wikipedia")["color"] == "#000000"
 
 
 def test_letter_tile_and_color_are_stable():

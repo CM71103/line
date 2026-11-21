@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import asyncio
 import logging
 from time import perf_counter
@@ -880,13 +881,19 @@ def calendar(days: int = 14):
 
 
 @app.get(f"{API}/logo", dependencies=[Depends(auth)])
-async def logo(domain: str = "", name: str = ""):
+async def logo(domain: str = "", name: str = "", brand: str = ""):
     """An icon for a website (its own favicon, fetched once and cached) or a letter tile for a name. Only sites that
-    appeared in this session's activity are fetched; anything else gets a letter tile."""
+    appeared in this session's activity are fetched; anything else gets a letter tile. `brand` serves a known brand's
+    mark filled with that brand's color."""
     from fastapi.responses import Response
 
-    from . import logos
+    from . import brands, logos
     headers = {"Cache-Control": "public, max-age=86400"}
+    if brand:
+        f = REPO_DIR / "web" / "public" / "logos" / f"{brand}.svg"
+        if re.fullmatch(r"[a-z0-9]+", brand) and f.is_file():
+            svg = f.read_text(encoding="utf-8").replace("<svg ", f'<svg fill="{brands.BRAND_COLOR.get(brand, "#0a0a0a")}" ', 1)
+            return Response(svg, media_type="image/svg+xml", headers=headers)
     d = domain.lower().strip().removeprefix("www.")
     if d and logos.DOMAIN_RE.match(d) and logos.seen_domain(d):
         data, mime = await logos.icon(d)

@@ -36,6 +36,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
   55%  { opacity: .55; box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand, #111) 0%, transparent); }
   100% { opacity: 1;   box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand, #111) 0%, transparent); }
 }
+#used { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+#used .logo { width: 15px; height: 15px; }
 .logo { width: 16px; height: 16px; flex: none; object-fit: contain; }
 .logo.tiny { width: 13px; height: 13px; border-radius: 3px; margin-left: 5px; vertical-align: -2px; }
 .step { display: flex; align-items: center; gap: 9px; padding: 7px 0; font-size: 13px; }
@@ -58,6 +60,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <canvas id="thread" width="156" height="56" aria-hidden="true"></canvas>
   <span id="stepMark" hidden><i class="light running"></i><img class="logo" alt="" hidden></span>
   <div id="status" role="status">Mic muted</div>
+  <span id="used" hidden></span>
   <button type="button" class="icon" id="mic" aria-label="Unmute microphone" aria-pressed="false" title="Unmute microphone (Ctrl+Space)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path id="muteSlash" d="m4 4 16 16"/></svg>
   </button>
@@ -104,9 +107,27 @@ function draw() {
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
+let settleTimer = null;
+function showUsed(rows) {                                // the services behind the message, as small colored logos
+  const box = $("#used");
+  box.replaceChildren();
+  const seen = new Set();
+  for (const r of rows || []) {
+    if (!r.logo || seen.has(r.logo)) continue;
+    seen.add(r.logo);
+    const img = new Image(); img.className = "logo"; img.alt = ""; img.src = logoSrc(r.logo); box.append(img);
+    if (seen.size >= 4) break;
+  }
+  box.hidden = !seen.size;
+}
 function status(text, mood) {
+  clearTimeout(settleTimer);
   $("#status").textContent = text;
   $("#status").title = text;
+  if (mood === "thinking" || mood === "listening") showUsed([]);
+  if (mood === "idle" && text.length > 24) {            // an answer stays a few seconds, then the pill is ready again
+    settleTimer = setTimeout(() => { if (!busy && !playback && !asking) { showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle"); } }, 9000);
+  }
   if (mood) {
     th.mood = mood;
     $("#pill").dataset.mood = mood;
@@ -154,10 +175,14 @@ const jobs = new Map();
 function trackJob(task, id = task.id) {
   if (!id) return;
   jobs.set(id, { ...jobs.get(id), ...task });
+  if (!active.has(task.status)) setTimeout(() => { if (jobs.delete(id)) renderJobs(); }, 20000);   // finished work folds away
   while (jobs.size > 5) {
     const finished = [...jobs].find(([, job]) => !active.has(job.status));
     jobs.delete(finished?.[0] || jobs.keys().next().value);
   }
+  renderJobs();
+}
+function renderJobs() {
   const panel = $("#jobRows");
   panel.replaceChildren();
   for (const job of jobs.values()) {
@@ -253,6 +278,12 @@ async function feedBegin() {
   pollFeed();
 }
 function feedEnd() { feed.on = false; feed.tail = true; pollFeed(); }
+async function usedNow() {                               // after the answer: logos of what was used sit beside it
+  try {
+    const d = await (await api(`/api/v1/session/activity?after=${feed.since ?? 1e12}`)).json();
+    showUsed(feedRows(d));
+  } catch { /* the message alone is fine */ }
+}
 function showAsk(a) {
   asking = a;
   const box = $("#ask");
@@ -492,6 +523,7 @@ async function runTurn(input, spoken) {
 async function showResult(result) {
   const reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
   status(reply || result.status, "idle");
+  void usedNow();
   if (reply && !paused) await speakReply(reply, result.language);
 }
 async function finishTask(id, turn) {
@@ -533,6 +565,7 @@ async function speakReply(text, language) {
   } finally {
     playback = null;
     if (th.mood === "speaking") th.mood = "idle";
+    if (!paused) { clearTimeout(settleTimer); settleTimer = setTimeout(() => { if (!busy && !playback && !asking) { showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle"); } }, 9000); }
   }
 }
 window.pauseLine = () => {
