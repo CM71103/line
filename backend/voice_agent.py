@@ -84,7 +84,7 @@ class SarvamSTT(stt.STT):
         data = rtc.combine_audio_frames(buffer).to_wav_bytes()
         try:
             async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
-                response = await client.post(f"{BACKEND}/api/v1/voice/transcribe", data={"keyterms": "false"},
+                response = await client.post(f"{BACKEND}/api/v1/voice/transcribe", data={"keyterms": "true"},
                                              files={"audio": ("speech.wav", data, "audio/wav")})
                 response.raise_for_status()
                 heard = response.json()

@@ -50,8 +50,13 @@ def configured() -> bool:
     return settings.voice_provider == "sarvam" and bool(settings.sarvam_api_key)
 
 
+# Words this assistant hears all day. STT confuses short ones ("mails" heard as "minutes"), so they always go in as hints.
+ASSISTANT_TERMS = ["mails", "emails", "my last 5 mails", "inbox", "Gmail", "Friday", "Unequal", "YouTube", "MrBeast", "Groww",
+                   "Zomato", "WhatsApp", "calendar", "reminder", "latest video", "world news", "summarize"]
+
+
 def keyterms(limit: int = 50) -> list[str]:
-    terms: list[str] = []
+    terms: list[str] = list(ASSISTANT_TERMS)
     for e in memory.list_entities():
         for n in [e["canonical_name"], *e["aliases"]]:
             n = n.strip()

@@ -412,9 +412,23 @@ window.toggleCall = toggleCall;
 window.muteLine = muteLine;
 $("#mic").onclick = toggleCall;
 
+let talkOver = 0;
 function listen(samples) {
-  if (busy || playback || !stream) return;
+  if (!stream || (busy && !playback)) return;
   const level = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
+  if (playback) {                                        // barge-in: talk over the answer and it stops, then listens to you
+    preroll.push(samples);
+    if (preroll.length > 14) preroll.shift();
+    talkOver = level >= Math.max(0.035, noiseFloor * 6) ? talkOver + FRAME_MS : 0;   // higher bar than normal: its own voice leaks into the mic
+    if (talkOver >= 240) {
+      talkOver = 0;
+      playback.stop();
+      th.mood = "listening";
+      capture = { frames: [...preroll], speech: 240, silence: 0 };
+      status("Listening", "listening");
+    }
+    return;
+  }
   th.target = Math.min(1, level * 4);
   const voiced = level >= Math.max(0.009, noiseFloor * 3);
   if (!capture) {
@@ -583,7 +597,7 @@ function connect() {
     try {
       const tasks = await (await api("/api/v1/tasks?current_session=true&limit=12")).json();
       for (const task of [...tasks].reverse()) {
-        if (task.source === "background" && task.origin_device !== "phone" && !jobs.has(task.id)) trackJob(task);
+        if (task.source === "background" && task.origin_device !== "phone" && !jobs.has(task.id) && active.has(task.status)) trackJob(task);   // only work that is running now
       }
     } catch { /* reconnecting resolves a temporary failure */ }
   };

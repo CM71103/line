@@ -516,7 +516,7 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
     try:
         timeout = 10 if request.headers.get("x-equal-surface") == "line" else 45
         if keyterms is None:
-            keyterms = request.headers.get("x-equal-device") != "desktop"
+            keyterms = True            # hints (contacts + the assistant's own vocabulary) on every surface
         result = await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
                                         language, use_keyterms=keyterms, timeout=timeout)
         trace.update(model=result.get("model"), language=result.get("language_code"), ok=True)
