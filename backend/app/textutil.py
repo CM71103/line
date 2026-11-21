@@ -57,6 +57,18 @@ def speakable(text: str) -> str:
     return t + ("" if not t or t[-1] in ".!?।" else ".")
 
 
+def brief(text: str, limit: int = 320) -> str:
+    """The part worth saying aloud: whole sentences up to `limit` characters (a long answer is read on screen, not lectured)."""
+    if len(text) <= limit:
+        return text
+    out = ""
+    for sentence in re.split(r"(?<=[.!?।])\s+", text):
+        if out and len(out) + len(sentence) + 1 > limit:
+            break
+        out = f"{out} {sentence}".strip()
+    return out[:limit + 80]
+
+
 def plain(text: str) -> str:
     """Strip markdown (bold, italics, headings, backticks) and normalise bullets to '• ', one item per line."""
     if not text:

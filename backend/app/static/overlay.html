@@ -380,6 +380,7 @@ function muteLine() {
 }
 async function toggleCall() {
   if (paused) return;
+  if (micOn && interrupt()) return;                      // Ctrl+Space while it talks: stop talking, keep listening
   if (micOn) { muteLine(); return; }
   const epoch = ++micEpoch;
   micOn = true;
@@ -412,15 +413,28 @@ window.toggleCall = toggleCall;
 window.muteLine = muteLine;
 $("#mic").onclick = toggleCall;
 
-let talkOver = 0;
+let talkOver = 0, echo = 0, playStart = 0;
+function interrupt() {                                   // manual stop: click the message, Esc, or Ctrl+Space
+  if (!playback) return false;
+  playback.stop();
+  th.mood = micOn ? "listening" : "idle";
+  if (micOn) status("Listening", "listening");
+  return true;
+}
+$("#status").addEventListener("click", interrupt);
+addEventListener("keydown", (e) => { if (e.key === "Escape") interrupt(); });
 function listen(samples) {
   if (!stream) return;                                   // keep listening while it works: a new request simply takes over
   const level = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
   if (playback) {                                        // barge-in: talk over the answer and it stops, then listens to you
     preroll.push(samples);
     if (preroll.length > 14) preroll.shift();
-    talkOver = level >= Math.max(0.035, noiseFloor * 6) ? talkOver + FRAME_MS : 0;   // higher bar than normal: its own voice leaks into the mic
-    if (talkOver >= 240) {
+    // Adaptive: learn how loud its own voice leaks into the mic (peak envelope), cut in when you are clearly louder.
+    const warm = performance.now() - playStart < 450;                 // first moments of playback: only learn the leak
+    const loud = !warm && level >= Math.max(0.012, echo * 1.6, noiseFloor * 4);
+    talkOver = loud ? talkOver + FRAME_MS : 0;
+    if (!loud) echo = Math.max(level, echo * 0.97);
+    if (talkOver >= 180) {
       talkOver = 0;
       playback.stop();
       th.mood = "listening";
@@ -564,18 +578,19 @@ async function followTask(id) {
 }
 async function speakReply(text, language) {
   const ctx = audio();
-  const pending = { stop() {} };
+  const pending = { cancelled: false, stop() { this.cancelled = true; } };
   playback = pending;
   try {
     const response = await post("/api/v1/voice/speak", { text: text.slice(0, 2400), language: language || "en-IN" },
       { "X-Equal-Surface": "line" }, 7000);
     const clip = ctx.createBufferSource();
     clip.buffer = await ctx.decodeAudioData(await response.arrayBuffer());
-    if (paused) return;
+    if (paused || pending.cancelled) return;             // interrupted while the audio was being made
     await ctx.resume();
-    if (paused) return;
+    if (paused || pending.cancelled) return;
     clip.connect(ctx.destination);
-    pending.stop = () => clip.stop();
+    pending.stop = () => { pending.cancelled = true; try { clip.stop(); } catch { /* not started */ } };
+    echo = 0; playStart = performance.now();
     status(text, "speaking");
     await new Promise((resolve) => { clip.onended = resolve; clip.start(); });
   } catch (error) {
