@@ -39,6 +39,7 @@ class Settings:
     line_remote_enabled = _bool("LINE_REMOTE_ENABLED", False)
     mem0_url = _env("MEM0_URL").rstrip("/")
     mem0_token = _env("MEM0_TOKEN")
+    calendar_ics_url = _env("CALENDAR_ICS_URL")      # Google Calendar "secret address in iCal format" (a secret)
 
     data_dir = Path(_env("DATA_DIR", str(BACKEND_DIR / "data")))
     db_path = Path(_env("DATABASE_PATH", str(data_dir / "equal_companion.db")))

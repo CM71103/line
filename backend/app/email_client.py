@@ -12,6 +12,7 @@ import mimetypes
 import re
 import smtplib
 import ssl
+import threading
 from datetime import datetime, timedelta
 from email.header import decode_header, make_header
 from email.message import EmailMessage
@@ -108,25 +109,59 @@ def _search_sync(terms: list[str], days: int, limit: int) -> list[dict]:
         return out
 
 
+_session: imaplib.IMAP4_SSL | None = None
+_session_lock = threading.Lock()
+
+
+def _logged_in() -> imaplib.IMAP4_SSL:
+    """A logged-in IMAP session, kept open between calls (the TLS login is most of the time over a hotspot)."""
+    global _session
+    if _session is not None:
+        try:
+            _session.noop()
+            return _session
+        except (imaplib.IMAP4.error, OSError):
+            _session = None
+    m = imaplib.IMAP4_SSL(settings.imap_host, timeout=30)
+    m.login(settings.email_address, settings.email_password)
+    _session = m
+    return m
+
+
 def _latest_sync(n: int) -> list[dict]:
-    """The newest n messages by position: one SELECT and n small fetches (about a second, however big the inbox)."""
-    with imaplib.IMAP4_SSL(settings.imap_host, timeout=30) as m:
-        m.login(settings.email_address, settings.email_password)
+    """The newest n messages by position: one SELECT and ONE fetch, on a reused connection."""
+    with _session_lock:
+        try:
+            return _latest_on(_logged_in(), n)
+        except (imaplib.IMAP4.error, OSError):          # a stale connection: reconnect once
+            global _session
+            _session = None
+            return _latest_on(_logged_in(), n)
+
+
+def _latest_on(m: imaplib.IMAP4_SSL, n: int) -> list[dict]:
+    if True:
         typ, data = m.select("INBOX", readonly=True)
         total = int(data[0]) if typ == "OK" and data and data[0] else 0
+        if not total:
+            return []
+        first = max(total - n + 1, 1)
+        typ, data = m.fetch(f"{first}:{total}", "(BODY.PEEK[]<0.60000>)")     # ONE request for all n (headers + body start)
+        if typ != "OK" or not data:
+            return []
         out = []
-        for i in range(total, max(total - n, 0), -1):
-            typ, data = m.fetch(str(i), "(BODY.PEEK[]<0.60000>)")          # headers + the start of the body is plenty
-            if typ != "OK" or not data or not isinstance(data[0], tuple):
+        for part in data:
+            if not isinstance(part, tuple):
                 continue
-            msg = email.message_from_bytes(data[0][1])
+            seq = part[0].split()[0].decode() if part[0] else ""
+            msg = email.message_from_bytes(part[1])
             try:
                 when = parsedate_to_datetime(msg.get("Date")).isoformat(timespec="minutes")
             except Exception:
                 when = msg.get("Date", "")
-            out.append({"id": str(i), "from": _dec(msg.get("From")), "to": _dec(msg.get("To")),
+            out.append({"id": seq, "from": _dec(msg.get("From")), "to": _dec(msg.get("To")),
                         "subject": _dec(msg.get("Subject")), "date": when, "text": " ".join(_text_of(msg).split())[:1500]})
-        return out
+        return out[::-1]                                                      # newest first
 
 
 async def latest(n: int = 5) -> list[dict]:

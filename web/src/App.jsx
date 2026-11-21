@@ -8,7 +8,7 @@ import You from "./pages/You.jsx";
 import Activity from "./pages/Activity.jsx";
 import Trace from "./pages/Trace.jsx";
 import Evals from "./pages/Evals.jsx";
-import { speak, startRecording, stopSpeaking, transcribe } from "./voice.js";
+import { isSpeaking, speak, startConversation, startRecording, stopSpeaking, transcribe } from "./voice.js";
 
 const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["Trace", "trace"], ["Evals", "evals"]];
 const DEV_ONLY = new Set(["trace", "evals"]);       // developer pages: shown on the PC, hidden in the phone app / on small screens
@@ -84,6 +84,7 @@ export default function App() {
   const endRef = useRef(null);
   const busy = useRef(false);
   const reqId = useRef(0);
+  const convoOn = useRef(false);
   const micOpening = useRef(false);
 
   const [working, setWorking] = useState(false);
@@ -162,11 +163,52 @@ export default function App() {
     }
   };
 
+  // Hands-free: one sentence heard -> transcribe -> send, then straight back to listening.
+  const heard = async (blob) => {
+    setMood("thinking");
+    setStatus("Understanding…");
+    try {
+      const j = await transcribe(blob);
+      if (j.error) throw new Error(j.error);
+      if (j.text) await send(j.text, true, j.language_code);
+    } catch (e) {
+      setStatus("Couldn't hear that — " + e.message);
+    }
+    if (convoOn.current && !busy.current) { setMood("listening"); setStatus("Listening…"); }
+  };
+
   const toggleMic = async () => {
     if (micOpening.current) return;              // the mic works while a request runs; speaking replaces it
+    if (rec?.conversation && isSpeaking()) { stopSpeaking(); return; }     // tap while it talks: just stop talking, keep listening
     stopSpeaking();                              // pressing the mic while it talks interrupts it
     micOpening.current = true;
     try {
+    if (rec?.conversation) {                     // tap again: turn the mic off
+      const stop = rec;
+      setRec(null);
+      convoOn.current = false;
+      await stop();
+      level.current = 0;
+      setMood("idle");
+      setStatus("Mic off");
+      return;
+    }
+    if (!rec && !NATIVE) {                       // browsers: hands-free conversation
+      try {
+        const stop = await startConversation({
+          onLevel: (l) => (level.current = l),
+          onHeard: () => { if (!busy.current) setStatus("Hearing you…"); },
+          onUtterance: heard,
+        });
+        convoOn.current = true;
+        setRec(() => stop);
+        setMood("listening");
+        setStatus("Listening…");
+      } catch {
+        setStatus("Microphone blocked");
+      }
+      return;
+    }
     if (rec) {
       const stop = rec;
       setRec(null);

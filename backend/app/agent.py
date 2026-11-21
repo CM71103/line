@@ -79,6 +79,8 @@ async def tool_specs() -> dict[str, dict]:
         for t in await mcp.list_tools():
             if t.name.startswith("groww_") and not groww.configured():
                 continue                  # a service the user hasn't connected is not offered (shorter list = better choices)
+            if t.name == "summarize_inbox":
+                continue                  # read_inbox + the agent's own summary is faster; the background digest stays for run_task plans
             ann = getattr(t, "annotations", None)
             _specs[t.name] = {"description": (t.description or "")[:1000],
                               "schema": t.input_schema or {"type": "object", "properties": {}},

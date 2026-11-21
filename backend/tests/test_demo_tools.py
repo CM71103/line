@@ -50,3 +50,12 @@ def test_open_site_opens_a_domain(monkeypatch):
     monkeypatch.setattr("webbrowser.open", lambda u: opened.append(u) or True)
     out = json.loads(asyncio.run(tools_ext.open_site("bbc.com", device="desktop")))
     assert out["status"] == "opened" and opened == ["https://bbc.com"]
+
+
+def test_newest_count_reads_last_n_mails():
+    from app.agents.email_agent import newest_count
+    assert newest_count("Can you summarize my last five mails?") == 5
+    assert newest_count("summarize my last 3 emails") == 3
+    assert newest_count("show the latest ten messages") == 10
+    assert newest_count("what did the bank send this week") == 0
+    assert newest_count("last 5 minutes of the video") == 0

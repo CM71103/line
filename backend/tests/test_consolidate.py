@@ -65,4 +65,11 @@ def test_after_call_consolidation():
         assert any("rent" in m["content"].lower() for m in memory.search("rent", 5))
         again = await consolidate.consolidate(sid)                                   # idempotent
         assert again.get("skipped")
+        # a session that never ends keeps becoming memory: only the NEW turns are processed next time
+        import time as _t
+        _t.sleep(0.01)
+        sessions.add_turn("user", "My dentist appointment is on Tuesday at 4 pm", "phone")
+        more = await consolidate.consolidate(sid)
+        assert not more.get("skipped") and more["indexed_turns"] >= 1
+        assert (await consolidate.consolidate(sid)).get("skipped")
     asyncio.run(go())

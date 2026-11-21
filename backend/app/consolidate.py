@@ -149,13 +149,16 @@ async def consolidate(session_id: str, *, force: bool = False) -> dict:
     from .events import bus
     init()
     s = db.get("sessions", "id", session_id)
-    if not s or (s.get("consolidated_at") and not force):
-        return {"skipped": "already done" if s else "no such session"}
-    turns = [t for t in sessions.transcript(session_id, 200) if t["role"] in ("user", "assistant") and t["text"]]
+    if not s:
+        return {"skipped": "no such session"}
+    # Incremental: one long-running session is consolidated in chunks. consolidated_at is the watermark, so only
+    # turns after the last pass are processed (a session that never ends must still become memory).
+    mark = 0 if force else (s.get("consolidated_at") or 0)
+    turns = [t for t in sessions.transcript(session_id, 200) if t["role"] in ("user", "assistant") and t["text"] and t["ts"] > mark]
     users = [t for t in turns if t["role"] == "user"]
-    db.execute("UPDATE sessions SET consolidated_at = ? WHERE id = ?", [db.now(), session_id])   # claim it first
     if not users:
-        return {"skipped": "nothing said"}
+        return {"skipped": "nothing new"}
+    db.execute("UPDATE sessions SET consolidated_at = ? WHERE id = ?", [max(t["ts"] for t in turns), session_id])   # claim these turns first
     convo = "\n".join(f"{t['role']} ({t['device'] or '?'}): {t['text']}" for t in turns)
     device = users[-1]["device"] or ""
     bus.publish("consolidate.started", {"turns": len(turns), "device": device}, actor="memory", session_id=session_id)
@@ -208,7 +211,7 @@ async def scheduler() -> None:
             await asyncio.sleep(SCAN_EVERY_S)
             init()
             cutoff = db.now() - IDLE_S
-            for s in db.query("SELECT id FROM sessions WHERE consolidated_at IS NULL AND last_active < ?", [cutoff]):
+            for s in db.query("SELECT id FROM sessions WHERE last_active < ? AND last_active > COALESCE(consolidated_at, 0)", [cutoff]):
                 try:
                     await consolidate(s["id"])
                 except Exception as e:

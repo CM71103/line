@@ -39,7 +39,7 @@ export default function Today() {
       ) : (
         <section className="hero quiet">
           <h2>{events.length ? "Nothing more today." : "Your day will show up here."}</h2>
-          <p>{events.length ? "Enjoy the free time." : "Events appear after your phone syncs its calendar (Android app → You → Sync now)."}</p>
+          <p>{events.length ? "Enjoy the free time." : "Connect Google Calendar (CALENDAR_ICS_URL in .env), or sync from the Android app (You → Sync now)."}</p>
         </section>
       )}
 

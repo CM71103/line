@@ -330,6 +330,8 @@ $("#message").addEventListener("keydown", (event) => { if (event.key === "Escape
 
 let context, stream, input, sampler, capture, playback, workletReady;
 let busy = false, paused = false, micOn = false, micEpoch = 0, turnNumber = 0;
+let turnTask = null;                                     // the task of the newest request in this bar
+const oldTasks = new Set();                              // tasks of earlier requests: their results never take over the bar
 let preroll = [], noiseFloor = 0.003, onset = 0;
 const FRAME_MS = 30;
 // Mic sensitivity, in the middle: not so low that room noise starts a capture (latency, junk to STT), not so high you must shout.
@@ -370,7 +372,9 @@ function micButton() {
 function muteLine() {
   micOn = false;
   micEpoch++;
+  const unsent = capture;                                // you spoke and muted before the pause was detected: still send it
   capture = null;
+  if (unsent && !paused && unsent.speech >= MIN_SPEECH_MS) setTimeout(() => runTurn(wave(unsent.frames), true), 0);
   preroll = [];
   onset = 0;
   noiseFloor = 0.003;
@@ -512,6 +516,8 @@ $("#keyboardForm").onsubmit = (event) => {
 
 async function runTurn(input, spoken) {
   const turn = ++turnNumber;
+  if (turnTask) oldTasks.add(turnTask);
+  turnTask = null;
   showAnswer("");
   playback?.stop();                                      // a newer request cuts off the old answer
   busy = true;
@@ -536,6 +542,7 @@ async function runTurn(input, spoken) {
     void feedBegin();                                    // live steps for this request, polled while it runs
     const task = await (await post("/api/v1/tasks", { instruction: text, source: spoken ? "voice" : "text", language },
       { "X-Equal-Surface": "line" }, 25000)).json();
+    turnTask = task.id || null;
     if (active.has(task.status) && !jobs.has(task.id)) trackJob(task);
     for (const url of task.desktop_urls || []) {
       if (!(await native()?.open_link(url))) throw new Error("Couldn't open the link on this PC");
@@ -650,6 +657,7 @@ function connect() {
     else if (event.type === "task.status" && (jobs.has(event.task_id) ||
       (event.data.source === "background" && event.data.origin_device !== "phone"))) trackJob(event.data, event.task_id);
     else if (event.type === "agent.progress" && jobs.has(event.task_id)) trackJob(event.data, event.task_id);
+    else if (oldTasks.has(event.task_id)) return;                        // an earlier request finishing: not what you are looking at
     else if (busy || playback || micOn || asking) return;                // keep the main pill available for the mic
     else if (event.type === "plan.created") status(`${(event.data.steps || []).length} agents working…`, "thinking");
     else if (event.type === "task.completed" && event.data.spoken) status(clip(event.data.spoken, 70), "idle");

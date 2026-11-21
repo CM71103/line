@@ -864,9 +864,12 @@ async def agui(body: AguiIn, request: Request):
 
 
 @app.get(f"{API}/calendar", dependencies=[Depends(auth)])
-def calendar(days: int = 14):
-    """Upcoming events from the phone's calendar, as structured items for the agenda view."""
+async def calendar(days: int = 14):
+    """Upcoming events for the agenda view: Google Calendar read live (if CALENDAR_ICS_URL is set) plus whatever the
+    phone synced. Nothing from Google is copied into memory."""
     import re as _re
+
+    from . import gcal
     now = db.now()
     rows = db.query("SELECT id, content, due_at, meta FROM memories WHERE category = 'calendar' AND status = 'active' "
                     "AND invalid_at IS NULL AND due_at BETWEEN ? AND ? ORDER BY due_at LIMIT 100",
@@ -877,7 +880,10 @@ def calendar(days: int = 14):
         title = m.get("title") or (_re.match(r"Calendar: (.+?) on ", r["content"]) or [None, r["content"]])[1]
         out.append({"id": r["id"], "title": title, "start": r["due_at"], "end": (m.get("end") or 0) / 1000 or None,
                     "where": m.get("location") or "", "who": m.get("attendees") or []})
-    return {"events": out}
+    live = await gcal.events(days)
+    seen = {(e["title"].strip().lower(), round(e["start"] / 60)) for e in live}
+    out = [e for e in out if (str(e["title"]).strip().lower(), round(e["start"] / 60)) not in seen]   # same event from both: once
+    return {"events": sorted(live + out, key=lambda e: e["start"]), "source": "google" if gcal.configured() else "phone"}
 
 
 @app.get(f"{API}/logo", dependencies=[Depends(auth)])
