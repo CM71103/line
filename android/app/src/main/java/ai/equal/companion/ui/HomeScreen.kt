@@ -67,6 +67,10 @@ fun HomeScreen(vm: AppViewModel, onOpenTask: (String) -> Unit, onMemory: () -> U
                onMic: () -> Unit) {
     val s by vm.ui.collectAsState()
     val level by vm.level.collectAsState()
+    val mouth by vm.mouth.collectAsState()
+    val speaking by vm.speaking.collectAsState()
+    val celebrate by vm.celebrate.collectAsState()
+    val mood = vm.mood(s, speaking, celebrate)
     var typed by remember { mutableStateOf("") }
     val name = s.config.obj("profile").str("name") ?: "there"
 
@@ -97,14 +101,19 @@ fun HomeScreen(vm: AppViewModel, onOpenTask: (String) -> Unit, onMemory: () -> U
                     style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(22.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    VoiceOrb(s.voice, level, onMic)
+                    Mascot(mood = mood, micLevel = level, mouth = mouth, size = 190.dp,
+                        onTap = { if (s.voice != VoiceState.TRANSCRIBING) onMic() })
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    when (s.voice) {
-                        VoiceState.LISTENING -> "Listening… tap to stop"
-                        VoiceState.TRANSCRIBING -> "Understanding…"
-                        VoiceState.IDLE -> "Tap to speak"
+                    when (mood) {
+                        Mood.LISTENING -> "Listening… tap me to stop"
+                        Mood.THINKING -> if (s.voice == VoiceState.TRANSCRIBING) "Understanding…" else "Working on it…"
+                        Mood.SPEAKING -> "Speaking…"
+                        Mood.NEEDS_YOU -> "I need you for a second"
+                        Mood.HAPPY -> "Done!"
+                        Mood.SAD -> "I can't reach my brain — check Settings"
+                        Mood.IDLE -> "Tap me and speak"
                     },
                     color = C.Muted, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,

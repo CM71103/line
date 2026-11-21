@@ -60,6 +60,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
     val level = recorder.level
+    val mouth = speaker.mouth
+    val speaking = speaker.speaking
+    private val _celebrate = MutableStateFlow(false)
+    val celebrate: StateFlow<Boolean> = _celebrate
+
+    /** What the mascot should feel right now, derived from real state (never decorative). */
+    fun mood(s: UiState, speakingNow: Boolean, celebrating: Boolean): ai.equal.companion.ui.Mood = when {
+        s.pending.isNotEmpty() -> ai.equal.companion.ui.Mood.NEEDS_YOU
+        s.voice == VoiceState.LISTENING -> ai.equal.companion.ui.Mood.LISTENING
+        speakingNow -> ai.equal.companion.ui.Mood.SPEAKING
+        s.voice == VoiceState.TRANSCRIBING ||
+            s.tasks.any { it.str("status") in setOf("CREATED", "PLANNING", "RUNNING", "SYNTHESIZING") } ->
+            ai.equal.companion.ui.Mood.THINKING
+        celebrating -> ai.equal.companion.ui.Mood.HAPPY
+        s.conn == Conn.OFFLINE -> ai.equal.companion.ui.Mood.SAD
+        else -> ai.equal.companion.ui.Mood.IDLE
+    }
 
     private var streamJob: Job? = null
 
@@ -118,6 +135,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "task.created", "task.status" -> viewModelScope.launch { refreshTasks() }
             "task.completed" -> viewModelScope.launch {
                 refreshTasks()
+                launch { _celebrate.value = true; delay(2200); _celebrate.value = false }
                 if (taskId != null && taskId in mine && prefs.speakReplies) {
                     val spoken = data.str("spoken")
                     val lang = (api.get("/api/v1/tasks/$taskId") as JsonObject).str("language") ?: "en-IN"
