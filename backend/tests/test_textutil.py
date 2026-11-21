@@ -15,3 +15,19 @@ def test_plain_text_is_left_alone_and_links_keep_their_words():
     assert plain("See [the report](https://example.com/r) now") == "See the report now"
     assert plain("2 * 3 = 6 and 5*4 = 20") == "2 * 3 = 6 and 5*4 = 20"          # arithmetic is not italics
     assert plain("# Title\n`code`") == "Title\ncode"
+
+
+def test_speakable_removes_what_a_voice_trips_on():
+    from app.textutil import speakable
+    s = speakable('Your 5 most recent emails: • OpenTrain: "Job alert" (Talent Ops) — see https://x.com/a and bbc.com; cost ₹25,000 or 40%.')
+    for bad in ['"', ":", "•", "(", ")", "—", ";", "http", "₹", "%"]:
+        assert bad not in s, (bad, s)
+    assert "bbc dot com" in s and "25,000 rupees" in s and "40 percent" in s
+
+
+def test_speakable_keeps_times_apostrophes_and_indian_scripts():
+    from app.textutil import speakable
+    assert "5:30" in speakable("Your meeting is at 5:30 today")
+    assert "don't" in speakable("I don't know")
+    assert speakable("నమస్కారం, ఎలా ఉన్నారు?") == "నమస్కారం, ఎలా ఉన్నారు?"
+    assert speakable("") == ""

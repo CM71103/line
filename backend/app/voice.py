@@ -187,7 +187,8 @@ async def speak(text: str, language: str | None, *, timeout: float = 45) -> byte
     """Return WAV audio in the language of the supplied text."""
     if not configured():
         raise VoiceUnavailable(f"Voice provider {settings.voice_provider} is not configured")
-    text = text.strip()[:2400]
+    from .textutil import speakable
+    text = (speakable(text.strip()[:2400]) or text.strip())[:2400]     # say it, don't read the punctuation out
     if settings.voice_provider == "openai":
         style = {"instructions": TTS_STYLE} if settings.openai_tts_model not in {"tts-1", "tts-1-hd"} else {}
         try:
