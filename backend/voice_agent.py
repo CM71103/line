@@ -144,7 +144,7 @@ async def log_turn(role: str, text: str, device: str) -> None:
     """Every spoken turn goes into the shared session (phone + laptop are one conversation)."""
     try:
         async with httpx.AsyncClient(timeout=5, headers=HEADERS) as c:
-            await c.post(f"{BACKEND}/api/v1/session/turn", json={"role": role, "text": text, "device": device})
+            await c.post(f"{BACKEND}/api/v1/session/turn", json={"role": role, "text": text, "device": device, "meta": {"surface": "voice"}})
     except Exception:
         pass
 

@@ -275,7 +275,7 @@ async function runTurn(input, spoken) {
     status("Working: " + text, "thinking");
     if (paused) return;
     const task = await (await post("/api/v1/tasks", { instruction: text, source: spoken ? "voice" : "text", language },
-      native()?.open_link ? { "X-Equal-Surface": "line" } : {}, 25000)).json();
+      { "X-Equal-Surface": "line" }, 25000)).json();
     for (const url of task.desktop_urls || []) {
       if (!(await native()?.open_link(url))) throw new Error("Couldn't open the link on this PC");
     }

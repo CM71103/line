@@ -53,7 +53,9 @@ def add_turn(role: str, text: str, device: str = "", meta: dict | None = None, *
             if role == "user" and not s["title"]:
                 db.update("sessions", "id", s["id"], {"title": text[:80]})
     from .events import bus
-    bus.publish("session.turn", {"role": role, "device": device, "text": text[:500]}, actor=role, session_id=s["id"])
+    bus.publish("session.turn", {"role": role, "device": device, "text": text[:500],
+                                 "surface": (meta or {}).get("surface", ""), "seq": row.get("seq")},
+                actor=role, session_id=s["id"])
     # Nothing else happens here on purpose: embedding, extraction and summaries run AFTER the call (consolidate.py).
     return row
 

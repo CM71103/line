@@ -177,7 +177,8 @@ async def create_task(body: TaskIn, request: Request):
     device = request.headers.get("x-equal-device") or ("phone" if "native=1" in (request.headers.get("referer") or "") else "")
     if device:
         devices.set_active(device)
-    user_turn = sessions.add_turn("user", body.instruction, device)
+    surface = request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")   # line | web | phone
+    user_turn = sessions.add_turn("user", body.instruction, device, {"surface": surface, "source": body.source})
     session_id = user_turn["session_id"]
     if body.attachments:   # shared content always goes through the planner
         return supervisor.submit(body.instruction, source=body.source, language=body.language,
@@ -191,7 +192,7 @@ async def create_task(body: TaskIn, request: Request):
     if out["plan_task"]:
         return {**out["plan_task"], **links}
     task = router.record_quick_task(body.instruction, out["reply"], out["understood"], device, session_id=session_id)
-    sessions.add_turn("assistant", out["reply"], device, {"task_id": task["id"]}, session_id=session_id)
+    sessions.add_turn("assistant", out["reply"], device, {"task_id": task["id"], "surface": surface}, session_id=session_id)
     return {**task, **links}
 
 
@@ -568,6 +569,7 @@ class TurnIn(BaseModel):
     role: str
     text: str
     device: str = ""
+    meta: dict = {}
 
 
 @app.post(f"{API}/devices/hello", dependencies=[Depends(auth)])
@@ -710,7 +712,20 @@ def session_turn(body: TurnIn):
     from . import devices, sessions
     if body.device and body.role == "user":
         devices.set_active(body.device)
-    return sessions.add_turn(body.role, body.text, body.device)
+    return sessions.add_turn(body.role, body.text, body.device, body.meta)
+
+
+@app.get(f"{API}/session/turns", dependencies=[Depends(auth)])
+def session_turns(limit: int = 30):
+    """The live conversation (every surface: The Line, web app, phone, voice call), oldest first."""
+    from . import sessions
+    cur = sessions.current(create=False)
+    if not cur:
+        return {"session_id": None, "turns": []}
+    turns = [{"seq": t["seq"], "role": t["role"], "device": t["device"], "text": t["text"], "ts": t["ts"],
+              "surface": (t.get("meta") or {}).get("surface", "")}
+             for t in sessions.transcript(cur["id"], limit) if t["role"] in ("user", "assistant") and t["text"]]
+    return {"session_id": cur["id"], "turns": turns}
 
 
 @app.get(f"{API}/sessions", dependencies=[Depends(auth)])

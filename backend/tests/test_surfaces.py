@@ -1,0 +1,33 @@
+"""One session, many surfaces: turns from The Line, the web app, the phone and a voice call all land in the same
+conversation, tagged with where they came from, and the web app can read them live."""
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_surf_")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import db  # noqa: E402
+
+
+def test_turns_from_every_surface_are_one_conversation():
+    from app.main import app
+    with TestClient(app) as c:
+        h = {"Authorization": f"Bearer {os.getenv('APP_TOKEN', '')}"} if os.getenv("APP_TOKEN") else {}
+        c.post("/api/v1/tasks", json={"instruction": "what's pending", "source": "voice"},
+               headers={**h, "X-Equal-Surface": "line", "X-Equal-Device": "desktop"})
+        c.post("/api/v1/tasks", json={"instruction": "remember that my gym is at 6", "source": "text"},
+               headers={**h, "X-Equal-Surface": "web", "X-Equal-Device": "desktop"})
+        c.post("/api/v1/session/turn", json={"role": "user", "text": "call me later", "device": "phone",
+                                              "meta": {"surface": "voice"}}, headers=h)
+        r = c.get("/api/v1/session/turns", headers=h).json()
+        users = [(t["surface"], t["text"]) for t in r["turns"] if t["role"] == "user"]
+        assert ("line", "what's pending") in users
+        assert ("web", "remember that my gym is at 6") in users
+        assert ("voice", "call me later") in users
+        assert len({t["seq"] for t in r["turns"]}) == len(r["turns"])
+        assert any(t["role"] == "assistant" for t in r["turns"])      # replies are in the same feed
