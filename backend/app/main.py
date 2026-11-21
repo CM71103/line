@@ -129,7 +129,9 @@ class LineVisibility(BaseModel):
 def line_state(request: Request):
     from . import embeddings
     available = (line_local(request) and line.available()) or line_remote()
-    return {"available": available, "visible": available and line.running() and line.visible(),
+    # `visible` is the user's choice (what the switch shows); `running` says whether the bar process is checking in.
+    # Reporting running-and-visible here made the switch flip to "Web app" during a restart while the bar stayed up.
+    return {"available": available, "visible": available and line.visible(), "running": line.running(),
             "locked": embeddings.live()}          # a voice call is in progress: don't move it between surfaces
 
 
