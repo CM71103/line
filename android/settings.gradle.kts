@@ -10,6 +10,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url = uri("https://jitpack.io") }   // LiveKit Android's audioswitch dependency
     }
 }
 rootProject.name = "EqualCompanion"

@@ -90,5 +90,15 @@ def seed(force: bool = False) -> bool:
     return True
 
 
+def clear() -> None:
+    """Remove ALL personal context (demo or real) so memory starts fresh from the user's own phone and mail."""
+    for t in ("profile", "entities", "memories", "memories_fts"):
+        db.execute(f"DELETE FROM {t}")
+
+
 if __name__ == "__main__":
-    print("seeded" if seed(force="--reset" in sys.argv) else "already seeded (use --reset)")
+    if "--clear" in sys.argv:
+        clear()
+        print("cleared: memory is empty and will fill from your phone, mail and calendar")
+    else:
+        print("seeded demo data" if seed(force="--reset" in sys.argv) else "already seeded (use --reset)")

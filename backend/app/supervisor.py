@@ -96,14 +96,15 @@ class Supervisor:
 
     # ---- public API ------------------------------------------------------------
     def submit(self, instruction: str, *, source: str = "text", language: str | None = None,
-               attachments: list[dict] | None = None) -> dict:
+               attachments: list[dict] | None = None, plan: "Plan | None" = None) -> dict:
+        """Start a task. Pass `plan` to skip LLM planning (voice fast paths: one known agent, no waiting)."""
         ts = db.now()
         task = {"id": db.new_id("task"), "instruction": instruction.strip(), "language": language or "en-IN",
                 "source": source, "status": "CREATED", "plan": None, "result": None, "error": None,
                 "created_at": ts, "updated_at": ts}
         db.insert("tasks", task)
         bus.publish("task.created", {"instruction": task["instruction"], "source": source}, task_id=task["id"])
-        self._tasks[task["id"]] = asyncio.create_task(self._run(task, attachments or []))
+        self._tasks[task["id"]] = asyncio.create_task(self._run(task, attachments or [], plan))
         return task
 
     def cancel(self, task_id: str) -> bool:
@@ -126,9 +127,9 @@ class Supervisor:
         if "status" in values:
             bus.publish("task.status", {"status": values["status"]}, task_id=task["id"])
 
-    async def _run(self, task: dict, attachments: list[dict]) -> None:
+    async def _run(self, task: dict, attachments: list[dict], plan: "Plan | None" = None) -> None:
         try:
-            await asyncio.wait_for(self._execute(task, attachments), timeout=settings.task_timeout_s)
+            await asyncio.wait_for(self._execute(task, attachments, plan), timeout=settings.task_timeout_s)
         except asyncio.CancelledError:
             self._cancel_runs(task["id"])
             self._set_task(task, status="CANCELLED", error="Cancelled by user")
@@ -147,13 +148,13 @@ class Supervisor:
                 db.update("agent_runs", "id", r["id"], {"status": "CANCELLED", "finished_at": db.now()})
                 bus.publish("agent.status", {"status": "CANCELLED"}, task_id=task_id, agent_id=r["id"])
 
-    async def _execute(self, task: dict, attachments: list[dict]) -> None:
+    async def _execute(self, task: dict, attachments: list[dict], given_plan: "Plan | None" = None) -> None:
         self._set_task(task, status="PLANNING")
         snapshot = memory.context_snapshot(task["instruction"])
         bus.publish("context.retrieved", {"people": len(snapshot["people"]),
                                           "memories": [m["content"][:120] for m in snapshot["relevant_memories"]]},
                     task_id=task["id"], actor="memory")
-        plan = await self._plan(task, snapshot, attachments)
+        plan = validate_plan(given_plan) if given_plan else await self._plan(task, snapshot, attachments)
         self._set_task(task, plan=plan.model_dump(), language=plan.language)
         bus.publish("plan.created", plan.model_dump(), task_id=task["id"])
 

@@ -26,8 +26,8 @@ STATIC = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.conn()
-    if seed.seed():
-        log.info("Seeded demo personal context")
+    if settings.seed_demo and seed.seed():
+        log.info("Seeded demo personal context (SEED_DEMO=1)")
     # Tasks interrupted by a restart can't resume their coroutines; mark them honestly.
     for t in db.query("SELECT id FROM tasks WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED')"):
         db.update("tasks", "id", t["id"], {"status": "FAILED", "error": "Interrupted by backend restart"})
@@ -45,8 +45,14 @@ async def lifespan(app: FastAPI):
     await browser_runtime.shutdown()
 
 
-app = FastAPI(title="Equal Companion", version="1.0", lifespan=lifespan)
+app = FastAPI(title="Unequal AI", version="1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+try:  # MCP tools (FastMCP) in-process, so they share memory, the supervisor and the phone bridge
+    from .mcp_tools import mcp as _mcp
+    app.mount("/mcp", _mcp.sse_app())
+except Exception as _e:  # backend still works without MCP
+    logging.getLogger("equal").warning("MCP tools not mounted: %s", _e)
 
 
 def auth(request: Request) -> None:
@@ -363,6 +369,21 @@ async def speak(body: SpeakIn):
     except voice.VoiceUnavailable as e:
         raise HTTPException(503, str(e))
     return Response(wav, media_type="audio/wav")
+
+
+@app.get(f"{API}/voice/token", dependencies=[Depends(auth)])
+def voice_token(request: Request):
+    """A fresh LiveKit room + token per call; the voice agent worker joins new rooms automatically."""
+    from livekit import api as lk_api
+    room = f"unequal-{db.new_id('call')}"
+    token = (lk_api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
+             .with_identity(db.new_id("user")).with_name("You")
+             .with_grants(lk_api.VideoGrants(room_join=True, room=room)).to_jwt())
+    url = settings.livekit_public_url
+    if not url:  # same host the page came from, LiveKit port
+        host = request.url.hostname or "127.0.0.1"
+        url = f"ws://{host}:7880" if host not in ("localhost", "127.0.0.1") else settings.livekit_url
+    return {"url": url, "token": token, "room": room}
 
 
 # ---- live stream ----------------------------------------------------------------------

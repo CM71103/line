@@ -1,0 +1,129 @@
+"""Unequal live voice agent (LiveKit Agents worker, self-hosted LiveKit OSS server).
+
+You talk, it talks back in ~1 s, you can interrupt. It acts through Unequal's MCP tools (open on laptop with
+browser-use, open on phone, search with Tavily, ask memory, run multi-agent tasks) and narrates background tasks
+by itself as they progress.
+
+Run (after the backend is up):   .venv/Scripts/python voice_agent.py dev
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+
+import httpx
+from dotenv import load_dotenv
+from livekit.agents import Agent, AgentSession, JobContext, WorkerOptions, cli
+from livekit.agents.llm import mcp
+from livekit.plugins import silero
+
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
+log = logging.getLogger("unequal.voice")
+
+BACKEND = os.getenv("BACKEND_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')}").rstrip("/")
+TOKEN = os.getenv("APP_TOKEN", "").strip()
+HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
+
+INSTRUCTIONS = """You are Unequal, the user's personal AI on a live voice call. The user is Indian and may speak
+Telugu, Hindi or English, often mixed. Reply in the language they used, warm and brief: one or two short spoken
+sentences, no lists, no markdown, never read out links or tool names.
+
+Act, don't explain. Call tools immediately:
+- "open X / play Y / show me Z" on the laptop -> open_on_laptop (say "Opening it." first, it takes a few seconds)
+- anything on their phone ("YouTube lo ... pettu", "open WhatsApp") -> open_on_phone for one step, do_on_phone for several
+- questions about their own life (bills, rent, people, appointments, calls) -> ask_memory first; if it finds nothing, say
+  you don't know yet — never invent personal facts
+- "what's due / what do I have today" -> whats_due
+- general knowledge or news -> search_web
+- bigger jobs (research + documents + email, several steps) -> run_task, then tell them you've started and they'll
+  hear updates; don't wait for it
+- if a name could be several people, ask which one
+Anything that sends, pays or deletes is confirmed by the user on screen; tell them when their OK is needed."""
+
+
+def _llm():
+    from livekit.plugins import openai as lk_openai
+    if os.getenv("OPENAI_API_KEY"):
+        return lk_openai.LLM(model=os.getenv("VOICE_LLM_MODEL", "gpt-4.1-mini"))
+    if os.getenv("COMPAT_API_KEY") and os.getenv("COMPAT_BASE_URL"):
+        return lk_openai.LLM(model=os.getenv("COMPAT_FAST_MODEL") or os.getenv("COMPAT_SMART_MODEL"),
+                             api_key=os.getenv("COMPAT_API_KEY"), base_url=os.getenv("COMPAT_BASE_URL"))
+    from livekit.plugins import aws
+    return aws.LLM(model=os.getenv("VOICE_BEDROCK_MODEL", "anthropic.claude-haiku-5-5"),
+                   region=os.getenv("AWS_REGION", "us-east-1"))
+
+
+def _stt():
+    if os.getenv("SARVAM_API_KEY"):
+        from livekit.plugins import sarvam
+        return sarvam.STT(language="unknown", model=os.getenv("VOICE_STT_MODEL", "saarika:v2.5"))
+    from livekit.plugins import openai as lk_openai
+    return lk_openai.STT()
+
+
+def _tts():
+    if os.getenv("SARVAM_API_KEY"):
+        from livekit.plugins import sarvam
+        return sarvam.TTS(target_language_code=os.getenv("VOICE_TTS_LANGUAGE", "en-IN"),
+                          model=os.getenv("VOICE_TTS_MODEL", "bulbul:v2"),
+                          speaker=os.getenv("VOICE_TTS_SPEAKER", "anushka"))
+    from livekit.plugins import openai as lk_openai
+    return lk_openai.TTS(voice=os.getenv("VOICE_OPENAI_VOICE", "nova"))
+
+
+class Unequal(Agent):
+    def __init__(self) -> None:
+        super().__init__(
+            instructions=INSTRUCTIONS,
+            mcp_servers=[mcp.MCPServerHTTP(url=f"{BACKEND}/mcp/sse", headers=HEADERS, timeout=10,
+                                           client_session_timeout_seconds=180)],
+        )
+
+    async def on_enter(self) -> None:
+        await self.session.generate_reply(instructions="Greet the user in one short friendly sentence and ask what "
+                                                       "they need. Use English with a light Indian touch.")
+
+
+async def narrate(session: AgentSession, started_at: float) -> None:
+    """Speak background-task progress without being asked: approvals needed, and results when done."""
+    said: dict[str, str] = {}
+    async with httpx.AsyncClient(timeout=10, headers=HEADERS) as client:
+        while True:
+            await asyncio.sleep(2.0)
+            try:
+                tasks = (await client.get(f"{BACKEND}/api/v1/tasks?limit=6")).json()
+                pending = (await client.get(f"{BACKEND}/api/v1/approvals?status=pending")).json()
+            except Exception:
+                continue
+            for a in pending:
+                key = "apr:" + a["id"]
+                if key not in said and a.get("created_at", 0) >= started_at:
+                    said[key] = "1"
+                    ask = "Quick question on your screen: " if a.get("kind") == "clarification" else "I need your OK on screen: "
+                    session.say(ask + a.get("title", ""), allow_interruptions=True)
+            for t in tasks:
+                if t.get("source") != "voice" or t.get("created_at", 0) < started_at:
+                    continue
+                prev = said.get(t["id"])
+                if t["status"] in ("COMPLETED", "FAILED", "CANCELLED") and prev != "done":
+                    said[t["id"]] = "done"
+                    text = t.get("spoken") or (f"That didn't work: {t.get('error')}" if t.get("error") else "Done.")
+                    session.say(text, allow_interruptions=True)
+
+
+async def entrypoint(ctx: JobContext) -> None:
+    await ctx.connect()
+    session = AgentSession(stt=_stt(), llm=_llm(), tts=_tts(), vad=silero.VAD.load())
+    await session.start(room=ctx.room, agent=Unequal())
+    import time
+    task = asyncio.create_task(narrate(session, time.time()))
+    ctx.add_shutdown_callback(lambda: task.cancel())
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("LIVEKIT_URL", "ws://127.0.0.1:7880")
+    os.environ.setdefault("LIVEKIT_API_KEY", "devkey")
+    os.environ.setdefault("LIVEKIT_API_SECRET", "secret")
+    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint))

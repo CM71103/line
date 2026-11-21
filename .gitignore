@@ -12,3 +12,6 @@ android/local.properties
 android/.idea/
 *.iml
 .DS_Store
+tools/livekit/*.exe
+tools/livekit/*.zip
+.venv-voice/

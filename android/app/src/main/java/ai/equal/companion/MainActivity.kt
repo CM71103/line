@@ -189,7 +189,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---- live call (LiveKit native) -----------------------------------------------------------------
+    private val liveCall by lazy { ai.equal.companion.voice.LiveCall(this, vm.api, lifecycleScope) }
+
+    private fun startCall() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO); return
+        }
+        liveCall.start(
+            onLevels = { me, agent -> js("window.__native.callLevels($me,$agent)") },
+            onState = { st -> js("window.__native.callState(${JSONObject.quote(st)})") },
+        )
+    }
+
     inner class Bridge {
+        @JavascriptInterface fun hasCall(): Boolean = true
+        @JavascriptInterface fun startCall() = runOnUiThread { this@MainActivity.startCall() }
+        @JavascriptInterface fun endCall() = runOnUiThread { liveCall.stop(); js("window.__native.callState('ended')") }
         @JavascriptInterface fun startListening() = runOnUiThread { this@MainActivity.startListening() }
         @JavascriptInterface fun stopListening() = runOnUiThread { this@MainActivity.stopListening() }
         @JavascriptInterface fun openAccessibility() = startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

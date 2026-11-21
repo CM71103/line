@@ -16,3 +16,6 @@ indic-transliteration>=2.3
 mss>=9.0
 pyautogui>=0.9.54
 pillow>=10.0
+browser-use==1.0.7
+mcp==2.3.0
+livekit-api>=1.0

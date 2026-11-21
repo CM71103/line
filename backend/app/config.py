@@ -83,6 +83,13 @@ class Settings:
 
     telephony_enabled = _bool("TELEPHONY_ENABLED", False)
 
+    # ---- Live voice (self-hosted LiveKit OSS server; dev mode defaults) -------
+    livekit_url = _env("LIVEKIT_URL", "ws://127.0.0.1:7880")
+    livekit_public_url = _env("LIVEKIT_PUBLIC_URL")   # what phones on the LAN use, e.g. ws://192.168.1.20:7880
+    livekit_api_key = _env("LIVEKIT_API_KEY", "devkey")
+    livekit_api_secret = _env("LIVEKIT_API_SECRET", "secret")
+    seed_demo = _bool("SEED_DEMO", False)              # demo people/bills only when explicitly asked for
+
     # ---- Desktop on your phone ---------------------------------------------
     desktop_view = _bool("DESKTOP_VIEW", True)        # stream the laptop screen to the phone (token required)
     desktop_control = _bool("DESKTOP_CONTROL", False)  # allow taps/typing from the phone (off by default)
