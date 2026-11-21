@@ -12,9 +12,10 @@ import os
 from .config import settings
 
 log = logging.getLogger("equal.browser_use")
-_browser = None
+_browsers: dict[bool, object] = {}   # headless? -> Browser (one visible, one headless for background jobs)
 _llm = None
 _lock = asyncio.Lock()
+_headless_sem = asyncio.Semaphore(2)  # background jobs in parallel, bounded
 
 GUARD = ("\n\nRules: never enter passwords, OTPs or card/UPI details; never pay, buy, send messages, delete anything "
          "or submit forms. If the goal needs one of those, stop and say what is needed. Stop as soon as the goal is "
@@ -35,29 +36,45 @@ def _make_llm():
         return None
 
 
-async def _get():
-    global _browser, _llm
+async def _get(headless: bool):
+    global _llm
     async with _lock:
-        if _browser is None:
+        if headless not in _browsers:
             from browser_use import Browser
-            _browser = Browser(headless=settings.browser_headless, keep_alive=True)
+            _browsers[headless] = Browser(headless=headless, keep_alive=True)
         if _llm is None:
             _llm = _make_llm()
-    return _browser, _llm
+    return _browsers[headless], _llm
 
 
-async def run(task: str, max_steps: int = 15) -> str:
+async def run(task: str, max_steps: int = 15, headless: bool = False, on_step=None) -> str:
+    """Visible (default): the user watches it on the laptop. Headless: a background job that reports back."""
     try:
         from browser_use import Agent
     except ImportError as e:
         return f"browser-use isn't installed on this machine ({e})."
-    browser, llm = await _get()
+    browser, llm = await _get(headless or settings.browser_headless)
     if llm is None:
         return "No model is configured for the browser yet — add OPENAI_API_KEY (or another provider) to .env."
-    log.info("browser-use task: %s", task)
+    log.info("browser-use (%s) task: %s", "headless" if headless else "visible", task)
+
+    async def _step_hook(agent):  # report each step to the trace
+        if on_step:
+            try:
+                st = agent.state
+                on_step(getattr(st, "n_steps", None), str(getattr(getattr(st, "last_model_output", None), "next_goal", ""))[:200])
+            except Exception:
+                pass
     try:
         agent = Agent(task=task + GUARD, llm=llm, browser=browser)
-        history = await agent.run(max_steps=max_steps)
+        if headless:
+            async with _headless_sem:
+                history = await agent.run(max_steps=max_steps, on_step_end=_step_hook)
+        else:
+            history = await agent.run(max_steps=max_steps, on_step_end=_step_hook)
+        return history.final_result() or f"Done: {task}"
+    except TypeError:  # older browser-use without on_step_end
+        history = await Agent(task=task + GUARD, llm=llm, browser=browser).run(max_steps=max_steps)
         return history.final_result() or f"Done: {task}"
     except Exception as e:
         log.exception("browser-use failed")

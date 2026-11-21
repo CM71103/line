@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from . import (browser_agent, comms_agent, document_agent, email_agent, memory_agent, phone_agent, reminder_agent,
-               research_agent)
+               research_agent, webjob_agent)
 from .base import Runner
 
 # role -> (runner, description shown to the planner, safe to retry automatically)
@@ -16,6 +16,9 @@ REGISTRY: dict[str, tuple[Runner, str, bool]] = {
                 "navigates, reads and extracts information. Can fill forms; risky clicks need user approval.", False),
     "document": (document_agent.run,
                  "Creates a presentation (.pptx) and written report from other agents' results. Depends on them.", True),
+    "webjob": (webjob_agent.run,
+               "Background web job in a HEADLESS browser (browser-use): logs into nothing, works on public sites while the "
+               "user does other things, and reports back (find, compare, collect, check prices/status).", False),
     "phone": (phone_agent.run,
               "Operates apps on the user's OWN Android phone (YouTube, WhatsApp, Maps, PhonePe, Swiggy, Settings...): "
               "opens apps, searches, reads the screen, taps and types. Use for 'play X on YouTube', 'open Y on my "

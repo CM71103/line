@@ -39,8 +39,13 @@ Act, don't explain. Call tools immediately:
 - general knowledge or news -> search_web
 - bigger jobs (research + documents + email, several steps) -> run_task, then tell them you've started and they'll
   hear updates; don't wait for it
+- "do X in the background / find out and tell me" on the web -> browse_in_background, keep talking meanwhile
+- "do this on my PC / laptop / phone" -> do_on_device; if that device is offline it gets queued and the user approves
+  it when the device is back — tell them that plainly
+- the user may move between phone and laptop: it is ONE conversation; use session_recap if they refer to earlier
 - if a name could be several people, ask which one
-Anything that sends, pays or deletes is confirmed by the user on screen; tell them when their OK is needed."""
+Anything that sends, pays or deletes is confirmed by the user (on screen, or by clearly saying yes — then call
+answer_approval). Tell them when their OK is needed."""
 
 
 def _llm():
@@ -74,9 +79,11 @@ def _tts():
 
 
 class Unequal(Agent):
-    def __init__(self) -> None:
+    def __init__(self, device: str = "") -> None:
+        where = {"phone": "The user is talking from their PHONE right now (maybe on the move; the laptop may be closed).",
+                 "desktop": "The user is talking from their LAPTOP right now."}.get(device, "")
         super().__init__(
-            instructions=INSTRUCTIONS,
+            instructions=INSTRUCTIONS + ("\n\n" + where if where else ""),
             mcp_servers=[mcp.MCPServerHTTP(url=f"{BACKEND}/mcp/sse", headers=HEADERS, timeout=10,
                                            client_session_timeout_seconds=180)],
         )
@@ -113,10 +120,30 @@ async def narrate(session: AgentSession, started_at: float) -> None:
                     session.say(text, allow_interruptions=True)
 
 
+async def log_turn(role: str, text: str, device: str) -> None:
+    """Every spoken turn goes into the shared session (phone + laptop are one conversation)."""
+    try:
+        async with httpx.AsyncClient(timeout=5, headers=HEADERS) as c:
+            await c.post(f"{BACKEND}/api/v1/session/turn", json={"role": role, "text": text, "device": device})
+    except Exception:
+        pass
+
+
 async def entrypoint(ctx: JobContext) -> None:
     await ctx.connect()
+    participant = await ctx.wait_for_participant()
+    device = (participant.attributes or {}).get("device", "")
     session = AgentSession(stt=_stt(), llm=_llm(), tts=_tts(), vad=silero.VAD.load())
-    await session.start(room=ctx.room, agent=Unequal())
+
+    @session.on("conversation_item_added")
+    def _on_item(ev) -> None:
+        item = ev.item
+        text = getattr(item, "text_content", None) or ""
+        role = getattr(item, "role", "")
+        if text and role in ("user", "assistant"):
+            asyncio.create_task(log_turn(role, text, device if role == "user" else ""))
+
+    await session.start(room=ctx.room, agent=Unequal(device))
     import time
     task = asyncio.create_task(narrate(session, time.time()))
     ctx.add_shutdown_callback(lambda: task.cancel())

@@ -48,7 +48,7 @@ button.b.solid { background: var(--ink); color: #fff; border-color: var(--ink); 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const TOKEN = new URLSearchParams(location.search).get("token") || "";
-const H = TOKEN ? { "X-Equal-Token": TOKEN } : {};
+const H = { "X-Equal-Device": "desktop", ...(TOKEN ? { "X-Equal-Token": TOKEN } : {}) };
 const native = () => window.pywebview && window.pywebview.api;
 async function api(path, opt = {}) {
   const r = await fetch(path, { ...opt, headers: { "content-type": "application/json", ...H, ...(opt.headers || {}) } });
@@ -170,7 +170,7 @@ async function startCall() {
   if (!window.LivekitClient) { status("Voice library didn't load (offline?)", "idle"); return; }
   status("Connecting…", "thinking");
   try {
-    const tk = await api("/api/v1/voice/token");
+    const tk = await api("/api/v1/voice/token?device=desktop");
     const LK = window.LivekitClient, room = new LK.Room({ adaptiveStream: true });
     call.room = room;
     room.on(LK.RoomEvent.TrackSubscribed, (track) => { if (track.kind === "audio") { const el = track.attach(); el.style.display = "none"; document.body.appendChild(el); } });

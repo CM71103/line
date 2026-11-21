@@ -71,6 +71,23 @@ class LineApi:
         webbrowser.open(f"{BACKEND}/app" + (f"?token={TOKEN}" if TOKEN else ""))
 
 
+def _presence() -> None:
+    """Tell Unequal the laptop is online (queued tasks for it get offered the moment this starts)."""
+    import json
+    import platform
+    import time
+    import urllib.request
+    body = json.dumps({"device": "desktop", "name": platform.node() or "Laptop"}).encode()
+    while True:
+        try:
+            req = urllib.request.Request(f"{BACKEND}/api/v1/devices/hello", data=body, method="POST",
+                                         headers={"content-type": "application/json", **({"X-Equal-Token": TOKEN} if TOKEN else {})})
+            urllib.request.urlopen(req, timeout=5).read()
+        except Exception:
+            pass
+        time.sleep(20)
+
+
 def _hotkey(win: webview.Window) -> None:
     try:
         import keyboard
@@ -95,6 +112,7 @@ def main() -> None:
     def started() -> None:
         _shape(win, False)
         threading.Thread(target=_hotkey, args=(win,), daemon=True).start()
+        threading.Thread(target=_presence, daemon=True).start()
 
     webview.start(started, gui="edgechromium")
 

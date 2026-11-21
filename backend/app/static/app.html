@@ -107,6 +107,20 @@ h1 { font-family: var(--serif); font-size: 38px; letter-spacing: -.015em; margin
 table { width: 100%; border-collapse: collapse; font-size: 14px; } td, th { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
 .good { color: var(--ink); font-weight: 700; } .bad { color: var(--muted); font-weight: 600; text-decoration: line-through; }
+/* trace */
+.tbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.tstats { display: flex; gap: 18px; flex-wrap: wrap; margin: 6px 0 18px; font-size: 13px; color: var(--muted); }
+.tstats b { color: var(--ink); font-size: 18px; font-family: var(--serif); font-weight: 500; margin-right: 4px; }
+.trow { display: grid; grid-template-columns: 70px 92px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.trow .tm { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 2px; }
+.kind { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 3px 7px; border-radius: 6px; background: var(--surface-2); justify-self: start; }
+.kind.k-voice { background: var(--ink); color: #fff; } .kind.k-tool { box-shadow: inset 0 0 0 1px var(--ink); background: #fff; }
+.trow .what { min-width: 0; } .trow .what .t { font-weight: 600; } .trow .what .d { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.dev { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); margin-left: 6px; font-weight: 500; }
+.ms { font-size: 11px; color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+details.args summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+details.args pre { white-space: pre-wrap; font-size: 12px; background: var(--surface-2); padding: 8px 10px; border-radius: 8px; margin: 6px 0 0; max-height: 220px; overflow: auto; }
+.chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
 /* sheet */
 .scrim { position: fixed; inset: 0; background: rgba(255,255,255,.6); backdrop-filter: blur(6px); display: none; align-items: flex-end; justify-content: center; z-index: 20; }
 .scrim.on { display: flex; animation: fade .2s; }
@@ -143,6 +157,7 @@ textarea.field { min-height: 120px; resize: vertical; }
     <button class="nav" data-v="today"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Today<span class="badge" id="todayBadge" hidden></span></button>
     <button class="nav" data-v="you"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>You</button>
     <button class="nav" data-v="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Activity</button>
+    <button class="nav" data-v="trace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10M4 12h16M4 18h7"/><circle cx="18" cy="6" r="2"/><circle cx="15" cy="18" r="2"/></svg>Trace</button>
     <button class="nav" data-v="evals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Evals</button>
     <div class="foot"><span class="dot" id="conn"></span><span id="connText">Connecting…</span></div>
   </nav>
@@ -192,6 +207,14 @@ textarea.field { min-height: 120px; resize: vertical; }
       <h1>Activity</h1><p class="sub">Every task, every agent, every action — auditable.</p>
       <div class="card"><div id="tasks"></div></div>
     </section>
+    <!-- TRACE -->
+    <section class="view" id="v-trace">
+      <h1>Session trace</h1><p class="sub">Everything Unequal did in this conversation, across phone and laptop: what you said, every tool it called, every agent it spawned, every approval.</p>
+      <div class="tbar"><select class="field" id="tSession" style="max-width:320px;margin:0"></select>
+        <span id="tFilters"></span></div>
+      <div class="tstats" id="tStats"></div>
+      <div class="card"><div id="tRows"></div></div>
+    </section>
     <!-- EVALS -->
     <section class="view" id="v-evals">
       <h1>Evals</h1><p class="sub">Developer view: is it accurate, safe and fast? Same data, measured every build.</p>
@@ -220,7 +243,7 @@ const BASE = qs.get("api") || (location.protocol.startsWith("http") ? "" : "http
 let DEMO = false;
 const ALLOW_DEMO = /*ALLOW_DEMO*/false || new URLSearchParams(location.search).get("demo") === "1";
 function localStore(k, v) { try { if (v === undefined) return localStorage.getItem("unequal." + k); localStorage.setItem("unequal." + k, v); } catch (e) { return null; } }
-const H = () => (TOKEN ? { "X-Equal-Token": TOKEN } : {});
+const H = () => ({ "X-Equal-Device": window.UnequalNative ? "phone" : "desktop", ...(TOKEN ? { "X-Equal-Token": TOKEN } : {}) });
 const withTok = (u) => TOKEN ? u + (u.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN) : u;
 async function api(path, opt = {}) {
   if (DEMO) return demoApi(path, opt);
@@ -514,7 +537,59 @@ function refreshDevice() {
     $("#deviceText").textContent = `Phone hands ${d.hands ? "on" : "off"} · background knowledge every 15 min · notifications ${d.notifications ? "on" : "off"}`;
   } catch (e) { $("#deviceText").textContent = "Native controls available"; }
 }
-function refreshAll() { refreshToday(); refreshYou(); refreshActivity(); refreshEvals(); refreshDevice(); }
+/* ---- trace ---- */
+const TF = [["all", "All"], ["voice", "Conversation"], ["tool", "Tools"], ["agent", "Agents"], ["task", "Tasks"], ["approval", "Approvals"], ["device", "Devices"]];
+let traceFilter = "all", traceSession = null;
+$("#tFilters").innerHTML = TF.map(([k, l]) => `<button class="chip ${k === "all" ? "on" : ""}" data-tf="${k}">${l}</button>`).join(" ");
+$("#tFilters").onclick = (e) => { const b = e.target.closest("[data-tf]"); if (!b) return; traceFilter = b.dataset.tf;
+  document.querySelectorAll("[data-tf]").forEach((x) => x.classList.toggle("on", x === b)); refreshTrace(); };
+$("#tSession").onchange = () => { traceSession = $("#tSession").value; refreshTrace(); };
+const hms = (ts) => new Date(ts * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+function traceRows(tr) {
+  const rows = [], agents = Object.fromEntries((tr.agents || []).map((a) => [a.id, a]));
+  const pendingCalls = {};
+  for (const e of tr.events) {
+    const d = e.data || {}, a = agents[e.agent_id];
+    const push = (kind, cat, title, detail, extra = {}) => rows.push({ ts: e.ts, kind, cat, title, detail, ...extra });
+    switch (e.type) {
+      case "session.turn": push(d.role === "user" ? "You" : "Unequal", "voice", d.text, "", { device: d.device }); break;
+      case "mcp.call": pendingCalls[d.tool] = rows.length; push("Tool", "tool", d.tool, "", { device: d.device, args: d.args }); break;
+      case "mcp.result": { const i = pendingCalls[d.tool]; if (i !== undefined) { rows[i].ms = d.ms; rows[i].result = d.result; rows[i].ok = d.ok; delete pendingCalls[d.tool]; } break; }
+      case "task.created": push("Task", "task", "New task: " + (d.instruction || ""), d.source ? "from " + d.source : ""); break;
+      case "task.queued": push("Queued", "device", "Waiting for your " + d.target_device + ": " + d.instruction, "asked from " + (d.origin_device || "?")); break;
+      case "plan.created": push("Plan", "task", (d.steps || []).length + " agents planned", (d.steps || []).map((s) => s.agent + ": " + s.title).join(" · ")); break;
+      case "agent.created": push("Spawn", "agent", "Spawned " + (d.role || "") + " agent — " + (d.title || ""), d.depends_on && d.depends_on.length ? "waits for " + d.depends_on.join(", ") : "runs in parallel"); break;
+      case "agent.status": if (["COMPLETED", "FAILED", "SKIPPED", "CANCELLED"].includes(d.status) && a) push("Agent", "agent", a.title + " — " + d.status.toLowerCase(), d.summary || d.error || ""); break;
+      case "tool.call": push("Step", "agent", (a ? a.title + " · " : "") + d.tool, d.output || "", { args: { input: d.input }, ms: d.duration_ms }); break;
+      case "approval.requested": push("Ask", "approval", d.title, d.target || "", { args: d.payload }); break;
+      case "approval.decided": push("Answer", "approval", d.approved ? "Approved" : "Declined", d.note || (d.choice ? "chose " + d.choice : "")); break;
+      case "device.online": push("Device", "device", (d.device || "device") + " came online", d.name || ""); break;
+      case "security.quarantined": push("Blocked", "approval", "Blocked a suspicious message", d.reason || ""); break;
+      case "security.blocked": push("Blocked", "approval", "Policy blocked " + d.action, (d.denied || []).join(", ")); break;
+      case "task.completed": push("Done", "task", d.spoken || "Task finished", ""); break;
+    }
+  }
+  return rows;
+}
+async function refreshTrace() {
+  let list;
+  try { list = await api("/api/v1/sessions"); } catch (e) { return; }
+  if (!traceSession) traceSession = list.current || (list.sessions[0] || {}).id;
+  $("#tSession").innerHTML = list.sessions.map((x) => `<option value="${x.id}" ${x.id === traceSession ? "selected" : ""}>${esc((x.title || "Session") + " · " + new Date(x.started_at * 1000).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</option>`).join("");
+  if (!traceSession) { $("#tRows").innerHTML = `<div class="empty">No session yet. Talk to Unequal and it shows up here.</div>`; return; }
+  let tr; try { tr = await api(`/api/v1/sessions/${traceSession}/trace`); } catch (e) { return; }
+  const rows = traceRows(tr), count = (c) => rows.filter((r) => r.cat === c).length;
+  $("#tStats").innerHTML = `<span><b>${count("voice")}</b>turns</span><span><b>${count("tool")}</b>tool calls</span><span><b>${(tr.agents || []).length}</b>agents spawned</span>`
+    + `<span><b>${(tr.tasks || []).length}</b>tasks</span><span><b>${count("approval")}</b>approvals & blocks</span><span>devices: ${esc((tr.session.devices || []).join(", ") || "—")}</span>`;
+  const shown = rows.filter((r) => traceFilter === "all" || r.cat === traceFilter);
+  $("#tRows").innerHTML = shown.map((r) => `<div class="trow"><div class="tm">${hms(r.ts)}</div>
+      <div class="kind ${r.cat === "voice" ? "k-voice" : r.cat === "tool" ? "k-tool" : ""}">${esc(r.kind)}</div>
+      <div class="what"><div class="t">${esc(r.title)}${r.device ? `<span class="dev">${esc(r.device)}</span>` : ""}${r.ms != null ? `<span class="ms">${r.ms} ms</span>` : ""}${r.ok === false ? ' <span class="ms">failed</span>' : ""}</div>
+      ${r.detail ? `<div class="d">${esc(r.detail)}</div>` : ""}
+      ${r.args || r.result ? `<details class="args"><summary>details</summary><pre>${esc(JSON.stringify({ args: r.args, result: r.result }, null, 1))}</pre></details>` : ""}</div></div>`).join("")
+    || `<div class="empty">Nothing in this filter yet.</div>`;
+}
+function refreshAll() { refreshTrace(); refreshToday(); refreshYou(); refreshActivity(); refreshEvals(); refreshDevice(); }
 
 /* ================= live call (LiveKit, self-hosted) ================= */
 const call = { room: null, timer: null, agentLevel: 0 };
@@ -522,7 +597,7 @@ function canCall() { return !DEMO && !NATIVE && window.LivekitClient && navigato
 async function startCall() {
   setMood("thinking", "Connecting…");
   let tk;
-  try { tk = await api("/api/v1/voice/token"); } catch (e) { setMood("idle", "Couldn't start a call: " + e.message); return; }
+  try { tk = await api("/api/v1/voice/token?device=desktop"); } catch (e) { setMood("idle", "Couldn't start a call: " + e.message); return; }
   const LK = window.LivekitClient, room = new LK.Room({ adaptiveStream: true, dynacast: true });
   call.room = room;
   room.on(LK.RoomEvent.TrackSubscribed, (track) => {
@@ -600,6 +675,7 @@ function stream() {
     if (e.type === "browser.screenshot") frames[e.agent_id] = e.data.url;
     if (e.type === "approval.requested") checkApprovals();
     if (e.type === "security.quarantined" || e.type === "memory.proposed") refreshToday();
+    if (e.type !== "ping" && $("#v-trace").classList.contains("on")) { clearTimeout(stream._tr); stream._tr = setTimeout(refreshTrace, 300); }
     if (e.task_id && e.task_id === currentTask && e.type !== "ping") { clearTimeout(stream._t); stream._t = setTimeout(() => pollTask(currentTask), 120); } };
   ws.onclose = () => setTimeout(stream, 2500);
 }

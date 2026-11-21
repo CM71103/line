@@ -27,7 +27,7 @@ from .llm import LLMUnavailable, llm
 
 log = logging.getLogger("equal.supervisor")
 
-Role = Literal["memory", "research", "browser", "phone", "document", "email", "comms", "reminder"]
+Role = Literal["memory", "research", "browser", "webjob", "phone", "document", "email", "comms", "reminder"]
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "SKIPPED"}
 
 
@@ -96,12 +96,15 @@ class Supervisor:
 
     # ---- public API ------------------------------------------------------------
     def submit(self, instruction: str, *, source: str = "text", language: str | None = None,
-               attachments: list[dict] | None = None, plan: "Plan | None" = None) -> dict:
+               attachments: list[dict] | None = None, plan: "Plan | None" = None, session_id: str | None = None,
+               origin_device: str | None = None, target_device: str | None = None) -> dict:
         """Start a task. Pass `plan` to skip LLM planning (voice fast paths: one known agent, no waiting)."""
+        from . import devices, sessions
         ts = db.now()
         task = {"id": db.new_id("task"), "instruction": instruction.strip(), "language": language or "en-IN",
                 "source": source, "status": "CREATED", "plan": None, "result": None, "error": None,
-                "created_at": ts, "updated_at": ts}
+                "created_at": ts, "updated_at": ts, "session_id": session_id or sessions.current_id(),
+                "origin_device": origin_device or devices.active() or None, "target_device": target_device}
         db.insert("tasks", task)
         bus.publish("task.created", {"instruction": task["instruction"], "source": source}, task_id=task["id"])
         self._tasks[task["id"]] = asyncio.create_task(self._run(task, attachments or [], plan))
@@ -176,6 +179,9 @@ class Supervisor:
         self._set_task(task, status=status, result=result,
                        error=None if status == "COMPLETED" else "All workers failed")
         bus.publish("task.completed", result, task_id=task["id"])
+        if task.get("source") not in ("voice",) and result.get("spoken"):
+            from . import sessions
+            sessions.add_turn("assistant", result["spoken"], task.get("origin_device") or "", {"task_id": task["id"]})
 
     # ---- planning ----------------------------------------------------------------
     async def _plan(self, task: dict, snapshot: dict, attachments: list[dict]) -> Plan:
@@ -185,8 +191,15 @@ class Supervisor:
         history = "\n".join(f"- User: {t['instruction']}\n  You: {(t['result'] or {}).get('spoken', '')}" for t in reversed(recent))
         shared = "\n".join(f"<shared_content kind=\"{a.get('kind')}\">\n{a.get('text', '')[:3000]}\n</shared_content>"
                            for a in attachments)
-        user = (f"USER REQUEST ({task['source']}): {task['instruction']}\n\n{shared}\n\n"
-                f"PERSONAL CONTEXT:\n{_json(snapshot)}\n\nRECENT CONVERSATION:\n{history or '(none)'}")
+        from . import devices, sessions
+        dev = devices.status()
+        dev_line = ", ".join(f"{k}: {'online' if v['online'] else 'OFFLINE'}" for k, v in dev.items()) or "no devices registered"
+        convo = sessions.transcript_text(task.get("session_id"), 20)
+        user = (f"USER REQUEST ({task['source']}, from {task.get('origin_device') or 'unknown device'}): {task['instruction']}\n\n"
+                f"{shared}\n\nDEVICES: {dev_line}. The user is currently on: {devices.active() or 'unknown'}.\n"
+                f"Use `phone` steps for things on the phone and `browser` steps for the laptop/web; they can work together.\n\n"
+                f"PERSONAL CONTEXT:\n{_json(snapshot)}\n\nTHIS SESSION'S CONVERSATION:\n{convo or '(none)'}\n\n"
+                f"RECENT TASKS:\n{history or '(none)'}")
         try:
             plan = await llm.json(PLANNER_SYSTEM.format(roles=roles), user, Plan, tier="smart", max_tokens=3000)
         except LLMUnavailable as e:

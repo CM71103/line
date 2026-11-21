@@ -118,7 +118,38 @@ CREATE TABLE IF NOT EXISTS events (
     ts REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_task ON events(task_id);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    started_at REAL NOT NULL,
+    last_active REAL NOT NULL,
+    devices TEXT NOT NULL DEFAULT '[]',
+    title TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS session_turns (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,                -- user | assistant | tool
+    device TEXT NOT NULL DEFAULT '',   -- phone | desktop | web
+    text TEXT NOT NULL,
+    meta TEXT NOT NULL DEFAULT '{}',
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_turns_session ON session_turns(session_id);
+CREATE TABLE IF NOT EXISTS devices (
+    id TEXT PRIMARY KEY,               -- phone | desktop (one user, one of each for now)
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    info TEXT NOT NULL DEFAULT '{}',
+    last_seen REAL NOT NULL DEFAULT 0,
+    capabilities TEXT NOT NULL DEFAULT '[]'
+);
 """
+TASK_MIGRATIONS = [
+    ("tasks", "session_id", "TEXT"),
+    ("tasks", "origin_device", "TEXT"),
+    ("tasks", "target_device", "TEXT"),
+    ("events", "session_id", "TEXT"),
+]
 
 # Memory v2: bi-temporal facts (valid_from/invalid_at), supersession chains, stable fact keys, due dates, FTS5 recall.
 MIGRATIONS = [
@@ -141,7 +172,7 @@ CREATE INDEX IF NOT EXISTS idx_memories_due ON memories(due_at);
 """
 
 JSON_COLUMNS = {"aliases", "identifiers", "meta", "plan", "result", "depends_on", "output", "payload",
-                "options", "decision", "data"}
+                "options", "decision", "data", "devices", "info", "capabilities"}
 
 
 def new_id(prefix: str) -> str:
@@ -161,7 +192,7 @@ def conn() -> sqlite3.Connection:
             _conn.row_factory = sqlite3.Row
             _conn.execute("PRAGMA journal_mode=WAL")
             _conn.executescript(SCHEMA)
-            for table, col, typ in MIGRATIONS:
+            for table, col, typ in MIGRATIONS + TASK_MIGRATIONS:
                 cols = {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
                     _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")

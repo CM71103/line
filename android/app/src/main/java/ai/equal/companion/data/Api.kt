@@ -41,6 +41,7 @@ class Api(private val prefs: Prefs) {
     }
 
     private fun req(path: String) = Request.Builder().url(url(path)).apply {
+        header("X-Equal-Device", "phone")   // one session across devices; the agent knows you're on the phone
         if (prefs.token.isNotEmpty()) header("X-Equal-Token", prefs.token)
     }
 

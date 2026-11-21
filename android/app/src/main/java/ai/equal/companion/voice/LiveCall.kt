@@ -24,7 +24,7 @@ class LiveCall(private val context: Context, private val api: Api, private val s
         scope.launch {
             try {
                 onState("connecting")
-                val tk = api.get("/api/v1/voice/token") as JsonObject
+                val tk = api.get("/api/v1/voice/token?device=phone") as JsonObject
                 val r = LiveKit.create(context.applicationContext)
                 room = r
                 r.connect(tk.str("url")!!, tk.str("token")!!)

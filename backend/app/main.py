@@ -101,8 +101,14 @@ def task_detail(task_id: str) -> dict:
 
 
 @app.post(f"{API}/tasks", dependencies=[Depends(auth)], status_code=201)
-async def create_task(body: TaskIn):
-    task = supervisor.submit(body.instruction, source=body.source, language=body.language, attachments=body.attachments)
+async def create_task(body: TaskIn, request: Request):
+    from . import devices, sessions
+    device = request.headers.get("x-equal-device") or ("phone" if "native=1" in (request.headers.get("referer") or "") else "")
+    if device:
+        devices.set_active(device)
+    sessions.add_turn("user", body.instruction, device)
+    task = supervisor.submit(body.instruction, source=body.source, language=body.language, attachments=body.attachments,
+                             origin_device=device or None)
     return task
 
 
@@ -372,12 +378,16 @@ async def speak(body: SpeakIn):
 
 
 @app.get(f"{API}/voice/token", dependencies=[Depends(auth)])
-def voice_token(request: Request):
-    """A fresh LiveKit room + token per call; the voice agent worker joins new rooms automatically."""
+def voice_token(request: Request, device: str = "desktop"):
+    """A fresh LiveKit room + token per call; the voice agent worker joins new rooms automatically. The caller's
+    device (phone / desktop) travels as a participant attribute so the agent knows where the user is."""
     from livekit import api as lk_api
+    from . import devices
+    devices.hello(device, {"name": device})
+    devices.set_active(device)
     room = f"unequal-{db.new_id('call')}"
     token = (lk_api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
-             .with_identity(db.new_id("user")).with_name("You")
+             .with_identity(db.new_id("user")).with_name("You").with_attributes({"device": device})
              .with_grants(lk_api.VideoGrants(room_join=True, room=room)).to_jwt())
     url = settings.livekit_public_url
     if not url:  # same host the page came from, LiveKit port
@@ -434,8 +444,70 @@ class PhoneResult(BaseModel):
 
 @app.post(f"{API}/phone/hello", dependencies=[Depends(auth)])
 def phone_hello(body: PhoneHello):
-    from . import phone
+    from . import devices, phone
+    devices.hello("phone", body.model_dump())
     return phone.hello(body.model_dump())
+
+
+# ---- devices, shared session, trace ---------------------------------------------------------------
+class DeviceHello(BaseModel):
+    device: str = "desktop"
+    name: str = ""
+    active: bool = False            # the user is interacting with this device right now
+
+
+class TurnIn(BaseModel):
+    role: str
+    text: str
+    device: str = ""
+
+
+@app.post(f"{API}/devices/hello", dependencies=[Depends(auth)])
+def device_hello(body: DeviceHello):
+    from . import devices
+    st = devices.hello(body.device, {"name": body.name or body.device})
+    if body.active:
+        devices.set_active(body.device)
+    return st
+
+
+@app.get(f"{API}/devices", dependencies=[Depends(auth)])
+def device_list():
+    from . import devices
+    return {"devices": devices.status(), "active": devices.active(),
+            "queued": {d: len(devices.pending_for(d)) for d in ("phone", "desktop")}}
+
+
+@app.post(f"{API}/session/turn", dependencies=[Depends(auth)])
+def session_turn(body: TurnIn):
+    from . import devices, sessions
+    if body.device and body.role == "user":
+        devices.set_active(body.device)
+    return sessions.add_turn(body.role, body.text, body.device)
+
+
+@app.get(f"{API}/sessions", dependencies=[Depends(auth)])
+def session_list(limit: int = 20):
+    from . import sessions
+    cur = sessions.current(create=False)
+    return {"current": cur["id"] if cur else None, "sessions": sessions.list_sessions(limit)}
+
+
+@app.get(f"{API}/sessions/{{session_id}}/trace", dependencies=[Depends(auth)])
+def session_trace(session_id: str):
+    """Everything in one place: what was said on which device, every tool (MCP) call, every agent and task,
+    approvals, devices coming online, queued work — in time order."""
+    s = db.get("sessions", "id", session_id)
+    if not s:
+        raise HTTPException(404, "session not found")
+    events = db.query("SELECT seq, task_id, agent_id, actor, type, data, ts FROM events WHERE session_id = ? "
+                      "AND type NOT IN ('agent.progress','browser.screenshot','phone.command','ping') ORDER BY seq", [session_id])
+    tasks = db.query("SELECT id, instruction, status, source, origin_device, target_device, created_at, updated_at, "
+                     "json_extract(result, '$.spoken') AS spoken, error FROM tasks WHERE session_id = ? ORDER BY created_at", [session_id])
+    agents = db.query("SELECT a.id, a.task_id, a.role, a.title, a.status, a.started_at, a.finished_at, a.error, "
+                      "json_extract(a.output, '$.summary') AS summary FROM agent_runs a JOIN tasks t ON t.id = a.task_id "
+                      "WHERE t.session_id = ? ORDER BY a.created_at", [session_id])
+    return {"session": s, "events": events, "tasks": tasks, "agents": agents}
 
 
 @app.get(f"{API}/phone/status", dependencies=[Depends(auth)])

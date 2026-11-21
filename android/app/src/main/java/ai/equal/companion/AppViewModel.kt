@@ -80,7 +80,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var streamJob: Job? = null
 
-    init { connect() }
+    init {
+        connect()
+        viewModelScope.launch {   // presence: the phone is online and the user is on it while the app is open
+            while (true) {
+                runCatching { api.post("/api/v1/devices/hello", jsonOf("device" to "phone", "name" to android.os.Build.MODEL, "active" to true)) }
+                delay(30_000)
+            }
+        }
+    }
 
     fun connect() {
         streamJob?.cancel()
