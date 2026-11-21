@@ -17,7 +17,17 @@ import httpx
 from dotenv import load_dotenv
 from livekit.agents import Agent, AgentSession, JobContext, WorkerOptions, cli
 from livekit.agents.llm import mcp
+from livekit.plugins import openai as lk_openai   # plugins MUST be imported here (main thread), not inside a call
 from livekit.plugins import silero
+
+try:
+    from livekit.plugins import sarvam
+except ImportError:      # optional
+    sarvam = None
+try:
+    from livekit.plugins import aws
+except ImportError:      # optional
+    aws = None
 
 from app.persona import SPOKEN_STYLE, address_boss
 
@@ -51,32 +61,26 @@ answer_approval). Tell them when their OK is needed.""" + "\n\n" + SPOKEN_STYLE
 
 
 def _llm():
-    from livekit.plugins import openai as lk_openai
     if os.getenv("OPENAI_API_KEY"):
         return lk_openai.LLM(model=os.getenv("VOICE_LLM_MODEL", "gpt-4.1-mini"))
     if os.getenv("COMPAT_API_KEY") and os.getenv("COMPAT_BASE_URL"):
         return lk_openai.LLM(model=os.getenv("COMPAT_FAST_MODEL") or os.getenv("COMPAT_SMART_MODEL"),
                              api_key=os.getenv("COMPAT_API_KEY"), base_url=os.getenv("COMPAT_BASE_URL"))
-    from livekit.plugins import aws
     return aws.LLM(model=os.getenv("VOICE_BEDROCK_MODEL", "anthropic.claude-haiku-5-5"),
                    region=os.getenv("AWS_REGION", "us-east-1"))
 
 
 def _stt():
-    if os.getenv("SARVAM_API_KEY"):
-        from livekit.plugins import sarvam
+    if os.getenv("SARVAM_API_KEY") and sarvam:
         return sarvam.STT(language="unknown", model=os.getenv("VOICE_STT_MODEL", "saarika:v2.5"))
-    from livekit.plugins import openai as lk_openai
     return lk_openai.STT()
 
 
 def _tts():
-    if os.getenv("SARVAM_API_KEY"):
-        from livekit.plugins import sarvam
+    if os.getenv("SARVAM_API_KEY") and sarvam:
         return sarvam.TTS(target_language_code=os.getenv("VOICE_TTS_LANGUAGE", "en-IN"),
                           model=os.getenv("VOICE_TTS_MODEL", "bulbul:v2"),
                           speaker=os.getenv("VOICE_TTS_SPEAKER", "anushka"))
-    from livekit.plugins import openai as lk_openai
     return lk_openai.TTS(voice=os.getenv("VOICE_OPENAI_VOICE", "nova"))
 
 
@@ -175,7 +179,15 @@ async def entrypoint(ctx: JobContext) -> None:
         await call_state("end")
     ctx.add_shutdown_callback(_ended)
     device = (participant.attributes or {}).get("device", "")
-    session = AgentSession(stt=_stt(), llm=_llm(), tts=_tts(), vad=silero.VAD.load())
+    session = AgentSession(
+        stt=_stt(), llm=_llm(), tts=_tts(),
+        vad=silero.VAD.load(),                 # VAD: knows when you start and stop speaking
+        allow_interruptions=True,              # barge-in: talk over the agent and it stops
+        min_interruption_duration=0.35,        # ignore coughs/clicks shorter than this
+        min_endpointing_delay=0.35,            # how long a pause ends your turn (lower = snappier)
+        max_endpointing_delay=3.0,
+        resume_false_interruption=True,        # if it was just noise, carry on speaking
+    )
 
     @session.on("conversation_item_added")
     def _on_item(ev) -> None:

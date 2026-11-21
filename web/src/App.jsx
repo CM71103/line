@@ -11,6 +11,8 @@ import Evals from "./pages/Evals.jsx";
 import { speak, startRecording, transcribe } from "./voice.js";
 
 const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["Trace", "trace"], ["Evals", "evals"]];
+const DEV_ONLY = new Set(["trace", "evals"]);       // developer pages: shown on the PC, hidden in the phone app / on small screens
+const isPhone = () => Boolean(NATIVE) || matchMedia("(max-width: 760px)").matches;
 const PAGES = { today: Today, you: You, activity: Activity, trace: Trace, evals: Evals };
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Still up?" : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : h < 21 ? "Good evening." : "Good night."; };
 
@@ -58,7 +60,16 @@ export default function App() {
   const isLoading = Boolean(agent.isRunning);
   const visibleMessages = agent.messages || [];
   const suggestions = useSuggestions();
-  const [view, setView] = useState(() => (location.hash.slice(1) || "talk"));
+  const [view, setView] = useState(() => {
+    const v = location.hash.slice(1) || "talk";
+    return isPhone() && DEV_ONLY.has(v) ? "talk" : v;
+  });
+  const [phone, setPhone] = useState(isPhone);
+  useEffect(() => {
+    const m = matchMedia("(max-width: 760px)"), on = () => setPhone(isPhone());
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
   const go = (v) => { setView(v); history.replaceState(null, "", v === "talk" ? location.pathname + location.search : `#${v}`); };
   const [mood, setMood] = useState("idle");
   const [status, setStatus] = useState("Tap the line to talk");
@@ -154,7 +165,7 @@ export default function App() {
       <nav className="side">
         <div className="brand">Unequal</div>
         <button className={`nav ${view === "talk" ? "on" : ""}`} onClick={() => go("talk")}>Talk</button>
-        {LINKS.map(([l, v]) => (
+        {LINKS.filter(([, v]) => !(phone && DEV_ONLY.has(v))).map(([l, v]) => (
           <button key={v} className={`nav ${view === v ? "on" : ""}`} onClick={() => go(v)}>
             {l}
           </button>

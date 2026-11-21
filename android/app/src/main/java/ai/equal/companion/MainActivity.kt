@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
     private fun appUrl(): String {
         val p = vm.prefs
         val token = if (p.token.isNotEmpty()) "&token=" + URLEncoder.encode(p.token, "UTF-8") else ""
-        return "${p.server}/app2/?native=1$token"
+        return "${p.server}/app2/?native=1&v=${System.currentTimeMillis()}$token"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -139,6 +139,8 @@ class MainActivity : ComponentActivity() {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
+        settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE     // the page is served live by your PC; never show a stale copy
+        clearCache(true)
         addJavascriptInterface(Bridge(), "UnequalNative")
         webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) { request.grant(request.resources) }

@@ -143,6 +143,24 @@ async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str,
     return done(False, json.dumps({"error": "unreachable"}), "tool_error")
 
 
+async def warmup() -> None:
+    """Pay the one-time costs at startup, not on the user's first sentence: load the tools (~6 s), open the HTTPS
+    connection to the model (TLS handshake over a slow link), and prime the name index and context builder."""
+    try:
+        await tool_specs()
+        p = _provider()
+        if p is not None:
+            try:
+                await p._get().models.retrieve(p._smart)        # result is irrelevant: it opens + keeps the connection
+            except Exception:
+                pass
+        context.build({"id": "", "instruction": "warm up", "origin_device": None, "session_id": sessions.current_id()},
+                      publish=False)
+        log.info("agent warmed up")
+    except Exception as e:
+        log.warning("agent warm-up failed: %s", e)
+
+
 def _provider():
     from .llm import llm
     for p in llm.providers:

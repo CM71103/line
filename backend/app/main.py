@@ -48,7 +48,10 @@ async def lifespan(app: FastAPI):
     log.info("LLM providers active: %s | browser: %s | voice: %s", llm.active() or "NONE", settings.browser_mode,
              settings.voice_provider if voice.configured() else "device-only")
     from . import mem0_bridge
+    from . import agent
     maintenance = [asyncio.create_task(consolidate.scheduler())]   # consolidates quiet conversations
+    if agent.available():
+        maintenance.append(asyncio.create_task(agent.warmup()))     # first request must not pay the cold-start cost
     if mem0_bridge.configured():
         maintenance.append(asyncio.create_task(mem0_bridge.sync()))
     if settings.app_env == "production" and settings.browser_headless:
@@ -1006,7 +1009,15 @@ async def copilotkit_proxy(request: Request, rest: str = ""):
 _WEB_DIST = REPO_DIR / "web" / "dist"
 if _WEB_DIST.is_dir():
     from fastapi.staticfiles import StaticFiles
-    app.mount("/app2", StaticFiles(directory=_WEB_DIST, html=True), name="app2")
+
+    class _Shell(StaticFiles):
+        """The page shell must never be cached (a stale copy kept an old layout on the phone); hashed assets can be."""
+        async def get_response(self, path, scope):
+            r = await super().get_response(path, scope)
+            if (r.headers.get("content-type") or "").startswith("text/html"):
+                r.headers["Cache-Control"] = "no-store"
+            return r
+    app.mount("/app2", _Shell(directory=_WEB_DIST, html=True), name="app2")
 
 
 @app.get("/demo/tracker", response_class=HTMLResponse)

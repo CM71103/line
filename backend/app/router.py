@@ -26,7 +26,8 @@ DESKTOP_SITES = {
 
 def _is_fast(u: dict) -> bool:
     """Certain, simple commands skip the model: every clause is a high-confidence direct tool call."""
-    return bool(u["clauses"]) and all(c["confidence"] >= 0.9 and c["route"].startswith("tool:") for c in u["clauses"])
+    return bool(u["clauses"]) and all(c["confidence"] >= 0.9 and (c["route"].startswith("tool:") or c["route"] == "reply")
+                                      for c in u["clauses"])           # includes greetings: no model call for "hi"
 
 
 def _friendly(exc: Exception) -> str:
