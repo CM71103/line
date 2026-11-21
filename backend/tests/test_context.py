@@ -131,3 +131,18 @@ def test_hosted_line_requires_auth_and_a_connected_desktop(monkeypatch):
         assert remote.post("/api/v1/line/heartbeat", headers=headers).status_code == 200
         monkeypatch.setattr(line, "running", lambda: True)
         assert remote.put("/api/v1/line", json={"visible": True}, headers=headers).json()["visible"] is True
+
+
+def test_calendar_endpoint_returns_structured_events():
+    from datetime import datetime, timedelta, timezone
+
+    from app import context_ingest
+    from app.main import app
+    soon = (datetime.now(timezone.utc) + timedelta(days=1)).timestamp() * 1000
+    context_ingest.ingest_calendar([{"id": "e1", "title": "Atlas launch review", "start": soon, "end": soon + 3600000,
+                                     "location": "Room 4", "attendees": ["Priya"]}])
+    with TestClient(app) as c:
+        h = {"X-Equal-Token": os.getenv("APP_TOKEN", "")} if os.getenv("APP_TOKEN") else {}
+        ev = c.get("/api/v1/calendar?days=7", headers=h).json()["events"]
+        hit = next(e for e in ev if e["title"] == "Atlas launch review")
+        assert hit["where"] == "Room 4" and hit["who"] == ["Priya"] and hit["end"] > hit["start"]

@@ -82,7 +82,9 @@ def ingest_calendar(items: list[dict]) -> int:
         who = f" with {', '.join(ev['attendees'][:5])}" if ev.get("attendees") else ""
         text = f"Calendar: {title} on {when.strftime('%a %d %b %Y, %I:%M %p')}{where}{who}"
         memory.add_memory(text, category="calendar", source="calendar", fact_key=f"cal:{ev.get('id') or _hash(title, str(start))}",
-                          due_at=start / 1000, occurred_at=start / 1000, meta={"event_id": ev.get("id")})
+                          due_at=start / 1000, occurred_at=start / 1000,
+                          meta={"event_id": ev.get("id"), "title": title, "location": ev.get("location") or "",
+                                "attendees": (ev.get("attendees") or [])[:8], "end": ev.get("end")})
         n += 1
     return n
 

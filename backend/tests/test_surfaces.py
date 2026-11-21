@@ -31,3 +31,16 @@ def test_turns_from_every_surface_are_one_conversation():
         assert ("voice", "call me later") in users
         assert len({t["seq"] for t in r["turns"]}) == len(r["turns"])
         assert any(t["role"] == "assistant" for t in r["turns"])      # replies are in the same feed
+
+
+def test_line_reports_locked_while_a_call_is_live():
+    from app import embeddings
+    from app.main import app
+    with TestClient(app) as c:
+        h = {"X-Equal-Token": os.getenv("APP_TOKEN", "")} if os.getenv("APP_TOKEN") else {}
+        embeddings.set_live(True)
+        try:
+            assert c.get("/api/v1/line", headers=h).json()["locked"] is True
+        finally:
+            embeddings.set_live(False)
+        assert c.get("/api/v1/line", headers=h).json()["locked"] is False

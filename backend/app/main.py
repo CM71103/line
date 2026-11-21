@@ -123,8 +123,10 @@ class LineVisibility(BaseModel):
 
 @app.get(f"{API}/line", dependencies=[Depends(auth)])
 def line_state(request: Request):
+    from . import embeddings
     available = (line_local(request) and line.available()) or line_remote()
-    return {"available": available, "visible": available and line.running() and line.visible()}
+    return {"available": available, "visible": available and line.running() and line.visible(),
+            "locked": embeddings.live()}          # a voice call is in progress: don't move it between surfaces
 
 
 @app.post(f"{API}/line/heartbeat", dependencies=[Depends(auth)])
@@ -143,6 +145,9 @@ async def line_visibility(request: Request, body: LineVisibility):
         raise HTTPException(403, "The Line must be controlled from your Unequal app.")
     if body.visible and not local and not line.running():
         raise HTTPException(409, "Start The Line on your Windows desktop and connect it to this server.")
+    from . import embeddings
+    if embeddings.live():
+        raise HTTPException(409, "A call is in progress. Finish it before switching.")
     try:
         line.set_visible(body.visible, launch_local=local)
     except OSError as exc:
@@ -798,6 +803,23 @@ async def agui(body: AguiIn, request: Request):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.get(f"{API}/calendar", dependencies=[Depends(auth)])
+def calendar(days: int = 14):
+    """Upcoming events from the phone's calendar, as structured items for the agenda view."""
+    import re as _re
+    now = db.now()
+    rows = db.query("SELECT id, content, due_at, meta FROM memories WHERE category = 'calendar' AND status = 'active' "
+                    "AND invalid_at IS NULL AND due_at BETWEEN ? AND ? ORDER BY due_at LIMIT 100",
+                    [now - 3600, now + max(1, min(days, 90)) * 86400])
+    out = []
+    for r in rows:
+        m = r.get("meta") or {}
+        title = m.get("title") or (_re.match(r"Calendar: (.+?) on ", r["content"]) or [None, r["content"]])[1]
+        out.append({"id": r["id"], "title": title, "start": r["due_at"], "end": (m.get("end") or 0) / 1000 or None,
+                    "where": m.get("location") or "", "who": m.get("attendees") or []})
+    return {"events": out}
+
+
 @app.get(f"{API}/session/turns", dependencies=[Depends(auth)])
 def session_turns(limit: int = 30):
     """The live conversation (every surface: The Line, web app, phone, voice call), oldest first."""
@@ -902,7 +924,7 @@ def evals():
     import json as _json
     base = Path(__file__).resolve().parent.parent / "eval" / "results"
     out = {}
-    for name in ("memory_eval", "redteam", "summary"):
+    for name in ("memory_eval", "redteam", "intent_eval", "agent_eval", "summary"):
         f = base / f"{name}.json"
         if f.exists():
             try:

@@ -2,16 +2,21 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
 import Thread from "./Thread.jsx";
 import { ApprovalCards, Progress, useSuggestions } from "./Cards.jsx";
-import { api, TOKEN } from "./api.js";
+import { api } from "./api.js";
+import Today from "./pages/Today.jsx";
+import You from "./pages/You.jsx";
+import Activity from "./pages/Activity.jsx";
+import Trace from "./pages/Trace.jsx";
+import Evals from "./pages/Evals.jsx";
 import { speak, startRecording, transcribe } from "./voice.js";
 
 const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["Trace", "trace"], ["Evals", "evals"]];
-const classic = (v) => `/app?classic=1&embed=1${TOKEN ? "&token=" + encodeURIComponent(TOKEN) : ""}#${v}`;
+const PAGES = { today: Today, you: You, activity: Activity, trace: Trace, evals: Evals };
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Still up?" : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : h < 21 ? "Good evening." : "Good night."; };
 
 // Web app | The Line: where voice and typing happen. The other surface mirrors the same session.
-function ModeSwitch() {
-  const [s, setS] = useState({ available: false, visible: false, busy: false });
+function ModeSwitch({ busyLocal }) {
+  const [s, setS] = useState({ available: false, visible: false, busy: false, locked: false });
   const refresh = useCallback(async () => {
     try {
       const r = await api("/api/v1/line");
@@ -26,7 +31,9 @@ function ModeSwitch() {
     return () => clearInterval(i);
   }, [refresh]);
   if (!s.available) return null;
+  const locked = s.locked || busyLocal;
   const flip = async () => {
+    if (locked) return;
     setS((p) => ({ ...p, busy: true }));
     try {
       const r = await api("/api/v1/line", { method: "PUT", body: JSON.stringify({ visible: !s.visible }) });
@@ -36,7 +43,8 @@ function ModeSwitch() {
     }
   };
   return (
-    <button className="mode" role="switch" aria-checked={s.visible} aria-pressed={s.visible} disabled={s.busy} onClick={flip} title="Choose where you talk to Unequal">
+    <button className="mode" role="switch" aria-checked={s.visible} aria-pressed={s.visible} disabled={s.busy || locked} onClick={flip}
+      title={locked ? "Finish the current call or recording first" : "Choose where you talk to Unequal"}>
       <span className="web">Web app</span>
       <span className="line">The Line</span>
     </button>
@@ -152,11 +160,9 @@ export default function App() {
           <span className="dot" /> CopilotKit · AG-UI
         </div>
       </nav>
-      {view !== "talk" && (
-        <main className="embedded"><iframe key={view} title={view} src={classic(view)} /></main>
-      )}
+      {view !== "talk" && PAGES[view] && <main className="scroll">{(() => { const P = PAGES[view]; return <P />; })()}</main>}
       <main style={{ display: view === "talk" ? "flex" : "none" }}>
-        <ModeSwitch />
+        <ModeSwitch busyLocal={Boolean(rec) || mood === "speaking"} />
         <div className="stage" onClick={toggleMic} role="button" tabIndex={0} aria-label="Tap to talk">
           <Thread mood={mood} levelRef={level} />
           <div className="state">{status}</div>
