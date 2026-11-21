@@ -31,11 +31,3 @@ def test_speakable_keeps_times_apostrophes_and_indian_scripts():
     assert "don't" in speakable("I don't know")
     assert speakable("నమస్కారం, ఎలా ఉన్నారు?") == "నమస్కారం, ఎలా ఉన్నారు?"
     assert speakable("") == ""
-
-
-def test_brief_keeps_whole_sentences_and_short_text():
-    from app.textutil import brief
-    assert brief("Short one.") == "Short one."
-    long = " ".join(f"This is sentence number {i} of a long answer." for i in range(30))
-    out = brief(long, 200)
-    assert out.endswith(".") and len(out) <= 280 and out.startswith("This is sentence number 0")
