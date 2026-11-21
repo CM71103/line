@@ -46,16 +46,24 @@ class LineApi:
     def __init__(self) -> None:
         self.win: webview.Window | None = None
         self.screen_w = 1920
+        self.screen_h = 1080
+        self.open = False
 
-    def move_by(self, dx: float) -> None:
+    def move_by(self, dx: float, dy: float = 0) -> None:
+        """Free drag anywhere on screen, kept fully visible."""
         w = self.win
         if not w:
             return
+        height = H_OPEN if self.open else H_COLLAPSED
         x = max(0, min(int(w.x + dx), self.screen_w - W))
-        w.move(x, w.y)
+        y = max(0, min(int(w.y + dy), self.screen_h - height))
+        w.move(x, y)
 
     def expand(self, on: bool) -> None:
         if self.win:
+            self.open = on
+            if on and self.win.y + H_OPEN > self.screen_h:   # near the bottom: lift so the drop-down fits
+                self.win.move(self.win.x, max(0, self.screen_h - H_OPEN))
             self.win.resize(W, H_OPEN if on else H_COLLAPSED)
             _shape(self.win, on)
 
@@ -74,7 +82,7 @@ def _hotkey(win: webview.Window) -> None:
 def main() -> None:
     api = LineApi()
     try:
-        api.screen_w = webview.screens[0].width
+        api.screen_w, api.screen_h = webview.screens[0].width, webview.screens[0].height
     except Exception:
         pass
     url = f"{BACKEND}/overlay" + (f"?token={TOKEN}" if TOKEN else "")

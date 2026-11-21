@@ -78,11 +78,14 @@ function status(text, mood) { $("#status").textContent = text; if (mood) th.mood
 
 /* ---- drag sideways, click = updates, double-click = full app ---- */
 let down = null, moved = false, clickTimer = null;
-$("#pill").addEventListener("mousedown", (e) => { if (e.target.closest("#mic")) return; down = e.screenX; moved = false; });
+$("#pill").addEventListener("mousedown", (e) => { if (e.target.closest("#mic")) return; down = { x: e.screenX, y: e.screenY }; moved = false; });
 addEventListener("mousemove", (e) => {
   if (down === null) return;
-  const dx = e.screenX - down;
-  if (Math.abs(dx) > 3) { moved = true; down = e.screenX; native() && native().move_by(dx); }
+  const dx = e.screenX - down.x, dy = e.screenY - down.y;
+  if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+    moved = true; down = { x: e.screenX, y: e.screenY };
+    native() && native().move_by(dx, dy);
+  }
 });
 addEventListener("mouseup", () => { down = null; });
 $("#pill").addEventListener("click", (e) => {
@@ -130,12 +133,15 @@ async function refresh() {
       `<div class="item"><div class="title">${esc(a.title)} <span class="st ${a.status === "RUNNING" ? "run" : ""}">${a.status === "WAITING" ? "needs you" : a.status.toLowerCase()}</span></div>
        <div class="sub">${esc(a.current_operation || "")}</div></div>`).join("");
   }
-  const done = tasks.filter((t) => t.spoken).slice(0, 2);
+  const done = tasks.filter((t) => t.spoken && (Date.now() / 1000 - t.updated_at) < 86400).slice(0, 2);
   if (done.length) html += `<h4>Recent</h4>` + done.map((t) => `<div class="item"><div class="answer">${esc(t.spoken)}</div><div class="sub">${esc(t.instruction)}</div></div>`).join("");
   $("#panel").innerHTML = html || `<div class="empty">Nothing yet. Press Ctrl+Space and ask for anything.</div>`;
   if (pending.length) status(pending[0].title, "needs");
   else if (active) status("Working: " + active.instruction, "thinking");
-  else if (!call.room) status(tasks[0] && tasks[0].spoken ? tasks[0].spoken : "Unequal · Ctrl+Space to talk", "idle");
+  else if (!call.room) {
+    const fresh = tasks[0] && tasks[0].spoken && (Date.now() / 1000 - tasks[0].updated_at) < 1800;   // last 30 min only
+    status(fresh ? tasks[0].spoken : "Unequal · Ctrl+Space to talk", "idle");
+  }
 }
 async function decide(id, approved, choice) {
   try { await api(`/api/v1/approvals/${id}/decision`, { method: "POST", body: JSON.stringify({ approved, choice }) }); } catch (e) {}
