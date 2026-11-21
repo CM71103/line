@@ -100,3 +100,7 @@ main { position: relative; display: flex; flex-direction: column; min-height: 0;
   .msg { grid-template-columns: 1fr; gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.nav { width: 100%; }
+main.embedded { padding: 0; }
+main.embedded iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }

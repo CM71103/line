@@ -18,6 +18,9 @@
   --sans: "Hanken Grotesk", "Styrene B", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
+.embed .side, .embed #conn, .embed .foot { display: none !important; }
+.embed .app { grid-template-columns: 1fr !important; }
+.embed main { padding-bottom: 24px; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased; }
@@ -944,6 +947,10 @@ function demoApi(path, opt) {
 }
 window.runPrompt = runPrompt; window.decideMem = decideMem; window.openTask = openTask;
 requestAnimationFrame(drawOrb); connect();
+// Embedded inside the new Talk screen (?embed=1): its own sidebar is hidden and the view comes from the URL hash.
+if (qs.get("embed")) document.documentElement.classList.add("embed");
+function showFromHash() { const v = location.hash.slice(1); if (v && document.getElementById("v-" + v)) show(v); }
+addEventListener("hashchange", showFromHash); showFromHash();
 </script>
 </body>
 </html>

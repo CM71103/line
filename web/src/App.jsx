@@ -2,10 +2,11 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
 import Thread from "./Thread.jsx";
 import { ApprovalCards, Progress, useSuggestions } from "./Cards.jsx";
-import { api } from "./api.js";
+import { api, TOKEN } from "./api.js";
 import { speak, startRecording, transcribe } from "./voice.js";
 
 const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["Trace", "trace"], ["Evals", "evals"]];
+const classic = (v) => `/app?classic=1&embed=1${TOKEN ? "&token=" + encodeURIComponent(TOKEN) : ""}#${v}`;
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Still up?" : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : h < 21 ? "Good evening." : "Good night."; };
 
 // Web app | The Line: where voice and typing happen. The other surface mirrors the same session.
@@ -49,6 +50,8 @@ export default function App() {
   const isLoading = Boolean(agent.isRunning);
   const visibleMessages = agent.messages || [];
   const suggestions = useSuggestions();
+  const [view, setView] = useState(() => (location.hash.slice(1) || "talk"));
+  const go = (v) => { setView(v); history.replaceState(null, "", v === "talk" ? location.pathname + location.search : `#${v}`); };
   const [mood, setMood] = useState("idle");
   const [status, setStatus] = useState("Tap the line to talk");
   const [text, setText] = useState("");
@@ -139,17 +142,20 @@ export default function App() {
     <div className="app">
       <nav className="side">
         <div className="brand">Unequal</div>
-        <button className="nav on">Talk</button>
+        <button className={`nav ${view === "talk" ? "on" : ""}`} onClick={() => go("talk")}>Talk</button>
         {LINKS.map(([l, v]) => (
-          <a key={v} className="nav" href={`/app#${v}`}>
+          <button key={v} className={`nav ${view === v ? "on" : ""}`} onClick={() => go(v)}>
             {l}
-          </a>
+          </button>
         ))}
         <div className="foot">
           <span className="dot" /> CopilotKit · AG-UI
         </div>
       </nav>
-      <main>
+      {view !== "talk" && (
+        <main className="embedded"><iframe key={view} title={view} src={classic(view)} /></main>
+      )}
+      <main style={{ display: view === "talk" ? "flex" : "none" }}>
         <ModeSwitch />
         <div className="stage" onClick={toggleMic} role="button" tabIndex={0} aria-label="Tap to talk">
           <Thread mood={mood} levelRef={level} />
