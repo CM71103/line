@@ -3,6 +3,9 @@ package ai.equal.companion.ui
 import ai.equal.companion.AppViewModel
 import ai.equal.companion.Conn
 import ai.equal.companion.VoiceState
+import ai.equal.companion.data.arr
+import ai.equal.companion.data.asStr
+import ai.equal.companion.data.bool
 import ai.equal.companion.data.obj
 import ai.equal.companion.data.str
 import androidx.compose.animation.core.animateFloatAsState
@@ -116,6 +119,19 @@ fun HomeScreen(vm: AppViewModel, onOpenTask: (String) -> Unit, onMemory: () -> U
                             value = s.transcript, onValueChange = vm::setTranscript, modifier = Modifier.fillMaxWidth(),
                             colors = fieldColors(),
                         )
+                        // The Indian-name harness, visible: what was misheard and who it maps to.
+                        s.heardNames.forEach { n ->
+                            val cands = n.arr("candidates").map { it.asStr() }
+                            val fixed = n.str("corrected_to")
+                            val line = when {
+                                n.bool("ambiguous") == true -> "“${n.str("span")}” → ${cands.size} contacts (${cands.joinToString()}), I'll ask"
+                                fixed != null -> "Heard “${n.str("span")}” → $fixed (${cands.firstOrNull().orEmpty()})"
+                                else -> "“${n.str("span")}” → ${cands.firstOrNull().orEmpty()}"
+                            }
+                            Text("👤 $line", style = MaterialTheme.typography.bodySmall,
+                                color = if (n.bool("ambiguous") == true) C.Amber else C.Green,
+                                modifier = Modifier.padding(top = 4.dp))
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             androidx.compose.material3.TextButton(onClick = { vm.setTranscript("") }) { Text("Discard") }
                             androidx.compose.material3.Button(onClick = { vm.submit(s.transcript, "voice", onOpenTask) }) {

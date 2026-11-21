@@ -40,6 +40,8 @@ data class UiState(
     val voice: VoiceState = VoiceState.IDLE,
     val transcript: String = "",
     val transcriptLang: String? = null,
+    val heardNames: List<JsonObject> = emptyList(),           // name harness output for the current transcript
+    val rawTranscript: String = "",
     val memory: JsonObject? = null,
     val toast: String? = null,
     val syncing: Boolean = false,
@@ -170,7 +172,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val r = api.transcribe(wav)
-                _ui.update { it.copy(voice = VoiceState.IDLE, transcript = r.str("text").orEmpty(), transcriptLang = r.str("language_code")) }
+                _ui.update {
+                    it.copy(voice = VoiceState.IDLE, transcript = r.str("text").orEmpty(), transcriptLang = r.str("language_code"),
+                        rawTranscript = r.str("raw_text").orEmpty(),
+                        heardNames = r.arr("names").filterIsInstance<JsonObject>())
+                }
             } catch (e: Exception) {
                 _ui.update { it.copy(voice = VoiceState.IDLE) }
                 toast("Couldn't transcribe: ${e.message}")
@@ -188,7 +194,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val t = api.post("/api/v1/tasks", jsonOf("instruction" to text.trim(), "source" to source, "language" to lang)) as JsonObject
                 val id = t.str("id")!!
                 mine += id
-                _ui.update { it.copy(transcript = "", transcriptLang = null) }
+                _ui.update { it.copy(transcript = "", transcriptLang = null, heardNames = emptyList(), rawTranscript = "") }
                 refreshTasks()
                 onCreated(id)
             } catch (e: Exception) {
