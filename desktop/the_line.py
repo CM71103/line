@@ -24,6 +24,7 @@ TOKEN = os.getenv("APP_TOKEN", "")
 HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
 W, PILL_H = 440, 46
 H_COLLAPSED, H_MAX = PILL_H, 320
+RADIUS = 12                      # corner radius in CSS px; overlay.html uses the same value
 
 
 def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
@@ -37,9 +38,10 @@ def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         s = (rect.right - rect.left) / W            # DPI scale (physical px per CSS px)
         w = rect.right - rect.left
-        pill = gdi32.CreateRectRgn(0, 0, w, int(PILL_H * s))              # square corners: the window is exactly the bar
+        R = int(2 * RADIUS * s)                                            # same corner radius as the page's CSS
+        pill = gdi32.CreateRoundRectRgn(0, 0, w + 1, int(PILL_H * s) + 1, R, R)
         for top, bottom in sections:
-            panel = gdi32.CreateRectRgn(0, int(top * s), w, int(bottom * s))
+            panel = gdi32.CreateRoundRectRgn(0, int(top * s), w + 1, int(bottom * s) + 1, R, R)
             gdi32.CombineRgn(pill, pill, panel, 2)  # RGN_OR
             gdi32.DeleteObject(panel)
         if not user32.SetWindowRgn(hwnd, pill, True):
