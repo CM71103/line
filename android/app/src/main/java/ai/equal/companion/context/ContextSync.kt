@@ -8,6 +8,8 @@ import ai.equal.companion.data.num
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.ContentUris
+import android.provider.CalendarContract
 import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Telephony
@@ -31,10 +33,12 @@ class ContextSync(private val context: Context, private val api: Api, private va
         val since30d = System.currentTimeMillis() - 30L * 86_400_000
         val sms = if (granted(Manifest.permission.READ_SMS)) readSms(maxOf(prefs.lastSmsSync, since30d)) else emptyList()
         val calls = if (granted(Manifest.permission.READ_CALL_LOG)) readCalls(maxOf(prefs.lastCallSync, since30d - 16L * 86_400_000)) else emptyList()
-        if (contacts.isEmpty() && sms.isEmpty() && calls.isEmpty()) {
+        val calendar = if (granted(Manifest.permission.READ_CALENDAR)) readCalendar() else emptyList()
+        if (contacts.isEmpty() && sms.isEmpty() && calls.isEmpty() && calendar.isEmpty()) {
             return@withContext Result(0, 0, 0, 0, "Nothing new to sync (check permissions).")
         }
-        val out = api.post("/api/v1/context/ingest", jsonOf("contacts" to contacts, "sms" to sms, "calls" to calls)) as JsonObject
+        val out = api.post("/api/v1/context/ingest",
+            jsonOf("contacts" to contacts, "sms" to sms, "calls" to calls, "calendar" to calendar)) as JsonObject
         val now = System.currentTimeMillis()
         if (sms.isNotEmpty()) prefs.lastSmsSync = now
         if (calls.isNotEmpty()) prefs.lastCallSync = now
@@ -69,6 +73,27 @@ class ContextSync(private val context: Context, private val api: Api, private va
             }
         }
         return out.values.toList()
+    }
+
+    /** Upcoming events (next 30 days) from every calendar on the phone, incl. synced Google calendars. */
+    private fun readCalendar(): List<Map<String, Any?>> {
+        val out = ArrayList<Map<String, Any?>>()
+        val now = System.currentTimeMillis()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        ContentUris.appendId(uri, now - 86_400_000)
+        ContentUris.appendId(uri, now + 30L * 86_400_000)
+        context.contentResolver.query(
+            uri.build(),
+            arrayOf(CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN,
+                CalendarContract.Instances.END, CalendarContract.Instances.EVENT_LOCATION),
+            null, null, "${CalendarContract.Instances.BEGIN} ASC"
+        )?.use { c ->
+            while (c.moveToNext() && out.size < 200) {
+                out += mapOf("id" to "${c.getLong(0)}-${c.getLong(2)}", "title" to (c.getString(1) ?: ""),
+                    "start" to c.getLong(2), "end" to c.getLong(3), "location" to c.getString(4))
+            }
+        }
+        return out
     }
 
     private fun readSms(since: Long): List<Map<String, Any>> {

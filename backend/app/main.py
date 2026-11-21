@@ -396,6 +396,39 @@ async def task_stream(ws: WebSocket, task_id: str, token: str | None = Query(Non
     await stream(ws, token=token, task_id=task_id, after=after)
 
 
+# ---- the user's phone (accessibility "hands") -----------------------------------------
+class PhoneHello(BaseModel):
+    model: str = ""
+    android: str = ""
+    hands: bool = False
+    screen_on: bool = True
+
+
+class PhoneResult(BaseModel):
+    cmd_id: str
+    ok: bool
+    data: dict | None = None
+    error: str | None = None
+
+
+@app.post(f"{API}/phone/hello", dependencies=[Depends(auth)])
+def phone_hello(body: PhoneHello):
+    from . import phone
+    return phone.hello(body.model_dump())
+
+
+@app.get(f"{API}/phone/status", dependencies=[Depends(auth)])
+def phone_status():
+    from . import phone
+    return phone.status()
+
+
+@app.post(f"{API}/phone/result", dependencies=[Depends(auth)])
+def phone_result(body: PhoneResult):
+    from . import phone
+    return {"accepted": phone.result(body.cmd_id, body.model_dump())}
+
+
 # ---- desktop on your phone ------------------------------------------------------------
 class DesktopControlIn(BaseModel):
     kind: str

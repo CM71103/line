@@ -55,6 +55,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     // Desert Ant Labs on-device models (source-available licence, free < 100k monthly installs per model)
     implementation("ai.desertant:tongue:4.3.0")   // text language ID, 2 MB bundled
     implementation("ai.desertant:redact:4.3.0")   // reversible PII redaction before cloud calls

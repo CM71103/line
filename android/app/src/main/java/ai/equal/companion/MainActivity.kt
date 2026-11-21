@@ -121,7 +121,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun askContextPermissions() {
-        val need = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.READ_SMS, Manifest.permission.READ_CALL_LOG)
+        val need = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.READ_SMS, Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.READ_CALENDAR)
             .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (need.isNotEmpty()) contextPermissions.launch(need.toTypedArray())
     }

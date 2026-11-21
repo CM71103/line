@@ -57,6 +57,23 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             Text("Save & reconnect")
         }
         Spacer(Modifier.height(20.dp))
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val handsOn = ai.equal.companion.device.PhoneHands.isOn
+        Text("Phone hands", style = MaterialTheme.typography.titleMedium)
+        Text(if (handsOn) "On — Unequal can open apps and read the screen when you ask. Sends, payments and deletes always ask you first."
+             else "Off — turn on “Unequal phone hands” in Accessibility so Unequal can use your apps for you.",
+            color = C.Muted, style = MaterialTheme.typography.bodySmall)
+        androidx.compose.material3.OutlinedButton(onClick = {
+            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }, modifier = Modifier.padding(top = 6.dp)) { Text(if (handsOn) "Manage in Accessibility" else "Turn on phone hands") }
+        Spacer(Modifier.height(14.dp))
+        Text("Background knowledge", style = MaterialTheme.typography.titleMedium)
+        Text("Every ~15 minutes, even with the app closed: new SMS, calls, calendar and contacts. Notifications stream live once allowed. OTPs are never stored.",
+            color = C.Muted, style = MaterialTheme.typography.bodySmall)
+        androidx.compose.material3.OutlinedButton(onClick = {
+            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }, modifier = Modifier.padding(top = 6.dp)) { Text("Allow notification access") }
+        Spacer(Modifier.height(20.dp))
         val c = s.config
         Text("Connection: ${s.conn}", style = MaterialTheme.typography.bodyMedium)
         if (c != null) {

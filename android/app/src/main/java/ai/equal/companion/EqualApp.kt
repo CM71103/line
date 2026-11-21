@@ -15,6 +15,7 @@ class EqualApp : Application() {
         prefs = Prefs(this)
         api = Api(prefs)
         Reminders.createChannel(this)
+        ai.equal.companion.context.KnowledgeWorker.schedule(this)
     }
 
     companion object {

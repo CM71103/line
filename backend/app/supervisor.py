@@ -27,7 +27,7 @@ from .llm import LLMUnavailable, llm
 
 log = logging.getLogger("equal.supervisor")
 
-Role = Literal["memory", "research", "browser", "document", "email", "comms", "reminder"]
+Role = Literal["memory", "research", "browser", "phone", "document", "email", "comms", "reminder"]
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "SKIPPED"}
 
 
