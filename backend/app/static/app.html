@@ -6,46 +6,42 @@
 <title>Unequal AI</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap" rel="stylesheet">
 <style>
 :root {
-  --bg: #f5f5f7; --surface: #ffffff; --surface-2: #f0f0f3; --ink: #1d1d1f; --muted: #6e6e73; --faint: #a1a1a6;
-  --line: rgba(0,0,0,.08); --accent: #0a84ff; --green: #30b35a; --amber: #e8930c; --red: #e5484d; --violet: #7c5cff;
-  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06); --radius: 18px;
-}
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #0b0b0d; --surface: #161618; --surface-2: #1f1f22; --ink: #f5f5f7; --muted: #98989f; --faint: #5c5c63;
-  --line: rgba(255,255,255,.08); --accent: #3b9bff; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.35); color-scheme: dark;
-}}
-:root[data-theme="dark"] {
-  --bg: #0b0b0d; --surface: #161618; --surface-2: #1f1f22; --ink: #f5f5f7; --muted: #98989f; --faint: #5c5c63;
-  --line: rgba(255,255,255,.08); --accent: #3b9bff; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.35); color-scheme: dark;
+  /* Monochrome, white-first: state is carried by fill, weight and motion, not colour.
+     Type: editorial serif for what Unequal says, quiet grotesk for the interface. */
+  --bg: #ffffff; --surface: #ffffff; --surface-2: #f4f4f5; --ink: #0a0a0a; --muted: #6b6b6f; --faint: #b4b4b8;
+  --line: #ececee; --accent: #0a0a0a; --green: #0a0a0a; --amber: #0a0a0a; --red: #0a0a0a; --violet: #0a0a0a;
+  --shadow: 0 1px 2px rgba(0,0,0,.04); --radius: 16px; color-scheme: light;
+  --serif: "Newsreader", "Tiempos Text", Georgia, "Times New Roman", serif;
+  --sans: "Hanken Grotesk", "Styrene B", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { background: var(--bg); color: var(--ink); font: 15px/1.45 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .app { display: grid; grid-template-columns: 232px 1fr; height: 100%; }
 /* ---- sidebar ---- */
-.side { padding: 22px 14px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
-.brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; font-weight: 600; font-size: 16px; }
-.brand i { width: 22px; height: 22px; border-radius: 7px; background: conic-gradient(from 200deg, #5ac8fa, #7c5cff, #ff6fb5, #ffb340, #5ac8fa); }
+.side { padding: 22px 14px; border-right: 1px solid var(--line); background: #fafafa; display: flex; flex-direction: column; gap: 4px; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; font-family: var(--serif); font-weight: 500; font-size: 21px; letter-spacing: -.01em; }
+.brand i { width: 20px; height: 20px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff 0 16%, #8a8a90 42%, #0a0a0a 74%); }
 .nav { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; color: var(--muted); font-weight: 500; text-align: left; }
 .nav svg { width: 18px; height: 18px; }
 .nav:hover { background: var(--surface-2); color: var(--ink); }
-.nav.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
-.nav .badge { margin-left: auto; min-width: 20px; height: 20px; border-radius: 10px; background: var(--amber); color: #fff; font-size: 11px; display: grid; place-items: center; padding: 0 6px; }
+.nav.on { background: var(--surface-2); color: var(--ink); }
+.nav .badge { margin-left: auto; min-width: 20px; height: 20px; border-radius: 10px; background: var(--ink); color: #fff; font-size: 11px; display: grid; place-items: center; padding: 0 6px; }
 .side .foot { margin-top: auto; padding: 10px 12px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-.dot.on { background: var(--green); } .dot.warn { background: var(--amber); }
+.dot.on { background: var(--ink); } .dot.warn { background: var(--faint); }
 /* ---- main ---- */
 main { overflow: auto; position: relative; }
 .view { display: none; padding: 28px 40px 140px; max-width: 1180px; margin: 0 auto; }
 .view.on { display: block; }
-h1 { font-size: 30px; letter-spacing: -.02em; margin: 6px 0 4px; font-weight: 700; }
+h1 { font-family: var(--serif); font-size: 38px; letter-spacing: -.015em; margin: 6px 0 6px; font-weight: 500; text-wrap: balance; }
 .sub { color: var(--muted); margin: 0 0 22px; }
-.card { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
+.card { background: var(--surface); border-radius: var(--radius); border: 1px solid var(--line); padding: 18px; }
 .muted { color: var(--muted); } .small { font-size: 13px; } .tiny { font-size: 12px; }
 /* ---- talk ---- */
 .talk { display: grid; grid-template-columns: 1fr 380px; gap: 28px; max-width: 1180px; margin: 0 auto; padding: 18px 40px 150px; }
@@ -53,82 +49,84 @@ h1 { font-size: 30px; letter-spacing: -.02em; margin: 6px 0 4px; font-weight: 70
 #orb { width: 300px; height: 300px; cursor: pointer; transition: transform .4s cubic-bezier(.2,.9,.3,1.4); }
 #orb:active { transform: scale(.96); }
 .state { margin-top: 10px; font-weight: 500; color: var(--muted); min-height: 22px; letter-spacing: .01em; }
-.said { margin-top: 18px; font-size: 22px; line-height: 1.35; font-weight: 600; max-width: 620px; letter-spacing: -.01em; min-height: 30px; }
+.said { margin-top: 18px; font-family: var(--serif); font-size: 26px; line-height: 1.3; font-weight: 400; max-width: 620px; letter-spacing: -.01em; min-height: 30px; text-wrap: balance; }
 .heard { margin-top: 10px; font-size: 14px; color: var(--muted); max-width: 560px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 18px; max-width: 640px; }
-.chip { padding: 8px 14px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); font-size: 13px; color: var(--ink); }
-.chip:hover { background: var(--surface-2); }
+.chip { padding: 8px 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; color: var(--ink); }
+.chip:hover { border-color: var(--ink); }
 .names { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
-.pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(48,179,90,.12); color: var(--green); }
-.pill.amb { background: rgba(232,147,12,.14); color: var(--amber); }
+.pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink); }
+.pill.amb { background: var(--ink); color: #fff; }
 /* composer */
 .composer { position: fixed; bottom: 22px; left: calc(232px + 50%); transform: translateX(calc(-50% - 116px)); width: min(680px, calc(100vw - 300px));
-  display: flex; align-items: center; gap: 8px; background: var(--surface); border-radius: 999px; box-shadow: var(--shadow), 0 0 0 1px var(--line); padding: 6px 6px 6px 20px; z-index: 5; }
+  display: flex; align-items: center; gap: 8px; background: var(--surface); border-radius: 999px; box-shadow: 0 8px 30px rgba(0,0,0,.06), 0 0 0 1px var(--line); padding: 6px 6px 6px 20px; z-index: 5; }
 .composer input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 15px; padding: 10px 0; }
 .iconbtn { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; }
 .iconbtn svg { width: 20px; height: 20px; }
 .iconbtn.mic { background: var(--ink); color: var(--bg); }
-.iconbtn.mic.rec { background: var(--red); color: #fff; animation: pulse 1.2s infinite; }
+.iconbtn.mic.rec { background: var(--ink); color: #fff; animation: pulse 1.2s infinite; }
 .iconbtn.send { color: var(--accent); }
-@keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(229,72,77,.15); } }
+@keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(0,0,0,.08); } }
 /* live panel */
 .live { position: sticky; top: 18px; align-self: start; display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - 140px); overflow: auto; padding-bottom: 20px; }
 .live h3 { margin: 4px 2px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
 .agent { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: start; padding: 14px; }
-.agent .ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); font-size: 16px; }
+.agent .ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); }
+.agent .ic svg { width: 18px; height: 18px; }
 .agent .t { font-weight: 600; font-size: 14px; } .agent .op { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .agent img { grid-column: 1 / -1; width: 100%; border-radius: 10px; margin-top: 6px; border: 1px solid var(--line); }
 .status { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
-.status.RUNNING { background: rgba(10,132,255,.12); color: var(--accent); }
-.status.COMPLETED { background: rgba(48,179,90,.12); color: var(--green); }
-.status.WAITING { background: rgba(232,147,12,.14); color: var(--amber); }
-.status.FAILED, .status.SKIPPED { background: rgba(229,72,77,.12); color: var(--red); }
+.status.RUNNING { background: var(--ink); color: #fff; }
+.status.COMPLETED { background: var(--surface-2); color: var(--ink); }
+.status.WAITING { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.status.FAILED, .status.SKIPPED { background: #fff; color: var(--muted); text-decoration: line-through; box-shadow: inset 0 0 0 1px var(--line); }
 .running .ic { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { transform: scale(1.08); } }
-.result { padding: 16px; } .result .files a { display: inline-flex; gap: 6px; margin: 6px 8px 0 0; font-size: 13px; color: var(--accent); text-decoration: none; }
+.result { padding: 16px; } .result .files a { display: inline-flex; gap: 6px; align-items: center; margin: 8px 8px 0 0; font-size: 13px; color: var(--ink); text-decoration: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.result .files a:hover { border-color: var(--ink); }
 .empty { text-align: center; padding: 30px 16px; color: var(--muted); font-size: 14px; }
 /* lists */
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
 .row { display: flex; gap: 12px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .row:last-child { border-bottom: 0; }
-.when { min-width: 74px; font-size: 12px; font-weight: 600; color: var(--accent); padding-top: 2px; }
-.when.late { color: var(--red); }
+.when { min-width: 74px; font-size: 12px; font-weight: 600; color: var(--ink); padding-top: 2px; }
+.when.late { text-decoration: underline; }
 .src { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .ask { display: flex; gap: 10px; margin-bottom: 16px; }
 .ask input { flex: 1; padding: 13px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; outline: none; }
-.ask input:focus { border-color: var(--accent); }
+.ask input:focus { border-color: var(--ink); }
 .btn { padding: 11px 18px; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
-.btn.ghost { background: var(--surface-2); color: var(--ink); } .btn.green { background: var(--green); color: #fff; }
-.answer { padding: 18px; margin-bottom: 16px; } .answer .a { font-size: 17px; font-weight: 600; } .answer .meta { margin-top: 8px; }
+.btn.ghost { background: var(--surface-2); color: var(--ink); } .btn.green { background: var(--ink); color: #fff; }
+.answer { padding: 18px; margin-bottom: 16px; } .answer .a { font-family: var(--serif); font-size: 21px; font-weight: 400; line-height: 1.35; } .answer .meta { margin-top: 8px; }
 .hist { font-size: 12px; color: var(--muted); text-decoration: line-through; }
-.warn { border-left: 3px solid var(--red); }
+.warn { border: 1.5px solid var(--ink); }
 /* evals */
 .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px; }
-.kpi b { display: block; font-size: 30px; letter-spacing: -.02em; } .kpi .vs { font-size: 12px; color: var(--muted); }
-.bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin-top: 8px; } .bar i { display: block; height: 100%; background: var(--accent); }
+.kpi b { display: block; font-family: var(--serif); font-weight: 500; font-size: 36px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .kpi .vs { font-size: 12px; color: var(--muted); }
+.bar { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; margin-top: 10px; } .bar i { display: block; height: 100%; background: var(--ink); }
 table { width: 100%; border-collapse: collapse; font-size: 14px; } td, th { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
-.good { color: var(--green); font-weight: 600; } .bad { color: var(--red); font-weight: 600; }
+.good { color: var(--ink); font-weight: 700; } .bad { color: var(--muted); font-weight: 600; text-decoration: line-through; }
 /* sheet */
-.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.28); backdrop-filter: blur(6px); display: none; align-items: flex-end; justify-content: center; z-index: 20; }
+.scrim { position: fixed; inset: 0; background: rgba(255,255,255,.6); backdrop-filter: blur(6px); display: none; align-items: flex-end; justify-content: center; z-index: 20; }
 .scrim.on { display: flex; animation: fade .2s; }
-.sheet { background: var(--surface); width: min(560px, 100%); border-radius: 24px 24px 0 0; padding: 22px 22px 28px; box-shadow: var(--shadow); animation: up .32s cubic-bezier(.2,.9,.3,1.1); max-height: 86vh; overflow: auto; }
+.sheet { background: var(--surface); width: min(560px, 100%); border-radius: 24px 24px 0 0; padding: 22px 22px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.12), 0 0 0 1px var(--line); animation: up .32s cubic-bezier(.2,.9,.3,1.1); max-height: 86vh; overflow: auto; }
 @media (min-width: 700px) { .scrim { align-items: center; } .sheet { border-radius: 24px; } }
 @keyframes up { from { transform: translateY(40px); opacity: 0; } } @keyframes fade { from { opacity: 0; } }
 .kicker { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-.sheet h2 { margin: 6px 0 12px; font-size: 22px; letter-spacing: -.01em; }
+.sheet h2 { margin: 6px 0 12px; font-family: var(--serif); font-weight: 500; font-size: 26px; letter-spacing: -.01em; text-wrap: balance; }
 .opt { display: block; width: 100%; text-align: left; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); margin: 8px 0; }
-.opt:hover { border-color: var(--accent); background: var(--surface-2); }
+.opt:hover { border-color: var(--ink); }
 .field { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; margin: 6px 0; outline: none; }
 textarea.field { min-height: 120px; resize: vertical; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 .toast { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 30; display: none; }
-.demo { position: fixed; top: 14px; right: 16px; font-size: 12px; padding: 5px 10px; border-radius: 999px; background: rgba(124,92,255,.14); color: var(--violet); z-index: 6; display: none; }
+.demo { position: fixed; top: 14px; right: 16px; font-size: 12px; padding: 5px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: var(--muted); z-index: 6; display: none; }
 /* responsive: phone */
 @media (max-width: 860px) {
   .app { grid-template-columns: 1fr; }
   .side { position: fixed; bottom: 0; left: 0; right: 0; flex-direction: row; justify-content: space-around; padding: 8px 6px calc(8px + env(safe-area-inset-bottom)); background: var(--surface); border-right: 0; border-top: 1px solid var(--line); z-index: 10; }
-  .brand, .side .foot { display: none; } .nav { flex-direction: column; gap: 2px; font-size: 11px; padding: 6px 10px; } .nav.on { box-shadow: none; background: none; color: var(--accent); }
+  .brand, .side .foot { display: none; } .nav { flex-direction: column; gap: 2px; font-size: 11px; padding: 6px 10px; } .nav.on { box-shadow: none; background: none; color: var(--ink); font-weight: 600; }
   .nav .badge { position: absolute; margin: -4px 0 0 18px; }
   .talk { grid-template-columns: 1fr; padding: 12px 16px 180px; } .view { padding: 20px 16px 120px; }
   .composer { left: 16px; right: 16px; width: auto; transform: none; bottom: calc(76px + env(safe-area-inset-bottom)); }
@@ -168,7 +166,7 @@ textarea.field { min-height: 120px; resize: vertical; }
       <div class="grid2">
         <div class="card"><h3 class="tiny muted" style="margin:0 0 4px;letter-spacing:.06em;text-transform:uppercase">Coming up</h3><div id="due"></div></div>
         <div><div class="card" style="margin-bottom:14px"><h3 class="tiny muted" style="margin:0 0 4px;letter-spacing:.06em;text-transform:uppercase">Should I remember?</h3><div id="props"></div></div>
-          <div class="card warn"><h3 class="tiny" style="margin:0 0 4px;letter-spacing:.06em;text-transform:uppercase;color:var(--red)">Blocked for your safety</h3><div id="quar"></div></div></div>
+          <div class="card warn"><h3 class="tiny" style="margin:0 0 4px;letter-spacing:.06em;text-transform:uppercase">Blocked for your safety</h3><div id="quar"></div></div></div>
       </div>
     </section>
     <!-- YOU -->
@@ -225,12 +223,12 @@ const fmtDay = (ep) => new Date(ep * 1000).toLocaleDateString("en-IN", { weekday
 /* ================= the bubble (Siri-like, audio-reactive) ================= */
 const orb = { mood: "idle", level: 0, target: 0, t: 0 };
 const PALETTES = {
-  idle: ["#5ac8fa", "#7c5cff", "#ff6fb5", "#ffb340"],
-  listening: ["#30d5c8", "#0a84ff", "#5ac8fa", "#7c5cff"],
-  thinking: ["#7c5cff", "#bf5af2", "#5ac8fa", "#ff6fb5"],
-  speaking: ["#ff6fb5", "#7c5cff", "#5ac8fa", "#ffb340"],
-  needs: ["#ffb340", "#ff8a3d", "#ff6fb5", "#ffd60a"],
-  done: ["#30d158", "#5ac8fa", "#7c5cff", "#ffd60a"],
+  idle: ["#ffffff", "#b9b9bf", "#e6e6ea", "#8a8a90"],
+  listening: ["#ffffff", "#d0d0d6", "#f4f4f6", "#a0a0a6"],
+  thinking: ["#e9e9ee", "#9a9aa0", "#ffffff", "#c4c4ca"],
+  speaking: ["#ffffff", "#c8c8ce", "#f0f0f3", "#a6a6ac"],
+  needs: ["#ffffff", "#ffffff", "#dcdce0", "#ffffff"],
+  done: ["#ffffff", "#e4e4e8", "#ffffff", "#bdbdc3"],
 };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function drawOrb() {
@@ -245,7 +243,7 @@ function drawOrb() {
   // halo (kept inside the canvas so it never clips into a square)
   const hr = Math.min(r * 1.6, W / 2 - 4);
   const halo = g.createRadialGradient(cx, cy, r * .6, cx, cy, hr);
-  halo.addColorStop(0, pal[1] + "55"); halo.addColorStop(1, pal[1] + "00");
+  halo.addColorStop(0, "rgba(0,0,0,.10)"); halo.addColorStop(1, "rgba(0,0,0,0)");
   g.fillStyle = halo; g.beginPath(); g.arc(cx, cy, hr, 0, 7); g.fill();
   // body: clip to a softly wobbling circle, then blend 4 drifting colour blobs
   g.save(); g.beginPath();
@@ -257,7 +255,7 @@ function drawOrb() {
   g.closePath(); g.clip();
   // deep base so colours stay saturated (Siri-like), then light blobs swirling inside
   const base = g.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-  base.addColorStop(0, "#1b1446"); base.addColorStop(1, "#0b1a3a");
+  base.addColorStop(0, "#1a1a1d"); base.addColorStop(1, "#050506");
   g.fillStyle = base; g.fillRect(0, 0, W, W);
   g.globalCompositeOperation = "lighter";
   for (let i = 0; i < 4; i++) {
@@ -265,7 +263,7 @@ function drawOrb() {
     const orbit = r * (0.38 + 0.18 * lv + 0.06 * Math.sin(t * 0.7 + i));
     const bx = cx + Math.cos(ph) * orbit, by = cy + Math.sin(ph * 1.25 + i) * orbit;
     const gr = g.createRadialGradient(bx, by, 0, bx, by, r * (0.78 + 0.22 * lv));
-    gr.addColorStop(0, pal[i] + "e6"); gr.addColorStop(0.55, pal[i] + "55"); gr.addColorStop(1, pal[i] + "00");
+    gr.addColorStop(0, pal[i] + "b3"); gr.addColorStop(0.55, pal[i] + "33"); gr.addColorStop(1, pal[i] + "00");
     g.fillStyle = gr; g.fillRect(0, 0, W, W);
   }
   g.globalCompositeOperation = "source-over";
@@ -340,7 +338,17 @@ function fakeLevel(ms) { const end = Date.now() + ms; (function f() { if (Date.n
 
 /* ================= tasks & live agents ================= */
 let currentTask = null, mine = new Set(), lastStatus = {};
-const ICON = { memory: "🧠", research: "🔎", browser: "🖥", document: "📄", comms: "✉️", email: "📥", reminder: "⏰" };
+const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const CLIP = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/></svg>`;
+const ICON = {
+  memory: SV('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>'),
+  research: SV('<circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2"/>'),
+  browser: SV('<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M3 8h18"/>'),
+  document: SV('<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>'),
+  comms: SV('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+  email: SV('<path d="M4 13h4l2 3h4l2-3h4M4 13l2-8h12l2 8v6H4z"/>'),
+  reminder: SV('<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 2M5 4 3 6M19 4l2 2"/>'),
+};
 const ROLE = { memory: "Memory", research: "Research", browser: "Computer", document: "Document", comms: "Messaging", email: "Inbox", reminder: "Reminder" };
 async function runPrompt(text, source = "text", language) {
   if (!text.trim()) return;
@@ -369,12 +377,12 @@ function renderLive(t) {
   if (!t) { el.innerHTML = `<h3>Live</h3><div class="card empty">Your agents will show up here, working in parallel.</div>`; return; }
   const agents = (t.agents || []).map((a) => {
     const img = a.role === "browser" && frames[a.id] ? `<img src="${esc(withTok(BASE + frames[a.id]))}" alt="Live browser">` : "";
-    return `<div class="card agent ${a.status === "RUNNING" ? "running" : ""}"><div class="ic">${ICON[a.role] || "•"}</div>
+    return `<div class="card agent ${a.status === "RUNNING" ? "running" : ""}"><div class="ic">${ICON[a.role] || ""}</div>
       <div><div class="t">${esc(a.title)}</div><div class="op">${esc(a.current_operation || ROLE[a.role] + " agent")}</div></div>
       <span class="status ${a.status}">${a.status === "WAITING" ? "Needs you" : a.status.toLowerCase()}</span>${img}</div>`;
   }).join("");
   const r = t.result;
-  const files = r && r.artifacts && r.artifacts.length ? `<div class="files">${r.artifacts.map((f) => `<a target="_blank" href="${esc(withTok(BASE + f.url))}">📎 ${esc(f.name)}</a>`).join("")}</div>` : "";
+  const files = r && r.artifacts && r.artifacts.length ? `<div class="files">${r.artifacts.map((f) => `<a target="_blank" href="${esc(withTok(BASE + f.url))}">${CLIP}${esc(f.name)}</a>`).join("")}</div>` : "";
   const res = r ? `<div class="card result"><div style="font-weight:600">${esc(r.spoken)}</div>${files}
     ${(r.follow_ups || []).map((f) => `<div><button class="chip" style="margin-top:8px" onclick="runPrompt(this.textContent)">${esc(f)}</button></div>`).join("")}</div>` : "";
   const done = (t.agents || []).filter((a) => a.status === "COMPLETED").length;
@@ -395,17 +403,17 @@ async function checkApprovals() {
 function openSheet(a) {
   const p = a.payload || {}, s = $("#sheet");
   if (a.kind === "clarification") {
-    s.innerHTML = `<div class="kicker" style="color:var(--amber)">Quick question</div><h2>${esc(a.title)}</h2>
+    s.innerHTML = `<div class="kicker" style="color:var(--muted)">Quick question</div><h2>${esc(a.title)}</h2>
       ${(a.options || []).map((o) => `<button class="opt" data-choice="${esc(o.id)}"><b>${esc(o.label)}</b><div class="small muted">${esc(o.detail || "")}</div></button>`).join("")}
       ${p.allow_custom ? `<input class="field" id="custom" placeholder="${esc(p.placeholder || "Type it")}" type="${p.input_type === "email" ? "email" : "text"}">` : ""}
       <div class="actions"><button class="btn ghost" data-skip>Skip</button>${p.allow_custom ? '<button class="btn" data-use>Use this</button>' : ""}</div>`;
   } else {
     const msg = (a.action_type || "").startsWith("message.");
-    s.innerHTML = `<div class="kicker" style="color:var(--red)">Needs your approval</div><h2>${esc(a.title)}</h2>
+    s.innerHTML = `<div class="kicker" style="color:var(--ink)">Needs your approval</div><h2>${esc(a.title)}</h2>
       ${a.target ? `<div class="small muted" style="margin-bottom:8px">To: ${esc(a.target)}</div>` : ""}
       ${msg ? `${p.channel === "email" ? `<input class="field" id="subj" value="${esc(p.subject || "")}" placeholder="Subject">` : ""}
         <textarea class="field" id="body">${esc(p.message || "")}</textarea>
-        ${(p.attachments || []).length ? `<div class="small muted">📎 ${p.attachments.map((x) => esc(x.name)).join(", ")}</div>` : ""}`
+        ${(p.attachments || []).length ? `<div class="small muted">Attached: ${p.attachments.map((x) => esc(x.name)).join(", ")}</div>` : ""}`
         : `<div class="small">${esc(p.element ? "Button: “" + p.element + "”" : "")}</div><div class="small muted">${esc(p.reason || "")}</div>`}
       <div class="actions"><button class="btn ghost" data-no>Don't</button><button class="btn green" data-yes>${msg ? "Approve & send" : "Approve"}</button></div>`;
   }
@@ -433,7 +441,7 @@ async function refreshToday() {
   $("#props").innerHTML = a.proposals.map((m) => `<div class="row"><div style="flex:1">${esc(m.content)}</div>
     <button class="chip" onclick="decideMem('${m.id}',1)">Remember</button><button class="chip" onclick="decideMem('${m.id}',0)">No</button></div>`).join("") || `<div class="empty">Nothing to confirm.</div>`;
   $("#quar").innerHTML = a.quarantined.map((m) => `<div class="row"><div style="flex:1"><div class="small">${esc(m.content)}</div>
-    <div class="tiny muted" style="margin-top:4px">⚠ ${esc((m.meta || {}).quarantine_reason || "quarantined")}</div></div></div>`).join("") || `<div class="empty">No threats caught.</div>`;
+    <div class="tiny muted" style="margin-top:4px">${esc((m.meta || {}).quarantine_reason || "quarantined")}</div></div></div>`).join("") || `<div class="empty">No threats caught.</div>`;
 }
 async function decideMem(id, yes) { try { await api(`/api/v1/memory/${id}/${yes ? "confirm" : "reject"}`, { method: "POST" }); } catch (e) {} refreshToday(); }
 async function refreshYou() {
@@ -442,7 +450,7 @@ async function refreshYou() {
     <div class="when" style="color:var(--muted)">${fmtDay(m.occurred_at || m.created_at)}</div>
     <div style="flex:1"><div class="${m.invalid_at ? "hist" : ""}">${esc(m.content)}</div>
     <div style="margin-top:4px;display:flex;gap:6px;align-items:center"><span class="src">${esc(m.source)}</span>
-    ${m.invalid_at ? '<span class="tiny muted">replaced by a newer fact</span>' : ""}${m.status === "proposed" ? '<span class="tiny" style="color:var(--amber)">awaiting your OK</span>' : ""}</div></div></div>`).join("");
+    ${m.invalid_at ? '<span class="tiny muted">replaced by a newer fact</span>' : ""}${m.status === "proposed" ? '<span class="tiny muted">awaiting your OK</span>' : ""}</div></div></div>`).join("");
 }
 $("#askForm").onsubmit = async (e) => {
   e.preventDefault(); const q = $("#askQ").value.trim(); if (!q) return;
