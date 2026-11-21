@@ -146,3 +146,13 @@ def test_calendar_endpoint_returns_structured_events():
         ev = c.get("/api/v1/calendar?days=7", headers=h).json()["events"]
         hit = next(e for e in ev if e["title"] == "Atlas launch review")
         assert hit["where"] == "Room 4" and hit["who"] == ["Priya"] and hit["end"] > hit["start"]
+
+
+def test_learned_profile_excludes_factory_defaults():
+    from app import knowledge
+    db.conn()
+    db.execute("DELETE FROM user_model")
+    assert knowledge.learned_user_model() == {}                       # a new user: nothing learned
+    knowledge.update_user_model({"routines": ["gym 6 AM weekdays"], "priorities": {"family": 5}})
+    got = knowledge.learned_user_model()
+    assert got == {"routines": ["gym 6 AM weekdays"], "priorities": {"family": 5}}

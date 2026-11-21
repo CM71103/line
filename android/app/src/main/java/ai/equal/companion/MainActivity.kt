@@ -6,6 +6,7 @@ import ai.equal.companion.device.TaskNotifications
 import ai.equal.companion.ui.SettingsScreen
 import ai.equal.companion.ui.UnequalTheme
 import ai.equal.companion.voice.Recorder
+import ai.equal.companion.BuildConfig
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -133,6 +134,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildWebView(ctx: android.content.Context): WebView = WebView(ctx).apply {
         web = this
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)      // lets us inspect the real page over adb (debug builds only)
         setBackgroundColor(Color.WHITE)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true

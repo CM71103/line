@@ -1,7 +1,7 @@
 """Memory beyond a table of facts: a lightweight knowledge graph, a user model, and commitments — all in SQLite.
 
 relations    (subject) -[predicate]-> (object), bi-temporal (valid_from / invalid_at), sourced. A cheap knowledge
-             graph: "Raj Kumar -works_on-> Project Atlas", "Priya Reddy -manager_of-> me". Single-valued predicates
+             graph: "<person> -works_on-> <project>", "<person> -manager_of-> me". Single-valued predicates
              supersede (history kept), multi-valued ones accumulate.
 user model   one compact JSON document about the user: priorities, routines, preferences, people weights. Small enough
              to put in every prompt; editable; rebuilt by consolidation.
@@ -103,6 +103,22 @@ def update_user_model(patch: dict, source: str = "user") -> dict:
                "updated_at = excluded.updated_at", [json.dumps(model, ensure_ascii=False), db.now()])
     bus.publish("memory.user_model", {"patch": patch, "source": source}, actor="memory")
     return model
+
+
+def learned_user_model() -> dict:
+    """Only what differs from the factory defaults: the things actually learned from, or told by, this user."""
+    def diff(cur, base):
+        out = {}
+        for k, v in (cur or {}).items():
+            b = (base or {}).get(k)
+            if isinstance(v, dict):
+                d = diff(v, b if isinstance(b, dict) else {})
+                if d:
+                    out[k] = d
+            elif v not in (b, "", [], None):
+                out[k] = v
+        return out
+    return diff(user_model(), DEFAULT_USER_MODEL)
 
 
 def user_model_prompt(max_chars: int = 1200) -> str:
@@ -267,7 +283,7 @@ class XFact(BaseModel):
 
 
 class XCommitment(BaseModel):
-    title: str = Field(description="Imperative, self-contained, e.g. 'Prepare the Atlas weekly report'")
+    title: str = Field(description="Imperative, self-contained, e.g. 'Prepare the weekly report'")
     kind: _L["task", "my_promise", "promise_to_me", "reminder"]
     person: str | None = Field(default=None, description="Who it concerns, as named")
     due: str | None = Field(default=None, description="ISO date/time if stated or clearly implied")

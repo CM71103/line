@@ -155,10 +155,19 @@ def add_todo(title: str, device: str = "", importance: int = 3, for_person: str 
 
 @tool(readonly=True)
 def about_me() -> str:
-    """The user's own profile as Unequal understands it: identity, priorities, routines, preferences, communication
-    style. For 'what do you know about me', 'what are my preferences'. For a specific fact, use ask_memory."""
-    from . import knowledge
-    return _j({"user_model": knowledge.user_model()})
+    """What Unequal has actually learned about the user, how much it knows, and what is not connected yet.
+    For 'what do you know about me', 'what are my preferences'. Factory defaults are NOT knowledge: report only
+    `learned` and the counts, say honestly when it is little, and suggest what would teach more. For one specific
+    fact use ask_memory."""
+    from . import email_client, knowledge, memory
+    n = lambda sql: db.query(sql)[0]["n"]
+    counts = {"facts": n("SELECT count(*) n FROM memories WHERE status = 'active' AND invalid_at IS NULL AND category NOT IN ('calendar', 'episodic')"),
+              "people": len([e for e in memory.list_entities() if e["type"] == "person"]),
+              "calendar_events": n("SELECT count(*) n FROM memories WHERE category = 'calendar' AND status = 'active'"),
+              "open_to_dos": len(knowledge.prioritized(None))}
+    synced = n("SELECT count(*) n FROM memories WHERE source IN ('sms', 'calls', 'calendar', 'contacts')") > 0
+    return _j({"learned": knowledge.learned_user_model(), "counts": counts,
+               "connected": {"phone_synced": synced, "email": email_client.configured(), "phone_online": devices.is_online("phone")}})
 
 
 @tool
