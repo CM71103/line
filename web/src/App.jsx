@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Thread from "./Thread.jsx";
-import { ApprovalCards, Progress, useSuggestions } from "./Cards.jsx";
+import { ApprovalCards, Progress, usePendingApprovals, useSuggestions } from "./Cards.jsx";
+import { activityBegin, activityEnd, useActivity } from "./activity.js";
 import { api, NATIVE } from "./api.js";
 import Today from "./pages/Today.jsx";
 import You from "./pages/You.jsx";
@@ -84,7 +85,8 @@ export default function App() {
   const busy = useRef(false);
   const micOpening = useRef(false);
 
-  const pending = (state?.approvals || []).length > 0;
+  const [working, setWorking] = useState(false);
+  const pending = usePendingApprovals(state?.approvals || []).length > 0;
   const lastUser = shown.map((m) => m.role).lastIndexOf("user");
 
   const syncTurns = useCallback(async () => {
@@ -98,14 +100,19 @@ export default function App() {
     return () => clearInterval(timer);
   }, [syncTurns]);
 
+  const feed = useActivity();
+  const feedSize = feed.steps.length + feed.agents.length + feed.approvals.length;
   useEffect(() => {
+    // keep the newest thing in view: a reply, a progress row, or an approval card (never hidden behind the message box)
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [shown.length]);
+  }, [shown.length, feedSize, working]);
 
   const send = async (t, byVoice = false, language) => {
     const v = (t ?? text).trim();
     if (!v || busy.current) return;
     busy.current = true;
+    setWorking(true);
+    activityBegin();                  // live steps + approvals for this request, polled while the request runs
     setText("");
     setMood("thinking");
     setStatus("Working…");
@@ -143,6 +150,8 @@ export default function App() {
       setStatus("Unequal couldn’t finish the request — " + e.message);
     } finally {
       busy.current = false;
+      setWorking(false);
+      activityEnd();
     }
   };
 
@@ -223,10 +232,10 @@ export default function App() {
                 <b>{m.role === "user" ? "You" : "Unequal"}</b>
                 <span>{m.content}</span>
               </div>
-              {i === lastUser && <Progress state={state} />}
+              {i === lastUser && <Progress thinking={working} />}
             </Fragment>
           ))}
-          {lastUser < 0 && <Progress state={state} />}
+          {lastUser < 0 && <Progress thinking={working} />}
           <ApprovalCards state={state} />
           <div ref={endRef} />
         </div>

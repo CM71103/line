@@ -162,11 +162,14 @@ def test_news_uses_tavily_news_mode_with_recency(monkeypatch):
             return False
 
         async def post(self, url, headers=None, json=None):
-            sent.update(url=url, headers=headers, json=json)
+            sent.setdefault("calls", []).append(json)
+            sent.update(url=url, headers=headers)
             return R()
     monkeypatch.setattr(webintel.httpx, "AsyncClient", C)
     out = asyncio.run(webintel.news("RBI rates", "day"))
-    assert sent["json"]["topic"] == "news" and sent["json"]["time_range"] == "day" and sent["json"]["include_answer"] == "basic"
+    first = sent["calls"][0]
+    assert first["topic"] == "news" and first["time_range"] == "day" and first["include_answer"] == "basic"
+    assert len(sent["calls"]) == 2 and sent["calls"][1]["time_range"] == "week"       # only 1 result today -> widened once
     assert sent["headers"]["Authorization"] == "Bearer tvly-test"
     assert out["provider"] == "tavily" and out["answer"] == "RBI held rates."
     assert out["results"][0]["source"] == "example.com" and out["results"][0]["date"] == "2026-11-21"

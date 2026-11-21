@@ -16,9 +16,27 @@ def tracker_url() -> str:
     return f"{base}/demo/tracker"
 
 
+def _guard(action: str) -> None:
+    """Seeding and clearing REPLACE the user's profile, people and memories. They may only touch a throwaway database
+    (a temp folder, as tests and evals use), the explicit SEED_DEMO demo mode, or when the operator opts in with
+    UNEQUAL_ALLOW_DESTRUCTIVE=1. (A test once ran seed(force=True) against the real database.)"""
+    import os
+    import tempfile
+    from pathlib import Path
+    temp = Path(tempfile.gettempdir()).resolve()
+    try:
+        in_temp = temp in Path(settings.db_path).resolve().parents
+    except OSError:
+        in_temp = False
+    if not (in_temp or settings.seed_demo or os.getenv("UNEQUAL_ALLOW_DESTRUCTIVE") == "1"):
+        raise RuntimeError(f"Refusing to {action} the real database ({settings.db_path}). Use a temp DATA_DIR, SEED_DEMO=1, "
+                           f"or UNEQUAL_ALLOW_DESTRUCTIVE=1 if you really mean it.")
+
+
 def seed(force: bool = False) -> bool:
     if db.get_profile() and not force:
         return False
+    _guard("seed demo data into")
     if force:
         for t in ("profile", "entities", "memories", "memories_fts"):
             db.execute(f"DELETE FROM {t}")
@@ -92,6 +110,7 @@ def seed(force: bool = False) -> bool:
 
 def clear() -> None:
     """Remove ALL personal context (demo or real) so memory starts fresh from the user's own phone and mail."""
+    _guard("clear")
     for t in ("profile", "entities", "memories", "memories_fts"):
         db.execute(f"DELETE FROM {t}")
 

@@ -34,9 +34,9 @@ async def lifespan(app: FastAPI):
     db.conn()
     if settings.seed_demo and seed.seed():
         log.info("Seeded demo personal context (SEED_DEMO=1)")
-    # Tasks interrupted by a restart can't resume their coroutines; mark them honestly.
-    for t in db.query("SELECT id FROM tasks WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED','WAITING_DEVICE')"):
-        db.update("tasks", "id", t["id"], {"status": "FAILED", "error": "Interrupted by backend restart"})
+    # Work that was running when the last process died: resume what is safe to repeat, honestly close the rest.
+    from . import recover
+    recover.interrupted(supervisor.submit)
     db.execute("UPDATE agent_runs SET status = 'CANCELLED' WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')")
     db.execute("UPDATE approvals SET status = 'expired' WHERE status = 'pending'")
     # pre-warm the name/number understanding and FTS index so the first voice query is instant
@@ -51,7 +51,9 @@ async def lifespan(app: FastAPI):
              settings.voice_provider if voice.configured() else "device-only")
     from . import mem0_bridge
     from . import agent
-    maintenance = [asyncio.create_task(consolidate.scheduler())]   # consolidates quiet conversations
+    from . import maintenance as db_maintenance
+    maintenance = [asyncio.create_task(consolidate.scheduler()),   # consolidates quiet conversations
+                   asyncio.create_task(db_maintenance.loop())]     # keeps the database tidy (retention rules)
     if agent.available():
         maintenance.append(asyncio.create_task(agent.warmup()))     # first request must not pay the cold-start cost
     if mem0_bridge.configured():
@@ -875,6 +877,36 @@ def calendar(days: int = 14):
         out.append({"id": r["id"], "title": title, "start": r["due_at"], "end": (m.get("end") or 0) / 1000 or None,
                     "where": m.get("location") or "", "who": m.get("attendees") or []})
     return {"events": out}
+
+
+@app.get(f"{API}/session/activity", dependencies=[Depends(auth)])
+def session_activity(after: float = 0, window_s: int = 900):
+    """Everything Unequal is doing right now, for the progress dropdown: tool steps (with brand + label), team agents,
+    and every pending approval (so a question raised mid-run, like a Groww order, always reaches the user).
+    `after` limits it to one request (a timestamp taken when the user sent it); default is the last 15 minutes."""
+    from . import brands, sessions
+    since = max(after, db.now() - window_s) if after else db.now() - window_s
+    cur = sessions.current(create=False)
+    steps, agents = [], []
+    if cur:
+        events = db.query("SELECT seq, type, data, ts FROM events WHERE session_id = ? AND ts >= ? AND type IN "
+                          "('mcp.call', 'mcp.result') ORDER BY seq", [cur["id"], since])
+        steps = brands.activity(events)
+        for a in db.query("SELECT a.id, a.role, a.title, a.instruction, a.status, a.current_operation, a.error, a.output, a.started_at "
+                          "FROM agent_runs a JOIN tasks t ON t.id = a.task_id WHERE t.session_id = ? AND a.created_at >= ? "
+                          "ORDER BY a.created_at", [cur["id"], since]):
+            summary = (a["output"] or {}).get("summary") if isinstance(a.get("output"), dict) else ""
+            agents.append({"id": a["id"], "title": a["title"], "status": a["status"], "operation": a.get("current_operation") or "",
+                           "summary": summary or "", "error": a.get("error") or "",
+                           **brands.agent_info(a["role"], a["title"], a.get("instruction") or "")})
+    pending = [{"id": r["id"], "kind": r["kind"], "title": r["title"], "target": r.get("target") or "", "risk": r.get("risk") or "",
+                "payload": r.get("payload") or {}, "options": r.get("options") or [], "action_type": r.get("action_type") or "",
+                **(brands.style(bb) if (bb := brands.approval_brand(r.get("action_type") or "", r["title"])) else {"color": None, "logo": None}),
+                "brand": brands.approval_brand(r.get("action_type") or "", r["title"])}
+               for r in db.query("SELECT * FROM approvals WHERE status = 'pending' ORDER BY created_at")]
+    terminal = {"COMPLETED", "FAILED", "SKIPPED", "CANCELLED"}
+    active = any(s["status"] == "running" for s in steps) or any(a["status"] not in terminal for a in agents) or bool(pending)
+    return {"now": db.now(), "active": active, "steps": steps, "agents": agents, "approvals": pending}
 
 
 @app.get(f"{API}/session/turns", dependencies=[Depends(auth)])

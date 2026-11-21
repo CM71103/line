@@ -25,6 +25,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #ask button.yes { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
 #message { border: 0; outline: 0; background: transparent; color: inherit; font: inherit; flex: 1; min-width: 0; }
 #work { box-sizing: border-box; margin-top: 8px; padding: 4px 12px; border: 1px solid #dedee4; border-radius: 16px; background: #fff; max-height: 156px; overflow: auto; }
+/* live steps: a logo (monochrome mark) and a light in that service's own color, blinking while the step runs */
+#stepMark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.light { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--brand, #111); display: inline-block; }
+.light.done { box-shadow: none; }
+.light.failed, .light.queued { background: transparent; box-shadow: inset 0 0 0 1.5px #b4b4b8; }
+.light.running { animation: glow 1.15s ease-in-out infinite; }
+@keyframes glow {
+  0%   { opacity: 1;   box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand, #111) 60%, transparent); }
+  55%  { opacity: .55; box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand, #111) 0%, transparent); }
+  100% { opacity: 1;   box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand, #111) 0%, transparent); }
+}
+.logo { width: 16px; height: 16px; flex: none; object-fit: contain; }
+.step { display: flex; align-items: center; gap: 9px; padding: 7px 0; font-size: 13px; }
+.step + .step { border-top: 1px solid #f0f0f3; }
+.step.failed .step-label { color: #8a8a92; }
+.step-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step em { font-style: normal; color: #8a8a92; font-size: 12px; font-variant-numeric: tabular-nums; }
+#stepRows:not(:empty) + #jobRows:not(:empty) { border-top: 1px solid #ebebef; margin-top: 4px; }
 .work-item { padding: 8px 0; }
 .work-item + .work-item { border-top: 1px solid #ebebef; }
 .work-title, .work-detail { display: block; overflow-wrap: anywhere; }
@@ -37,6 +55,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 <body>
 <div id="pill" title="Drag to move">
   <canvas id="thread" width="156" height="56" aria-hidden="true"></canvas>
+  <span id="stepMark" hidden><i class="light running"></i><img class="logo" alt="" hidden></span>
   <div id="status" role="status">Mic muted</div>
   <button type="button" class="icon" id="mic" aria-label="Unmute microphone" aria-pressed="false" title="Unmute microphone (Ctrl+Space)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path id="muteSlash" d="m4 4 16 16"/></svg>
@@ -49,7 +68,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 <form id="keyboardForm" hidden>
   <input id="message" aria-label="Message to Unequal" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
 </form>
-<section id="work" aria-label="Task progress" aria-live="polite" hidden></section>
+<section id="work" aria-label="Task progress" aria-live="polite" hidden><div id="stepRows"></div><div id="jobRows"></div></section>
 <script>
 "use strict";
 const $ = (selector) => document.querySelector(selector);
@@ -138,7 +157,7 @@ function trackJob(task, id = task.id) {
     const finished = [...jobs].find(([, job]) => !active.has(job.status));
     jobs.delete(finished?.[0] || jobs.keys().next().value);
   }
-  const panel = $("#work");
+  const panel = $("#jobRows");
   panel.replaceChildren();
   for (const job of jobs.values()) {
     const row = document.createElement("div");
@@ -155,10 +174,80 @@ function trackJob(task, id = task.id) {
     row.append(title, detail);
     panel.append(row);
   }
-  panel.hidden = !jobs.size;
   $("#pill").dataset.working = String([...jobs.values()].some((job) => active.has(job.status)));
+  refreshWork();
+}
+function refreshWork() {
+  $("#work").hidden = !(feed.rows.length || jobs.size);
   sizeBar();
 }
+
+// ---- live steps: what Unequal is doing right now, for every request (tools and team agents) ----
+// Each row has the service's logo and a light in its own color that blinks while the step runs. The server supplies
+// the label, logo and color (/api/v1/session/activity), so the bar and the web app always look the same.
+const feed = { since: null, rows: [], timer: null, on: false, tail: false };
+const TERMINAL = new Set(["COMPLETED", "FAILED", "SKIPPED", "CANCELLED"]);
+function feedRows(d) {
+  const steps = d.steps.map((s) => ({ state: s.status === "running" ? "running" : s.status === "ok" ? "done" : "failed", label: s.label,
+    color: s.color, logo: s.logo, detail: s.ms != null ? (s.ms >= 1000 ? (s.ms / 1000).toFixed(1) + " s" : s.ms + " ms") : "" }));
+  const agents = d.agents.map((a) => ({ state: !TERMINAL.has(a.status) ? (a.status === "QUEUED" ? "queued" : "running") : a.status === "COMPLETED" ? "done" : "failed",
+    label: `${a.role_label} agent`, color: a.color, logo: a.logo, detail: "" }));
+  return [...steps, ...agents];
+}
+function renderSteps() {
+  const box = $("#stepRows");
+  box.replaceChildren();
+  for (const r of feed.rows.slice(-5)) {
+    const el = document.createElement("div");
+    el.className = `step ${r.state}`;
+    const light = document.createElement("i");
+    light.className = `light ${r.state}`;
+    light.style.setProperty("--brand", r.color || "#111");
+    el.append(light);
+    if (r.logo) { const img = new Image(); img.className = "logo"; img.alt = ""; img.src = r.logo; el.append(img); }
+    const label = document.createElement("span");
+    label.className = "step-label";
+    label.textContent = r.label;
+    const ms = document.createElement("em");
+    ms.textContent = r.detail;
+    el.append(label, ms);
+    box.append(el);
+  }
+  const now = [...feed.rows].reverse().find((r) => r.state === "running");
+  const mark = $("#stepMark");
+  mark.hidden = !now || !!asking;
+  if (now && !asking) {                                   // the pill itself shows the step that is running right now
+    mark.querySelector(".light").style.setProperty("--brand", now.color || "#111");
+    const img = mark.querySelector("img");
+    img.hidden = !now.logo;
+    if (now.logo) img.src = now.logo;
+    if (!playback && !micOn) status(now.label, "thinking");
+  }
+  refreshWork();
+}
+async function pollFeed() {
+  clearTimeout(feed.timer);
+  if (!feed.on && !feed.tail) return;
+  let stillRunning = false;
+  try {
+    const d = await (await api(`/api/v1/session/activity?after=${feed.since ?? 1e12}`)).json();
+    if (feed.since != null) feed.rows = feedRows(d);
+    stillRunning = d.active;
+    renderSteps();
+  } catch { /* try again */ }
+  if (!feed.on && !stillRunning) {                              // finished: leave the steps visible a few seconds, then fold away
+    feed.tail = false;
+    setTimeout(() => { if (!feed.on) { feed.rows = []; renderSteps(); } }, 5000);
+    return;
+  }
+  feed.timer = setTimeout(pollFeed, 600);
+}
+async function feedBegin() {
+  feed.on = true; feed.tail = false; feed.rows = [];
+  try { feed.since = (await (await api("/api/v1/session/activity?after=1e12")).json()).now - 0.5; } catch { feed.since = null; }
+  pollFeed();
+}
+function feedEnd() { feed.on = false; feed.tail = true; pollFeed(); }
 function showAsk(a) {
   asking = a;
   const box = $("#ask");
@@ -373,6 +462,7 @@ async function runTurn(input, spoken) {
     }
     status((spoken ? "Heard: " : "Working: ") + text, "thinking");
     if (paused) return;
+    void feedBegin();                                    // live steps for this request, polled while it runs
     const task = await (await post("/api/v1/tasks", { instruction: text, source: spoken ? "voice" : "text", language },
       { "X-Equal-Surface": "line" }, 25000)).json();
     if (active.has(task.status) && !jobs.has(task.id)) trackJob(task);
@@ -390,6 +480,7 @@ async function runTurn(input, spoken) {
     status(error.name === "TimeoutError" ? "Unequal took too long. Try again." : error.message, "idle");
   } finally {
     busy = false;
+    if (feed.on) feedEnd();
     if (micOn && stream) th.mood = "listening";
   }
 }

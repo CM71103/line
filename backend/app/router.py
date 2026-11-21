@@ -70,6 +70,8 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                                                   "reason": "The request did not match a direct rule with high confidence."},
                             actor="agent", session_id=session_id)
                 if out["reply"]:
+                    from .textutil import plain
+                    out["reply"] = plain(out["reply"])           # replies are read aloud and shown in chat: no markdown syntax
                     return {"understood": {**u, "tier": "agent"}, "reply": out["reply"], "task_ids": [],
                             "plan_task": None, "desktop_urls": [], "agent": out}
             except Exception as e:      # model unreachable etc.: fall back to the rule-based router below

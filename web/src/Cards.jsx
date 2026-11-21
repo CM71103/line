@@ -1,57 +1,23 @@
 import { useEffect, useState } from "react";
 import { api } from "./api.js";
+import { useActivity } from "./activity.js";
+import { Logo } from "./Steps.jsx";
 
-const DONE = new Set(["COMPLETED", "FAILED", "SKIPPED", "CANCELLED"]);
-const ROLE = { memory: "Memory", research: "Research", browser: "Browser", webjob: "Web job", phone: "Phone", document: "Document", email: "Email", comms: "Message", reminder: "Reminder" };
+export { Progress } from "./Steps.jsx";
+
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s || "");
 
-// Progress, not a dashboard: one line says what is happening now. Details are one tap away.
-export function Progress({ state }) {
-  const agents = state?.agents || [];
-  const [open, setOpen] = useState(false);
-  const active = agents.filter((a) => !DONE.has(a.status));
-  // fold the details back up when a new request starts
-  useEffect(() => { setOpen(false); }, [state?.task?.id]);
-  if (!state?.task || !agents.length) return null;
-
-  const done = agents.filter((a) => a.status === "COMPLETED").length;
-  const failed = agents.filter((a) => a.status === "FAILED");
-  const now = active.find((a) => a.status === "RUNNING") || active[0];
-  const headline = now
-    ? `${ROLE[now.role] || now.role} · ${clip(now.operation || now.title, 84)}`
-    : failed.length ? `${done} of ${agents.length} finished · ${failed.length} couldn’t complete` : `All ${agents.length} steps finished`;
-
-  return (
-    <section className={`progress ${now ? "live" : "settled"}`} aria-live="polite">
-      <button className="summary" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="dots" aria-hidden>{agents.map((a) => <i key={a.id} className={a.status} />)}</span>
-        <span className="headline">{headline}</span>
-        <span className="count">{done}/{agents.length}</span>
-        <svg className={open ? "chev open" : "chev"} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 9 6 6 6-6" /></svg>
-      </button>
-      {open && (
-        <ol className="steps">
-          {agents.map((a) => (
-            <li key={a.id} className={a.status}>
-              <i />
-              <div>
-                <strong>{ROLE[a.role] || a.role}</strong> <span>{a.title}</span>
-                <p>{a.error || a.summary || a.operation || "Waiting for its turn"}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
-      {!now && (state.artifacts || []).length > 0 && (
-        <div className="files">{state.artifacts.map((f) => <a key={f.url} href={f.url} target="_blank" rel="noreferrer">{f.name}</a>)}</div>
-      )}
-    </section>
-  );
+// Every pending approval, from the shared live feed (plus any the page already knows): a question raised in the middle
+// of a run reaches the screen immediately. De-duplicated by id.
+export function usePendingApprovals(extra = []) {
+  const feed = useActivity();
+  const seen = new Set();
+  return [...(feed.approvals || []), ...extra].filter((a) => (seen.has(a.id) ? false : seen.add(a.id)));
 }
 
 // The one thing that needs the user: shown prominently, everything else steps back (see .convo.blocked).
 export function ApprovalCards({ state }) {
-  const list = state?.approvals || [];
+  const list = usePendingApprovals(state?.approvals || []);
   const [busy, setBusy] = useState(null);
   const [text, setText] = useState({});
   if (!list.length) return null;
@@ -67,9 +33,13 @@ export function ApprovalCards({ state }) {
   const a = list[0];       // one decision at a time
   const p = a.payload || {};
   const options = a.options || [];
+  const money = a.risk === "high";
   return (
-    <section className="ask" role="alertdialog" aria-label={a.title}>
-      <div className="eyebrow">{a.kind === "clarification" ? "Quick question" : "Needs your OK"}{list.length > 1 ? ` · 1 of ${list.length}` : ""}</div>
+    <section className={`ask ${money ? "money" : ""}`} role="alertdialog" aria-label={a.title}>
+      <div className="eyebrow">
+        {a.logo ? <Logo brand={a.brand} src={a.logo} size={14} /> : null}
+        {a.kind === "clarification" ? "Quick question" : money ? "Needs your OK · real money" : "Needs your OK"}{list.length > 1 ? ` · 1 of ${list.length}` : ""}
+      </div>
       <h3>{a.title}</h3>
       {a.target && <p className="muted">{a.target}</p>}
       {p.subject && <p className="subject">{p.subject}</p>}
@@ -83,8 +53,8 @@ export function ApprovalCards({ state }) {
           <button key={o.id} disabled={busy === a.id} onClick={() => decide(a, true, o.id)} className={o.id === options[0].id ? "primary" : ""}>{o.label}</button>
         )) : (
           <>
-            <button className="primary" disabled={busy === a.id} onClick={() => decide(a, true)}>{a.kind === "clarification" ? "Send answer" : "Approve"}</button>
-            <button disabled={busy === a.id} onClick={() => decide(a, false)}>{a.kind === "clarification" ? "Skip" : "Decline"}</button>
+            <button className="primary" disabled={busy === a.id} onClick={() => decide(a, true)}>{a.kind === "clarification" ? "Send answer" : money ? "Yes, do it" : "Approve"}</button>
+            <button disabled={busy === a.id} onClick={() => decide(a, false)}>{a.kind === "clarification" ? "Skip" : money ? "No, cancel" : "Decline"}</button>
           </>
         )}
       </div>

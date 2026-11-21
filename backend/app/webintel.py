@@ -95,9 +95,19 @@ async def search(query: str, *, topic: str = "general", period: str | None = Non
     return _shape(None, hits[:max_results], "fallback")
 
 
-async def news(topic: str = "", period: str = "day", max_results: int = 6) -> dict:
-    q = topic.strip() or "top news today in India and the world"
-    return await search(q, topic="news", period=period if period in {"day", "week"} else "day", max_results=max_results)
+async def news(topic: str = "", period: str = "day", max_results: int = 8) -> dict:
+    """Headlines for a topic (default: India and the world). The user is in India, so a bare 'news' or 'India' leans
+    Indian. A thin day window is widened to the week rather than answering with almost nothing; every result carries its
+    own date, so the user can see exactly how fresh it is."""
+    period = period if period in {"day", "week"} else "day"
+    t = topic.strip()
+    q = "top headlines in India today and major world news" if not t or t.lower() in {"news", "india", "india news", "today"} else t
+    out = await search(q, topic="news", period=period, max_results=max_results)
+    if len(out["results"]) < 4 and period == "day":
+        wider = await search(q, topic="news", period="week", max_results=max_results)
+        if len(wider["results"]) > len(out["results"]):
+            out = wider | {"widened": "week"}
+    return out
 
 
 # ---- reading a page ---------------------------------------------------------------------------------------------
