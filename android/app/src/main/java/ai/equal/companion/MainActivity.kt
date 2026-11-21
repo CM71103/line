@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
     private fun appUrl(): String {
         val p = vm.prefs
         val token = if (p.token.isNotEmpty()) "&token=" + URLEncoder.encode(p.token, "UTF-8") else ""
-        return "${p.server}/app?native=1$token"
+        return "${p.server}/app2/?native=1$token"
     }
 
     @SuppressLint("SetJavaScriptEnabled")

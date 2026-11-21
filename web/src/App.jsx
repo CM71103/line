@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
 import Thread from "./Thread.jsx";
 import { ApprovalCards, Progress, useSuggestions } from "./Cards.jsx";
-import { api } from "./api.js";
+import { api, DEVICE, NATIVE, SURFACE } from "./api.js";
 import Today from "./pages/Today.jsx";
 import You from "./pages/You.jsx";
 import Activity from "./pages/Activity.jsx";
@@ -30,7 +30,7 @@ function ModeSwitch({ busyLocal }) {
     const i = setInterval(refresh, 5000);
     return () => clearInterval(i);
   }, [refresh]);
-  if (!s.available) return null;
+  if (!s.available || NATIVE) return null;        // The Line lives on the laptop; the phone app has no such switch
   const locked = s.locked || busyLocal;
   const flip = async () => {
     if (locked) return;
@@ -112,6 +112,7 @@ export default function App() {
     if (!v) return;
     sentByVoice.current = byVoice;
     setText("");
+    agent.setState({ ...(agent.state || {}), device: DEVICE, surface: SURFACE });   // which device is talking
     agent.addMessage({ id: crypto.randomUUID(), role: "user", content: v });
     copilotkit.runAgent({ agent }).catch((e) => setStatus("Couldn’t reach Unequal — " + e.message));
   };
@@ -124,7 +125,9 @@ export default function App() {
       setMood("thinking");
       setStatus("Understanding…");
       try {
-        const j = await transcribe(await stop());
+        const got = await stop();
+        const j = got instanceof Blob ? await transcribe(got) : got;      // the phone app returns the transcript itself
+        if (j.error) throw new Error(j.error);
         if (j.text) send(j.text, true);
         else {
           setMood("idle");

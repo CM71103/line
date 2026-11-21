@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -178,12 +179,16 @@ def task_detail(task_id: str) -> dict:
 
 @app.post(f"{API}/tasks", dependencies=[Depends(auth)], status_code=201)
 async def create_task(body: TaskIn, request: Request):
-    from . import devices, sessions
     device = request.headers.get("x-equal-device") or ("phone" if "native=1" in (request.headers.get("referer") or "") else "")
+    surface = request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")   # line | web | phone
+    return await _run_task(body, device, surface)
+
+
+async def _run_task(body: TaskIn, device: str, surface: str):
+    from . import devices, sessions
     if device:
         devices.set_active(device)
         devices.seen(device)
-    surface = request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")   # line | web | phone
     user_turn = sessions.add_turn("user", body.instruction, device, {"surface": surface, "source": body.source})
     session_id = user_turn["session_id"]
     if body.attachments:   # shared content always goes through the planner
@@ -193,7 +198,7 @@ async def create_task(body: TaskIn, request: Request):
     from . import router
     out = await router.handle(body.instruction, device=device, source=body.source, language=body.language,
                               session_id=session_id,
-                              desktop_links_on_client=device == "desktop" and request.headers.get("x-equal-surface") == "line")
+                              desktop_links_on_client=device == "desktop" and surface == "line")
     links = {"desktop_urls": out["desktop_urls"]} if out["desktop_urls"] else {}
     if out["plan_task"]:
         return {**out["plan_task"], **links}
@@ -771,7 +776,10 @@ async def agui(body: AguiIn, request: Request):
             yield ev({"type": "RUN_FINISHED", "threadId": tid_, "runId": rid})
             return
         try:
-            task = await create_task(TaskIn(instruction=text[:4000], source="text"), request)
+            st = body.state or {}
+            device = st.get("device") or request.headers.get("x-equal-device") or ""
+            surface = st.get("surface") or request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")
+            task = await _run_task(TaskIn(instruction=text[:4000], source="text"), device, surface)
             task_id = task["id"]
             last = None
             for _ in range(1800):                               # up to ~12 min (approvals can wait)
@@ -952,6 +960,37 @@ def web_app(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/app2/" + (("?" + str(request.url.query)) if request.url.query else ""))
     return FileResponse(STATIC / "app.html")
+
+
+@app.api_route("/copilotkit", methods=["GET", "POST", "OPTIONS"], dependencies=[Depends(auth)])
+@app.api_route("/copilotkit/{rest:path}", methods=["GET", "POST", "OPTIONS"], dependencies=[Depends(auth)])
+async def copilotkit_proxy(request: Request, rest: str = ""):
+    """The React app talks to CopilotKit's runtime through this backend, so one address (and one token) works on the
+    laptop, the phone and a hosted server. The runtime itself (web/runtime) only listens locally."""
+    import httpx
+    from fastapi.responses import StreamingResponse
+    url = f"http://127.0.0.1:{os.getenv('COPILOT_PORT', '4000')}/copilotkit" + (f"/{rest}" if rest else "")
+    if request.url.query:
+        url += "?" + request.url.query
+    client = httpx.AsyncClient(timeout=None)
+    req = client.build_request(request.method, url, content=await request.body(),
+                               headers={k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")})
+    try:
+        r = await client.send(req, stream=True)
+    except httpx.HTTPError:
+        await client.aclose()
+        raise HTTPException(503, "The CopilotKit runtime isn't running (start it with web/runtime/server.mjs).")
+
+    async def body_iter():
+        try:
+            async for chunk in r.aiter_raw():
+                yield chunk
+        finally:
+            await r.aclose()
+            await client.aclose()
+    drop = {"content-length", "transfer-encoding", "content-encoding", "connection"}
+    return StreamingResponse(body_iter(), status_code=r.status_code,
+                             headers={k: v for k, v in r.headers.items() if k.lower() not in drop})
 
 
 # The React + CopilotKit version of the Talk screen (built from /web). Served only when it has been built.

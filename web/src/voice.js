@@ -1,10 +1,26 @@
 // Push-to-talk + spoken replies, with an audio level for the Thread. Uses the backend's /voice/* (OpenAI or Sarvam).
-import { BASE, headers } from "./api.js";
+import { BASE, NATIVE, headers } from "./api.js";
 
 let ac;
 const ctx = () => (ac ||= new (window.AudioContext || window.webkitAudioContext)());
 
+// Inside the Android app the microphone, transcription and levels come from the native bridge.
+function nativeRecording(onLevel) {
+  let finish;
+  window.__native = {
+    ...(window.__native || {}),
+    level: (l) => onLevel(Math.min(1, Number(l) || 0)),
+    transcribing: () => {},
+    transcript: (p) => finish?.(typeof p === "string" ? JSON.parse(p) : p),
+    callState: () => {},
+    refresh: () => {},
+  };
+  NATIVE.startListening();
+  return Promise.resolve(() => new Promise((resolve) => { finish = resolve; NATIVE.stopListening(); }));
+}
+
 export async function startRecording(onLevel) {
+  if (NATIVE) return nativeRecording(onLevel);
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   const rec = new MediaRecorder(stream);
   const chunks = [];

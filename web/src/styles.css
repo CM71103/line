@@ -94,10 +94,15 @@ main { position: relative; display: flex; flex-direction: column; min-height: 0;
 .mic.rec { animation: beat 1s ease-in-out infinite; }
 
 @media (max-width: 760px) {
-  .app { grid-template-columns: 1fr; }
-  .side { display: none; }
+  .app { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+  /* phone: the sidebar becomes a bottom tab bar */
+  .side { grid-row: 2; flex-direction: row; justify-content: space-around; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); background: var(--surface); }
+  .side .brand, .side .foot { display: none; }
+  .side .nav { width: auto; flex: 1; text-align: center; padding: 10px 2px; font-size: 12px; border-radius: 12px; }
   main { padding: 14px 16px 0; }
   .msg { grid-template-columns: 1fr; gap: 2px; }
+  .composer { bottom: 12px; width: calc(100% - 32px); }
+  .thread { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 

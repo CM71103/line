@@ -18,6 +18,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .icon svg { width: 16px; height: 16px; }
 .icon[aria-pressed="true"], .icon[aria-expanded="true"] { color: #fff; background: #111; border-color: #111; }
 #keyboardForm { height: 46px; margin-top: 8px; border-radius: 23px; padding: 0 7px 0 14px; }
+#ask { box-sizing: border-box; height: 46px; margin-top: 8px; border-radius: 23px; padding: 0 6px 0 16px; display: flex; align-items: center; gap: 8px; background: #fff; border: 1.5px solid #0a0a0a; }
+#askText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#askInput { border: 0; outline: 0; background: transparent; font: inherit; flex: 1; min-width: 0; }
+#ask button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid #e0e0e4; background: #fff; font-size: 13px; flex: none; }
+#ask button.yes { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
 #message { border: 0; outline: 0; background: transparent; color: inherit; font: inherit; flex: 1; min-width: 0; }
 </style>
 </head>
@@ -32,6 +37,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h2m2 0h2m2 0h2m2 0h1M6 12h2m2 0h2m2 0h2m2 0h1M8 16h8"/></svg>
   </button>
 </div>
+<div id="ask" role="alertdialog" aria-live="assertive" hidden></div>
 <form id="keyboardForm" hidden>
   <input id="message" aria-label="Message to Unequal" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
 </form>
@@ -100,6 +106,41 @@ addEventListener("mousemove", (event) => {
   }
 });
 addEventListener("mouseup", () => { down = null; });
+
+// ---- approvals right in the bar: the request, and the decision, without opening the app ----
+let asking = null;
+const clip = (text, n) => (text && text.length > n ? text.slice(0, n - 1) + "…" : text || "");
+function showAsk(a) {
+  asking = a;
+  const box = $("#ask");
+  const options = (a.options || []).slice(0, 2);
+  const free = a.kind === "clarification" && !(a.options || []).length;
+  box.innerHTML = "";
+  const label = document.createElement(free ? "input" : "span");
+  if (free) { label.id = "askInput"; label.placeholder = clip(a.title, 40); label.setAttribute("aria-label", a.title); }
+  else { label.id = "askText"; label.textContent = clip(a.title, 64); label.title = a.title; }
+  if (!options.length || free) box.append(label);          // with options the question is the status line: the row is for buttons
+  const btn = (text, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; if (cls) b.className = cls; b.onclick = fn; box.append(b); };
+  if (options.length) { options.forEach((o, i) => btn(clip(o.label, 22), i ? "" : "yes", () => decideAsk(true, o.id))); btn("Later", "", () => decideAsk(false)); }
+  else if (free) { btn("Send", "yes", () => decideAsk(true, null, label.value.trim())); btn("Skip", "", () => decideAsk(false)); }
+  else { btn("Decline", "", () => decideAsk(false)); btn("Approve", "yes", () => decideAsk(true)); }
+  box.hidden = false;
+  native()?.expand?.(true);
+  status(options.length ? clip(a.title, 40) : "Needs your OK", "needs");
+  if (free) label.focus();
+}
+function hideAsk() {
+  asking = null; $("#ask").hidden = true;
+  if ($("#keyboardForm").hidden) native()?.expand?.(false);
+}
+async function decideAsk(approved, choice, value) {
+  const a = asking; if (!a) return;
+  hideAsk();
+  try {
+    await post(`/api/v1/approvals/${a.id}/decision`, { approved, choice: choice || null, payload: value ? { value } : null });
+    status(approved ? "Done, carrying on" : "Okay, not doing that", "idle");
+  } catch (error) { status(error.message, "idle"); }
+}
 
 function setKeyboard(open) {
   $("#keyboardForm").hidden = !open;
@@ -363,8 +404,12 @@ function connect() {
   const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/v1/stream" + suffix);
   ws.onmessage = (message) => {
     const event = JSON.parse(message.data);
-    if (paused || busy || playback || micOn) return;
-    if (event.type === "approval.requested") status("Approval needed in Unequal", "needs");
+    if (paused) return;
+    if (event.type === "approval.requested") showAsk(event.data);       // approvals always reach the user
+    else if (event.type === "approval.decided" && asking && event.data.id === asking.id) hideAsk();
+    else if (busy || playback || micOn || asking) return;                // progress text only when idle
+    else if (event.type === "plan.created") status(`${(event.data.steps || []).length} agents working…`, "thinking");
+    else if (event.type === "task.completed" && event.data.spoken) status(clip(event.data.spoken, 70), "idle");
   };
   ws.onclose = () => setTimeout(connect, 2500);
 }
