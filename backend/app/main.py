@@ -879,6 +879,22 @@ def calendar(days: int = 14):
     return {"events": out}
 
 
+@app.get(f"{API}/logo", dependencies=[Depends(auth)])
+async def logo(domain: str = "", name: str = ""):
+    """An icon for a website (its own favicon, fetched once and cached) or a letter tile for a name. Only sites that
+    appeared in this session's activity are fetched; anything else gets a letter tile."""
+    from fastapi.responses import Response
+
+    from . import logos
+    headers = {"Cache-Control": "public, max-age=86400"}
+    d = domain.lower().strip().removeprefix("www.")
+    if d and logos.DOMAIN_RE.match(d) and logos.seen_domain(d):
+        data, mime = await logos.icon(d)
+    else:
+        data, mime = logos.monogram(name or (d.split(".")[-2] if "." in d else d) or "?"), "image/svg+xml"
+    return Response(data, media_type=mime, headers=headers)
+
+
 @app.get(f"{API}/session/activity", dependencies=[Depends(auth)])
 def session_activity(after: float = 0, window_s: int = 900):
     """Everything Unequal is doing right now, for the progress dropdown: tool steps (with brand + label), team agents,
@@ -890,7 +906,7 @@ def session_activity(after: float = 0, window_s: int = 900):
     steps, agents = [], []
     if cur:
         events = db.query("SELECT seq, type, data, ts FROM events WHERE session_id = ? AND ts >= ? AND type IN "
-                          "('mcp.call', 'mcp.result') ORDER BY seq", [cur["id"], since])
+                          "('mcp.call', 'mcp.result', 'web.sources') ORDER BY seq", [cur["id"], since])
         steps = brands.activity(events)
         for a in db.query("SELECT a.id, a.role, a.title, a.instruction, a.status, a.current_operation, a.error, a.output, a.started_at "
                           "FROM agent_runs a JOIN tasks t ON t.id = a.task_id WHERE t.session_id = ? AND a.created_at >= ? "

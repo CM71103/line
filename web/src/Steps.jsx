@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useActivity } from "./activity.js";
+import { TOKEN } from "./api.js";
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "SKIPPED", "CANCELLED"]);
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s || "");
@@ -15,7 +16,8 @@ const GENERIC = {
 };
 
 export function Logo({ brand, src, size = 16 }) {
-  const url = src ? `${import.meta.env.BASE_URL.replace(/app2\/$/, "")}${src.replace(/^\//, "")}` : null;
+  const root = import.meta.env.BASE_URL.replace(/app2\/$/, "");
+  const url = src ? `${root}${src.replace(/^\//, "")}${TOKEN && src.startsWith("/api/") ? (src.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN) : ""}` : null;
   if (url) return <img className="logo" src={url} alt="" width={size} height={size} draggable={false} />;
   return (
     <svg className="logo generic" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -30,7 +32,7 @@ function Light({ color, status }) {
 }
 
 const norm = (item, kind) => kind === "step"
-  ? { key: `s${item.id}`, kind, brand: item.brand, color: item.color, logo: item.logo, label: item.label, detail: item.ms != null ? `${item.ms >= 1000 ? (item.ms / 1000).toFixed(1) + " s" : item.ms + " ms"}` : "",
+  ? { key: `s${item.id}`, kind, brand: item.brand, color: item.color, logo: item.logo, sources: item.sources || [], label: item.label, detail: item.ms != null ? `${item.ms >= 1000 ? (item.ms / 1000).toFixed(1) + " s" : item.ms + " ms"}` : "",
       status: item.status === "running" ? "running" : item.status === "ok" ? "done" : "failed" }
   : { key: `a${item.id}`, kind, brand: item.brand, color: item.color, logo: item.logo, label: `${item.role_label} agent`, sub: clip(item.error || item.summary || item.operation || item.title, 110),
       status: !TERMINAL.has(item.status) ? (item.status === "QUEUED" ? "queued" : "running") : item.status === "COMPLETED" ? "done" : "failed",
@@ -49,7 +51,7 @@ export function Progress({ thinking = false }) {
   const now = running[running.length - 1] || rows.filter((r) => r.status === "queued")[0];
   const done = rows.filter((r) => r.status === "done").length;
   const failed = rows.filter((r) => r.status === "failed").length;
-  const total = feed.steps.length ? ((feed.steps.at(-1).ts - first) || 0) : 0;
+  const total = feed.steps.length ? Math.max(0, Math.max(...feed.steps.map((s) => s.ts + (s.ms || 0) / 1000)) - first) : 0;   // first start to last finish
   const headline = now ? now.label : thinking && !rows.length ? "Thinking" :
     failed ? `${done} done · ${failed} didn’t work` : `Done · ${rows.length} step${rows.length === 1 ? "" : "s"}`;
   const lead = now || rows.at(-1);
@@ -71,7 +73,9 @@ export function Progress({ thinking = false }) {
             <li key={r.key} className={r.status}>
               <Light color={r.color} status={r.status} />
               <Logo brand={r.brand} src={r.logo} />
-              <div><strong>{r.label}</strong>{r.sub ? <p>{r.sub}</p> : null}</div>
+              <div><strong>{r.label}</strong>
+                {r.sources?.length ? <span className="sources" title={r.sources.map((s) => s.domain).join(", ")}>{r.sources.map((s) => <Logo key={s.domain} brand={s.brand} src={s.logo} size={14} />)}</span> : null}
+                {r.sub ? <p>{r.sub}</p> : null}</div>
               <em>{r.status === "queued" ? "waiting" : r.detail}</em>
             </li>
           ))}

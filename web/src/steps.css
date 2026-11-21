@@ -14,6 +14,9 @@
 .chev { color: var(--muted); transition: transform .2s; }
 .chev.open { transform: rotate(180deg); }
 
+.sources { display: inline-flex; vertical-align: middle; margin-left: 8px; }
+.sources .logo { width: 14px; height: 14px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1.5px #fff; margin-left: -3px; }
+.sources .logo:first-child { margin-left: 0; }
 .logo { flex: none; display: block; object-fit: contain; }
 .logo.generic { color: var(--ink); }
 

@@ -341,7 +341,9 @@ async def search_web(query: str) -> str:
     result says provider "fallback", tell the user it came from a basic search without dates."""
     from . import webintel
     try:
-        return _j(await webintel.search(query))
+        out = await webintel.search(query)
+        webintel.announce("search_web", [r["source"] for r in out["results"]])
+        return _j(out)
     except Exception as e:
         return _j({"error": f"Search failed ({type(e).__name__})."})
 

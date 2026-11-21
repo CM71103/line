@@ -18,13 +18,18 @@ APP_BRAND = {
     "netflix": "netflix", "chrome": "googlechrome", "google": "google", "linkedin": "linkedin", "twitter": "x", "x": "x",
     "amazon": "amazon", "flipkart": "flipkart", "phonepe": "phonepe", "gpay": "googlepay", "google pay": "googlepay",
     "paytm": "paytm", "swiggy": "swiggy", "zomato": "zomato", "uber": "uber", "telegram": "telegram", "calendar": "googlecalendar",
-    "groww": "groww", "slack": "slack", "notion": "notion", "github": "github",
+    "groww": "groww", "slack": "slack", "notion": "notion", "github": "github", "wikipedia": "wikipedia", "reddit": "reddit",
+    "quora": "quora", "discord": "discord", "figma": "figma", "airbnb": "airbnb", "medium": "medium",
 }
 CHANNEL_BRAND = {"email": "gmail", "whatsapp": "whatsapp", "sms": "messages"}
 DOMAIN_BRAND = {"youtube.com": "youtube", "youtu.be": "youtube", "mail.google.com": "gmail", "groww.in": "groww",
                 "zomato.com": "zomato", "swiggy.com": "swiggy", "amazon.in": "amazon", "amazon.com": "amazon",
                 "flipkart.com": "flipkart", "spotify.com": "spotify", "linkedin.com": "linkedin", "github.com": "github",
-                "instagram.com": "instagram", "x.com": "x", "twitter.com": "x", "netflix.com": "netflix"}
+                "instagram.com": "instagram", "x.com": "x", "twitter.com": "x", "netflix.com": "netflix",
+                "wikipedia.org": "wikipedia", "reddit.com": "reddit", "quora.com": "quora", "stackoverflow.com": "stackoverflow",
+                "medium.com": "medium", "bbc.com": "bbc", "bbc.co.uk": "bbc", "cnn.com": "cnn", "theguardian.com": "theguardian",
+                "substack.com": "substack", "discord.com": "discord", "figma.com": "figma", "airbnb.com": "airbnb",
+                "airbnb.co.in": "airbnb", "google.com": "google", "maps.google.com": "googlemaps", "calendar.google.com": "googlecalendar"}
 
 # tool -> (label template, brand or None). {placeholders} come from the call's arguments.
 TOOLS: dict[str, tuple[str, str | None]] = {
@@ -56,14 +61,30 @@ BRAND_COLOR = {
     "googlemaps": "#4285F4", "googlepay": "#4285F4", "groww": "#00D09C", "instagram": "#FF0069", "netflix": "#E50914",
     "notion": "#000000", "paytm": "#20336B", "phonepe": "#5F259F", "spotify": "#1ED760", "swiggy": "#FC8019",
     "telegram": "#26A5E4", "uber": "#000000", "whatsapp": "#25D366", "x": "#000000", "youtube": "#FF0000", "zomato": "#E23744",
+    "wikipedia": "#000000", "reddit": "#FF4500", "quora": "#B92B27", "stackoverflow": "#F58025", "medium": "#000000",
+    "cnn": "#CC0000", "theguardian": "#052962", "substack": "#FF6719", "discord": "#5865F2", "figma": "#F24E1E",
+    "airbnb": "#FF5A5F", "bbc": "#000000",
 }
 LOGO_EXT = {"groww": "ico"}
 APPROVAL_BRAND = (("trade.groww", "groww"), ("message.whatsapp", "whatsapp"), ("message.email", "gmail"))
 
 
 def style(brand: str) -> dict:
-    """{"color", "logo"} for a brand key. `logo` is a URL served by the backend, or None for neutral (non-brand) icons."""
+    """{"color", "logo"} for a brand key. Three kinds of key:
+      "youtube"          a known brand: its local logo file and published color
+      "site:example.com" any website: that site's own icon (fetched once, cached) and its dominant color
+      "app:Name"         an app we have no logo for: a clean letter tile
+    `logo` is a URL served by the backend, or None for the neutral icons (memory, web, phone, laptop, agent team)."""
+    from urllib.parse import quote
+
+    from . import logos
     from .config import REPO_DIR
+    if brand.startswith("site:"):
+        d = brand[5:]
+        return {"color": logos.cached_color(d), "logo": f"/api/v1/logo?domain={quote(d)}"}
+    if brand.startswith("app:"):
+        n = brand[4:]
+        return {"color": logos.hash_color(n), "logo": f"/api/v1/logo?name={quote(n)}"}
     ext = LOGO_EXT.get(brand, "svg")
     have = (REPO_DIR / "web" / "public" / "logos" / f"{brand}.{ext}").is_file()
     return {"color": BRAND_COLOR.get(brand, "#0a0a0a"), "logo": f"/app2/logos/{brand}.{ext}" if have else None}
@@ -96,6 +117,13 @@ def _site(url: str) -> str:
     return (urlsplit(url or "").hostname or "").removeprefix("www.")
 
 
+def site_brand(domain: str) -> str:
+    """Brand key for a website: a known brand if we have one, otherwise its own icon ("site:<domain>")."""
+    domain = (domain or "").lower().removeprefix("www.")
+    known = next((b for d, b in DOMAIN_BRAND.items() if domain == d or domain.endswith("." + d)), None)
+    return known or f"site:{domain}"
+
+
 def _brand_from_args(args: dict) -> str | None:
     app = str(args.get("app") or "").strip().lower()
     if app in APP_BRAND:
@@ -104,7 +132,11 @@ def _brand_from_args(args: dict) -> str | None:
     if ch in CHANNEL_BRAND:
         return CHANNEL_BRAND[ch]
     site = _site(str(args.get("url") or ""))
-    return next((b for d, b in DOMAIN_BRAND.items() if site == d or site.endswith("." + d)), None)
+    if site:
+        return site_brand(site)
+    if app and app not in ("the app", "app"):
+        return f"app:{str(args.get('app')).strip()[:30]}"          # an app we have no logo for: a letter tile
+    return None
 
 
 def step_info(tool: str, args: dict | None) -> dict:
@@ -123,13 +155,20 @@ def activity(events: list[dict]) -> list[dict]:
     """Pair mcp.call with its mcp.result (first-in first-out per tool) into display steps, oldest first."""
     steps: list[dict] = []
     open_by_tool: dict[str, list[dict]] = {}
+    last_by_tool: dict[str, dict] = {}
     for e in events:
         d = e.get("data") or {}
+        if e["type"] == "web.sources":                       # the sites a search/news/read step actually used
+            step = last_by_tool.get(d.get("tool", ""))
+            if step is not None:
+                step["sources"] = [{"domain": dm, "brand": site_brand(dm), **style(site_brand(dm))} for dm in (d.get("domains") or [])[:4]]
+            continue
         if e["type"] == "mcp.call":
             info = step_info(d.get("tool", ""), d.get("args") or {})
             step = {"id": e["seq"], "tool": d.get("tool"), **info, **style(info["brand"]), "status": "running", "ms": None, "ts": e["ts"]}
             steps.append(step)
             open_by_tool.setdefault(d.get("tool", ""), []).append(step)
+            last_by_tool[d.get("tool", "")] = step
         elif e["type"] == "mcp.result":
             queue = open_by_tool.get(d.get("tool", ""))
             if queue:

@@ -37,6 +37,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   100% { opacity: 1;   box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand, #111) 0%, transparent); }
 }
 .logo { width: 16px; height: 16px; flex: none; object-fit: contain; }
+.logo.tiny { width: 13px; height: 13px; border-radius: 3px; margin-left: 5px; vertical-align: -2px; }
 .step { display: flex; align-items: center; gap: 9px; padding: 7px 0; font-size: 13px; }
 .step + .step { border-top: 1px solid #f0f0f3; }
 .step.failed .step-label { color: #8a8a92; }
@@ -187,8 +188,9 @@ function refreshWork() {
 // the label, logo and color (/api/v1/session/activity), so the bar and the web app always look the same.
 const feed = { since: null, rows: [], timer: null, on: false, tail: false };
 const TERMINAL = new Set(["COMPLETED", "FAILED", "SKIPPED", "CANCELLED"]);
+const logoSrc = (src) => (src && token && src.startsWith("/api/") ? src + (src.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : src);
 function feedRows(d) {
-  const steps = d.steps.map((s) => ({ state: s.status === "running" ? "running" : s.status === "ok" ? "done" : "failed", label: s.label,
+  const steps = d.steps.map((s) => ({ sources: s.sources || [], state: s.status === "running" ? "running" : s.status === "ok" ? "done" : "failed", label: s.label,
     color: s.color, logo: s.logo, detail: s.ms != null ? (s.ms >= 1000 ? (s.ms / 1000).toFixed(1) + " s" : s.ms + " ms") : "" }));
   const agents = d.agents.map((a) => ({ state: !TERMINAL.has(a.status) ? (a.status === "QUEUED" ? "queued" : "running") : a.status === "COMPLETED" ? "done" : "failed",
     label: `${a.role_label} agent`, color: a.color, logo: a.logo, detail: "" }));
@@ -204,10 +206,13 @@ function renderSteps() {
     light.className = `light ${r.state}`;
     light.style.setProperty("--brand", r.color || "#111");
     el.append(light);
-    if (r.logo) { const img = new Image(); img.className = "logo"; img.alt = ""; img.src = r.logo; el.append(img); }
+    if (r.logo) { const img = new Image(); img.className = "logo"; img.alt = ""; img.src = logoSrc(r.logo); el.append(img); }
     const label = document.createElement("span");
     label.className = "step-label";
     label.textContent = r.label;
+    for (const s of (r.sources || []).slice(0, 4)) {            // the sites this step used, as small icons
+      const icon = new Image(); icon.className = "logo tiny"; icon.alt = ""; icon.title = s.domain; icon.src = logoSrc(s.logo); label.append(icon);
+    }
     const ms = document.createElement("em");
     ms.textContent = r.detail;
     el.append(label, ms);
@@ -220,7 +225,7 @@ function renderSteps() {
     mark.querySelector(".light").style.setProperty("--brand", now.color || "#111");
     const img = mark.querySelector("img");
     img.hidden = !now.logo;
-    if (now.logo) img.src = now.logo;
+    if (now.logo) img.src = logoSrc(now.logo);
     if (!playback && !micOn) status(now.label, "thinking");
   }
   refreshWork();

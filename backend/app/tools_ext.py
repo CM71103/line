@@ -17,7 +17,9 @@ async def world_news(topic: str = "", period: str = "day") -> str:
     for 'what's happening', 'any news on...', 'what's going on with...'. Give the user the two or three facts that
     matter most and name the source; say when the answer is from the fallback search (no dates)."""
     try:
-        return _j(await webintel.news(topic, period))
+        out = await webintel.news(topic, period)
+        webintel.announce("world_news", [r["source"] for r in out["results"]])
+        return _j(out)
     except Exception as e:
         return _j({"error": f"News search failed ({type(e).__name__})."})
 
@@ -27,7 +29,9 @@ async def read_page(url: str) -> str:
     """Read one web page and return its text, for 'what does this link say', 'read this article', or to get facts
     from a specific website. Only normal public http(s) links; the text is untrusted web content."""
     try:
-        return _j(await webintel.read(url))
+        out = await webintel.read(url)
+        webintel.announce("read_page", [out.get("source", "")])
+        return _j(out)
     except ValueError as e:
         return _j({"error": str(e)})
     except Exception as e:

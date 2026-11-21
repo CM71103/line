@@ -34,6 +34,14 @@ def _headers() -> dict:
     return {"Authorization": f"Bearer {settings.tavily_api_key}", "Content-Type": "application/json"}
 
 
+def announce(tool: str, domains: list[str]) -> None:
+    """Tell the UI which sites a step used, so it can show their logos next to the step."""
+    from .events import bus
+    seen = list(dict.fromkeys(d for d in domains if d))
+    if seen:
+        bus.publish("web.sources", {"tool": tool, "domains": seen[:6]}, actor="web")
+
+
 def _domain(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
 
