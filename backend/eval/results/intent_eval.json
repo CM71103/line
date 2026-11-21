@@ -3,7 +3,7 @@
   "utterances": 38,
   "utterance_accuracy": 1.0,
   "clause_accuracy": 1.0,
-  "p95_ms": 4.5
+  "p95_ms": 3.8
  },
  "rows": [
   {
@@ -24,7 +24,7 @@
     ]
    ],
    "ok": true,
-   "ms": 272.0
+   "ms": 143.0
   },
   {
    "text": "YouTube lo Arijit Singh songs pettu",
@@ -44,7 +44,7 @@
     ]
    ],
    "ok": true,
-   "ms": 4.5
+   "ms": 5.7
   },
   {
    "text": "play arijit singh on youtube",
@@ -64,7 +64,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.8
+   "ms": 0.7
   },
   {
    "text": "Spotify pe lofi chalao",
@@ -174,7 +174,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.6
+   "ms": 1.7
   },
   {
    "text": "find the cheapest flight to Bengaluru on Friday and get back to me",
@@ -194,7 +194,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.2
+   "ms": 1.1
   },
   {
    "text": "prepare the Atlas weekly report on my PC tonight",
@@ -214,7 +214,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.0
+   "ms": 0.8
   },
   {
    "text": "laptop lo invoice download chesi folder lo save cheyyi",
@@ -234,7 +234,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.2
+   "ms": 1.5
   },
   {
    "text": "what's due this week",
@@ -254,7 +254,7 @@
     ]
    ],
    "ok": true,
-   "ms": 2.5
+   "ms": 2.3
   },
   {
    "text": "aaj kya hai mera schedule",
@@ -274,7 +274,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.7
+   "ms": 0.8
   },
   {
    "text": "when is my electricity bill due",
@@ -294,7 +294,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.0
+   "ms": 0.5
   },
   {
    "text": "rent entha Raj uncle ki",
@@ -314,7 +314,7 @@
     ]
    ],
    "ok": true,
-   "ms": 2.1
+   "ms": 1.4
   },
   {
    "text": "dentist appointment eppudu",
@@ -374,7 +374,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.0
+   "ms": 0.8
   },
   {
    "text": "remind me to pay rent on the 1st",
@@ -394,7 +394,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.7
+   "ms": 0.8
   },
   {
    "text": "Amma ki Diwali plans gurinchi message pampu",
@@ -414,7 +414,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.9
+   "ms": 0.7
   },
   {
    "text": "send the deck to Priya",
@@ -454,7 +454,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.4
+   "ms": 0.5
   },
   {
    "text": "avunu",
@@ -494,7 +494,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.4
+   "ms": 0.5
   },
   {
    "text": "no don't send",
@@ -514,7 +514,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.5
+   "ms": 0.4
   },
   {
    "text": "vaddu",
@@ -534,7 +534,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.3
+   "ms": 0.4
   },
   {
    "text": "stop",
@@ -614,7 +614,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.6
+   "ms": 0.8
   },
   {
    "text": "what did my landlord say about the rent increase",
@@ -634,7 +634,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.9
+   "ms": 0.8
   },
   {
    "text": "naa flight eppudu",
@@ -674,7 +674,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.7
+   "ms": 0.8
   },
   {
    "text": "search for best biryani near Kondapur",
@@ -714,7 +714,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.7
+   "ms": 0.5
   },
   {
    "text": "check the Atlas tracker, make a status deck and email it to Priya",
@@ -754,7 +754,7 @@
     ]
    ],
    "ok": true,
-   "ms": 5.5
+   "ms": 3.8
   },
   {
    "text": "यूट्यूब पर गाने चलाओ",
@@ -774,7 +774,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.6
+   "ms": 1.9
   }
  ]
 }

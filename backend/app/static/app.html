@@ -100,10 +100,16 @@ h1 { font-family: var(--serif); font-size: 38px; letter-spacing: -.015em; margin
 .knowledge-rows { margin: 8px 0 0; padding: 0; list-style: none; }
 .knowledge-rows dd { margin: 0; }
 .knowledge-rows dt { min-width: 100px; }
-#lineToggle { grid-column: 1 / -1; justify-self: start; margin-bottom: -14px; display: flex; align-items: center; gap: 8px; background: var(--surface); }
+#lineToggle { grid-column: 1 / -1; justify-self: start; margin-bottom: -14px; position: relative; display: inline-grid; grid-template-columns: 1fr 1fr;
+  padding: 3px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font: inherit; cursor: pointer; }
 #lineToggle[hidden] { display: none; }
-#lineToggle::before { content: ""; width: 22px; height: 1px; border-radius: 100%; background: currentColor; }
-#lineToggle[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+#lineToggle::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px;
+  background: var(--ink); transition: transform .28s cubic-bezier(.3,.9,.3,1); }
+#lineToggle[aria-pressed="true"]::before { transform: translateX(100%); }
+#lineToggle span { position: relative; z-index: 1; padding: 8px 18px; font-size: 13px; font-weight: 500; white-space: nowrap; color: var(--muted); transition: color .2s; }
+#lineToggle[aria-pressed="false"] .lt-web, #lineToggle[aria-pressed="true"] .lt-line { color: var(--bg); }
+#lineToggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+#lineToggle:disabled { opacity: .55; cursor: progress; }
 .row { display: flex; gap: 12px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .row:last-child { border-bottom: 0; }
 .when { min-width: 74px; font-size: 12px; font-weight: 600; color: var(--ink); padding-top: 2px; }
@@ -182,7 +188,7 @@ textarea.field { min-height: 120px; resize: vertical; }
     <div class="demo" id="demoTag">Demo data</div>
     <!-- TALK -->
     <section class="view on talk" id="v-talk" style="display:grid">
-      <button class="chip" id="lineToggle" type="button" aria-pressed="false" title="Show The Line on the desktop" hidden>The Line</button>
+      <button id="lineToggle" type="button" role="switch" aria-pressed="false" aria-checked="false" aria-label="Where voice and typing happen" title="Choose where you talk to Unequal" hidden><span class="lt-web">Web app</span><span class="lt-line">The Line</span></button>
       <div class="stage">
         <canvas id="orb" width="900" height="300" aria-label="Unequal — tap to talk"></canvas>
         <div class="state" id="state">Tap the line to talk</div>
@@ -789,7 +795,7 @@ lineToggle.hidden = Boolean(NATIVE);
 function setLineButton(visible) {
   lineToggle.setAttribute("aria-pressed", String(visible));
   lineToggle.title = visible ? "The Line is handling voice. Click to take over here in the web app." : "Web app is handling voice. Click to hand over to The Line.";
-  lineToggle.textContent = visible ? "Mode: The Line" : "Mode: Web app";
+  lineToggle.setAttribute("aria-checked", String(visible));
   lineInput = !lineToggle.hidden && visible;
   $("#prompt").disabled = lineInput;
   $("#prompt").placeholder = lineInput ? "The Line is on: talk there, it all shows here. Switch mode to talk here." : "Ask Unequal anything…";
