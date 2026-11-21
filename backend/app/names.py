@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from indic_transliteration import sanscript
@@ -34,7 +35,8 @@ def to_latin(text: str) -> str:
 
 
 def phon(s: str) -> str:
-    s = to_latin(s).lower()
+    s = unicodedata.normalize("NFKD", to_latin(s).lower())
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))   # ITRANS 'è' (short e) -> e
     s = re.sub(r"[^a-z]", "", s)
     for a, b in (("aa", "a"), ("ee", "i"), ("ii", "i"), ("oo", "u"), ("uu", "u"), ("sh", "s"), ("th", "t"),
                  ("dh", "d"), ("bh", "b"), ("ph", "f"), ("kh", "k"), ("gh", "g"), ("ch", "c"), ("jh", "j"),

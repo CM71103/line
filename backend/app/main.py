@@ -346,6 +346,45 @@ async def task_stream(ws: WebSocket, task_id: str, token: str | None = Query(Non
     await stream(ws, token=token, task_id=task_id, after=after)
 
 
+# ---- desktop on your phone ------------------------------------------------------------
+class DesktopControlIn(BaseModel):
+    kind: str
+    x: float | None = None
+    y: float | None = None
+    text: str | None = None
+    key: str | None = None
+
+
+@app.get(f"{API}/desktop/view", response_class=HTMLResponse, dependencies=[Depends(auth)])
+def desktop_view(token: str = "", fps: float = 4):
+    if not settings.desktop_view:
+        raise HTTPException(403, "Desktop view is disabled on this machine")
+    from . import desktop
+    from html import escape
+    return (desktop.VIEWER_HTML.replace("__TOKEN__", escape(token)).replace("__FPS__", str(fps))
+            .replace("__CTRL__", "flex" if settings.desktop_control else "none"))
+
+
+@app.get(f"{API}/desktop/stream", dependencies=[Depends(auth)])
+def desktop_stream(fps: float = 4, monitor: int = 1):
+    if not settings.desktop_view:
+        raise HTTPException(403, "Desktop view is disabled on this machine")
+    from fastapi.responses import StreamingResponse
+    from . import desktop
+    return StreamingResponse(desktop.frames(fps, monitor), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.post(f"{API}/desktop/control", dependencies=[Depends(auth)])
+def desktop_control(body: DesktopControlIn):
+    from . import desktop
+    try:
+        return desktop.control(body.kind, body.x, body.y, body.text, body.key)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 # ---- artifacts & demo surfaces ---------------------------------------------------------
 @app.get("/artifacts/{path:path}", dependencies=[Depends(auth)])
 def artifact(path: str):

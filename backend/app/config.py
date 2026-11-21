@@ -83,6 +83,10 @@ class Settings:
 
     telephony_enabled = _bool("TELEPHONY_ENABLED", False)
 
+    # ---- Desktop on your phone ---------------------------------------------
+    desktop_view = _bool("DESKTOP_VIEW", True)        # stream the laptop screen to the phone (token required)
+    desktop_control = _bool("DESKTOP_CONTROL", False)  # allow taps/typing from the phone (off by default)
+
     # ---- Email (SMTP send + IMAP read; Gmail + App Password by default) -------
     email_address = _env("EMAIL_ADDRESS")
     email_password = _env("EMAIL_APP_PASSWORD")

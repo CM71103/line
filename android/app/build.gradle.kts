@@ -12,6 +12,8 @@ android {
     defaultConfig {
         applicationId = "ai.equal.companion"
         minSdk = 26
+        // Phones are arm64; pass -Pemulator to also include x86_64 (Desert Ant native libs are ~57 MB per ABI).
+        ndk { abiFilters += if (project.hasProperty("emulator")) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
@@ -53,4 +55,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // Desert Ant Labs on-device models (source-available licence, free < 100k monthly installs per model)
+    implementation("ai.desertant:tongue:4.3.0")   // text language ID, 2 MB bundled
+    implementation("ai.desertant:redact:4.3.0")   // reversible PII redaction before cloud calls
+    implementation("ai.desertant:voz:4.3.0")      // offline English ASR (model downloaded on first use)
 }
