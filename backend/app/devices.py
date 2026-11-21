@@ -36,6 +36,19 @@ def hello(device_id: str, info: dict | None = None) -> dict:
     return status(device_id)
 
 
+def seen(device_id: str) -> None:
+    """A request just came from this device: it is online. Keeps its name/info; announces it if it was offline."""
+    row = db.get("devices", "id", device_id)
+    if not row:
+        hello(device_id)
+        return
+    was_online = is_online(device_id)
+    db.update("devices", "id", device_id, {"last_seen": db.now()})
+    if not was_online:
+        bus.publish("device.online", {"device": device_id, "name": row["name"]}, actor=device_id)
+        _offer_pending(device_id)
+
+
 def is_online(device_id: str) -> bool:
     row = db.get("devices", "id", device_id)
     return bool(row and db.now() - row["last_seen"] < ONLINE_WINDOW_S)

@@ -65,3 +65,12 @@ def test_background_notification_contains_the_email_workers_result(monkeypatch):
         "status": "COMPLETED", "source": "background", "origin_device": "phone",
         "instruction": "Summarize the inbox", "spoken": results["s1"]["output"]["summary"], "error": None,
     })]
+
+
+def test_tools_accept_positional_and_keyword_calls(monkeypatch):
+    """Regression: send_link_to_laptop(url) failed with 'takes 0 positional arguments'."""
+    import webbrowser
+    monkeypatch.setattr(webbrowser, "open", lambda url: True)
+    monkeypatch.setattr(devices, "status", lambda: {})
+    assert mcp_tools.send_link_to_laptop("https://www.youtube.com/") == "Opened on the laptop."
+    assert mcp_tools.send_link_to_laptop(url="https://www.youtube.com/") == "Opened on the laptop."

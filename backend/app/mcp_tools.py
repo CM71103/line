@@ -35,6 +35,12 @@ def _j(obj) -> str:
 
 def traced(fn):
     """Record every tool call in the session trace: args, result, duration, device, errors."""
+    sig = inspect.signature(fn)
+
+    def named(args, kwargs):
+        """Accept positional calls too (tool(url) as well as tool(url=url)); the trace always records names."""
+        return dict(sig.bind(*args, **kwargs).arguments) if args else kwargs
+
     def start(kwargs):
         bus.publish("mcp.call", {"tool": fn.__name__, "args": {k: str(v)[:300] for k, v in kwargs.items()},
                                  "device": devices.active()}, actor="mcp")
@@ -46,7 +52,8 @@ def traced(fn):
 
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
-        async def aw(**kwargs):
+        async def aw(*args, **kwargs):
+            kwargs = named(args, kwargs)
             t0 = start(kwargs)
             try:
                 r = await fn(**kwargs)
@@ -58,7 +65,8 @@ def traced(fn):
         return aw
 
     @functools.wraps(fn)
-    def sw(**kwargs):
+    def sw(*args, **kwargs):
+        kwargs = named(args, kwargs)
         t0 = start(kwargs)
         try:
             r = fn(**kwargs)
@@ -199,7 +207,8 @@ def browse_in_background(task: str) -> str:
 def send_link_to_laptop(url: str) -> str:
     """Open a link on the laptop (e.g. something found on the phone)."""
     if devices.status() and not devices.is_online("desktop"):
-        return do_on_device(device="desktop", instruction=f"Open {url}")
+        out = json.loads(do_on_device(device="desktop", instruction=f"Open {url}"))
+        return out.get("note") or "Queued for your laptop."
     return "Opened on the laptop." if webbrowser.open(url) else "Couldn't open the link on your laptop."
 
 

@@ -1,0 +1,26 @@
+{
+  "name": "unequal-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "runtime": "node runtime/server.mjs"
+  },
+  "dependencies": {
+    "@ag-ui/client": "1.0.5",
+    "@copilotkit/react-core": "1.90.0",
+    "@copilotkit/runtime": "1.90.0",
+    "@copilotkit/runtime-client-gql": "1.90.0",
+    "@hono/node-server": "^1.13.5",
+    "hono": "^4.11.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11"
+  }
+}

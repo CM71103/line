@@ -84,7 +84,7 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
                                                    else f" and search for {slots['query']}") if slots.get("query") else "")
                     background.append(asyncio.create_task(mcp_tools.open_on_laptop(task=goal.strip())))
                     replies.append(f"Opening {slots.get('app') or 'it'} on your laptop.")
-                if not mixed:
+                if not mixed and devices.is_online("desktop"):
                     replies.append(engage("desktop"))
             elif route == "tool:browse_in_background":
                 r = json.loads(mcp_tools.browse_in_background(task=slots.get("task") or c["text"]))

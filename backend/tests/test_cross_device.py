@@ -69,7 +69,7 @@ def test_queue_for_offline_laptop_then_approve_when_it_wakes():
         new = None
         for _ in range(100):
             await asyncio.sleep(0.05)
-            rows = db.query("SELECT * FROM tasks WHERE target_device = 'desktop' AND status != 'CANCELLED'")
+            rows = db.query("SELECT * FROM tasks WHERE target_device = 'desktop' AND origin_device = 'phone' AND source = 'pending' AND status != 'CANCELLED'")
             if rows and rows[0]["status"] == "COMPLETED":
                 new = rows[0]
                 break

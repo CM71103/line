@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, line, memory, seed, voice
-from .config import settings
+from .config import REPO_DIR, settings
 from .events import bus, task_events
 from .llm import llm
 from .supervisor import supervisor
@@ -177,6 +177,7 @@ async def create_task(body: TaskIn, request: Request):
     device = request.headers.get("x-equal-device") or ("phone" if "native=1" in (request.headers.get("referer") or "") else "")
     if device:
         devices.set_active(device)
+        devices.seen(device)
     surface = request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")   # line | web | phone
     user_turn = sessions.add_turn("user", body.instruction, device, {"surface": surface, "source": body.source})
     session_id = user_turn["session_id"]
@@ -715,6 +716,88 @@ def session_turn(body: TurnIn):
     return sessions.add_turn(body.role, body.text, body.device, body.meta)
 
 
+# ---- AG-UI: the open agent-UI protocol (CopilotKit reads this) -------------------------------------------------
+class AguiIn(BaseModel):
+    model_config = {"extra": "allow"}
+    threadId: str = ""
+    runId: str = ""
+    messages: list[dict] = []
+    state: dict = {}
+
+
+def _agui_text(messages: list[dict]) -> str:
+    for m in reversed(messages):
+        if m.get("role") == "user":
+            c = m.get("content")
+            if isinstance(c, list):
+                c = " ".join(p.get("text", "") for p in c if isinstance(p, dict))
+            return (c or "").strip()
+    return ""
+
+
+def _agui_snapshot(task_id: str) -> dict:
+    t = task_detail(task_id)
+    return {"task": {"id": t["id"], "instruction": t["instruction"], "status": t["status"]},
+            "agents": [{"id": a["id"], "role": a["role"], "title": a["title"], "status": a["status"],
+                        "operation": a.get("current_operation") or "", "summary": ((a.get("output") or {}).get("summary")
+                                                                                   if isinstance(a.get("output"), dict) else "") or "",
+                        "error": a.get("error") or ""} for a in t["agents"]],
+            "approvals": [{"id": a["id"], "kind": a["kind"], "title": a["title"], "target": a.get("target") or "",
+                           "risk": a.get("risk") or "", "payload": a.get("payload") or {}, "options": a.get("options") or []}
+                          for a in t["approvals"] if a["status"] == "pending"],
+            "artifacts": [{"name": a.get("name") or a.get("title") or "file", "url": a["url"]} for a in t["artifacts"]]}
+
+
+@app.post(f"{API}/agui", dependencies=[Depends(auth)])
+async def agui(body: AguiIn, request: Request):
+    """Run one Unequal turn and stream it as AG-UI events: RUN_STARTED, STATE_SNAPSHOT (agents + approvals, updated
+    live), the reply as a text message, RUN_FINISHED. Same router/supervisor/approval gates as every other surface."""
+    from fastapi.responses import StreamingResponse
+    terminal = {"COMPLETED", "FAILED", "CANCELLED"}
+
+    def ev(d: dict) -> str:
+        return "data: " + json.dumps(d, ensure_ascii=False) + "\n\n"
+
+    async def gen():
+        tid_, rid = body.threadId or "thread", body.runId or db.new_id("run")
+        yield ev({"type": "RUN_STARTED", "threadId": tid_, "runId": rid})
+        text = _agui_text(body.messages)
+        if not text:
+            yield ev({"type": "RUN_FINISHED", "threadId": tid_, "runId": rid})
+            return
+        try:
+            task = await create_task(TaskIn(instruction=text[:4000], source="text"), request)
+            task_id = task["id"]
+            last = None
+            for _ in range(1800):                               # up to ~12 min (approvals can wait)
+                snap = _agui_snapshot(task_id)
+                if snap != last:
+                    yield ev({"type": "STATE_SNAPSHOT", "snapshot": snap})
+                    last = snap
+                if snap["task"]["status"] in terminal and not snap["approvals"]:
+                    break
+                await asyncio.sleep(0.4)
+            final = db.get("tasks", "id", task_id) or {}
+            res = final.get("result") or {}
+            reply = (res.get("spoken") or res.get("details_markdown") or final.get("error") or "").strip()
+            if reply:
+                mid = db.new_id("msg")
+                yield ev({"type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant"})
+                words = reply.split(" ")
+                for i in range(0, len(words), 4):                # stream in small chunks so it types out
+                    yield ev({"type": "TEXT_MESSAGE_CONTENT", "messageId": mid,
+                              "delta": " ".join(words[i:i + 4]) + (" " if i + 4 < len(words) else "")})
+                    await asyncio.sleep(0.03)
+                yield ev({"type": "TEXT_MESSAGE_END", "messageId": mid})
+            yield ev({"type": "RUN_FINISHED", "threadId": tid_, "runId": rid})
+        except Exception as e:
+            log.exception("agui run failed")
+            yield ev({"type": "RUN_ERROR", "message": str(e)[:300]})
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @app.get(f"{API}/session/turns", dependencies=[Depends(auth)])
 def session_turns(limit: int = 30):
     """The live conversation (every surface: The Line, web app, phone, voice call), oldest first."""
@@ -841,8 +924,19 @@ def overlay_greeting():
 
 
 @app.get("/app", response_class=HTMLResponse)
-def web_app():
+def web_app(request: Request):
+    q = request.query_params
+    if (REPO_DIR / "web" / "dist" / "index.html").is_file() and "native" not in q and "classic" not in q:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/app2/" + (("?" + str(request.url.query)) if request.url.query else ""))
     return FileResponse(STATIC / "app.html")
+
+
+# The React + CopilotKit version of the Talk screen (built from /web). Served only when it has been built.
+_WEB_DIST = REPO_DIR / "web" / "dist"
+if _WEB_DIST.is_dir():
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/app2", StaticFiles(directory=_WEB_DIST, html=True), name="app2")
 
 
 @app.get("/demo/tracker", response_class=HTMLResponse)

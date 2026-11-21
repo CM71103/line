@@ -376,6 +376,12 @@ def validate_plan(plan: Plan) -> Plan:
     ids = {s.id for s in steps}
     for s in steps:
         s.depends_on = [d for d in dict.fromkeys(s.depends_on) if d in ids and d != s.id]
+    # Structural invariant (small planner models forget it): a step that consumes results (document, message) must
+    # wait for the information-gathering steps listed before it, otherwise it runs in parallel and fails instantly.
+    producers, consumers = {"memory", "research", "browser", "webjob", "phone", "email"}, {"document", "comms"}
+    for i, s in enumerate(steps):
+        if s.agent in consumers and not s.depends_on:
+            s.depends_on = [p.id for p in steps[:i] if p.agent in producers | {"document"}]
     # break cycles: drop deps on steps that appear later in a topological attempt
     resolved: set[str] = set()
     order_ok = True

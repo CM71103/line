@@ -60,7 +60,7 @@ def test_after_call_consolidation():
         assert "Renew passport" in out["started"]
         s = db.get("sessions", "id", sid)
         assert s["consolidated_at"] and "passport" in s["summary"]
-        meta = db.query("SELECT meta FROM turn_vectors WHERE role = 'user' LIMIT 1")[0]["meta"]
+        meta = db.query("SELECT t.meta FROM turn_vectors t JOIN session_turns s ON s.seq = t.seq WHERE s.text LIKE 'Raj uncle%' AND t.session_id = ? LIMIT 1", [sid])[0]["meta"]
         assert {"daypart", "script", "weekday", "intent", "words", "at"} <= set(meta) and meta["device"] == "phone"
         assert any("rent" in m["content"].lower() for m in memory.search("rent", 5))
         again = await consolidate.consolidate(sid)                                   # idempotent

@@ -160,3 +160,15 @@ async def _flow():
 if __name__ == "__main__":
     test_full_flow()
     print("E2E OK")
+
+
+def test_consumer_steps_wait_for_producers_even_if_planner_forgot():
+    from app.supervisor import Plan, PlanStep, validate_plan
+    plan = Plan(language="en-IN", intent_english="x", steps=[
+        PlanStep(id="s1", agent="memory", title="m", instruction="m"),
+        PlanStep(id="s2", agent="research", title="r", instruction="r"),
+        PlanStep(id="s3", agent="document", title="d", instruction="d"),
+        PlanStep(id="s4", agent="comms", title="c", instruction="c")])
+    out = validate_plan(plan)
+    assert out.steps[2].depends_on == ["s1", "s2"]
+    assert out.steps[3].depends_on == ["s1", "s2", "s3"]

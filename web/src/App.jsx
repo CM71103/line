@@ -1,0 +1,189 @@
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
+import Thread from "./Thread.jsx";
+import { ApprovalCards, Progress, useSuggestions } from "./Cards.jsx";
+import { api } from "./api.js";
+import { speak, startRecording, transcribe } from "./voice.js";
+
+const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["Trace", "trace"], ["Evals", "evals"]];
+const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Still up?" : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : h < 21 ? "Good evening." : "Good night."; };
+
+// Web app | The Line: where voice and typing happen. The other surface mirrors the same session.
+function ModeSwitch() {
+  const [s, setS] = useState({ available: false, visible: false, busy: false });
+  const refresh = useCallback(async () => {
+    try {
+      const r = await api("/api/v1/line");
+      setS((p) => ({ ...p, ...r }));
+    } catch {
+      /* offline */
+    }
+  }, []);
+  useEffect(() => {
+    refresh();
+    const i = setInterval(refresh, 5000);
+    return () => clearInterval(i);
+  }, [refresh]);
+  if (!s.available) return null;
+  const flip = async () => {
+    setS((p) => ({ ...p, busy: true }));
+    try {
+      const r = await api("/api/v1/line", { method: "PUT", body: JSON.stringify({ visible: !s.visible }) });
+      setS({ ...r, busy: false });
+    } catch {
+      setS((p) => ({ ...p, busy: false }));
+    }
+  };
+  return (
+    <button className="mode" role="switch" aria-checked={s.visible} aria-pressed={s.visible} disabled={s.busy} onClick={flip} title="Choose where you talk to Unequal">
+      <span className="web">Web app</span>
+      <span className="line">The Line</span>
+    </button>
+  );
+}
+
+export default function App() {
+  const { agent } = useAgent({ agentId: "unequal" });
+  const { copilotkit } = useCopilotKit();
+  const state = agent.state || {};
+  const isLoading = Boolean(agent.isRunning);
+  const visibleMessages = agent.messages || [];
+  const suggestions = useSuggestions();
+  const [mood, setMood] = useState("idle");
+  const [status, setStatus] = useState("Tap the line to talk");
+  const [text, setText] = useState("");
+  const [rec, setRec] = useState(null);
+  const level = useRef(0);
+  const endRef = useRef(null);
+  const lastSpoken = useRef("");
+  const sentByVoice = useRef(false);
+
+  const shown = (visibleMessages || [])
+    .filter((m) => ["user", "assistant"].includes(String(m.role).toLowerCase()) && typeof m.content === "string" && m.content.trim())
+    .map((m) => ({ id: m.id, role: String(m.role).toLowerCase(), content: m.content }));
+  const pending = (state?.approvals || []).length > 0;
+  const lastUser = shown.map((m) => m.role).lastIndexOf("user");
+
+  useEffect(() => {
+    if (pending) {
+      setMood("needs");
+      setStatus("Waiting for your OK");
+    } else if (isLoading) {
+      setMood("thinking");
+      setStatus("Working…");
+    } else if (mood === "thinking" || mood === "needs") {
+      setMood("done");
+      setStatus("Done");
+    }
+  }, [isLoading, pending]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [shown.length, state]);
+
+  // speak the reply when the request came by voice
+  useEffect(() => {
+    const last = [...shown].reverse().find((m) => m.role === "assistant");
+    if (!last || isLoading || last.id === lastSpoken.current) return;
+    lastSpoken.current = last.id;
+    if (!sentByVoice.current) return;
+    sentByVoice.current = false;
+    setMood("speaking");
+    setStatus("");
+    speak(last.content, (l) => (level.current = l), () => {
+      setMood("done");
+      setStatus("Done");
+    });
+  }, [shown, isLoading]);
+
+  const send = (t, byVoice = false) => {
+    const v = (t ?? text).trim();
+    if (!v) return;
+    sentByVoice.current = byVoice;
+    setText("");
+    agent.addMessage({ id: crypto.randomUUID(), role: "user", content: v });
+    copilotkit.runAgent({ agent }).catch((e) => setStatus("Couldn’t reach Unequal — " + e.message));
+  };
+
+  const toggleMic = async () => {
+    if (rec) {
+      const stop = rec;
+      setRec(null);
+      level.current = 0;
+      setMood("thinking");
+      setStatus("Understanding…");
+      try {
+        const j = await transcribe(await stop());
+        if (j.text) send(j.text, true);
+        else {
+          setMood("idle");
+          setStatus("Didn't catch that");
+        }
+      } catch (e) {
+        setMood("idle");
+        setStatus("Couldn't hear that — " + e.message);
+      }
+      return;
+    }
+    try {
+      const stop = await startRecording((l) => (level.current = l));
+      setRec(() => stop);
+      setMood("listening");
+      setStatus("Listening…");
+    } catch {
+      setStatus("Microphone blocked");
+    }
+  };
+
+  return (
+    <div className="app">
+      <nav className="side">
+        <div className="brand">Unequal</div>
+        <button className="nav on">Talk</button>
+        {LINKS.map(([l, v]) => (
+          <a key={v} className="nav" href={`/app#${v}`}>
+            {l}
+          </a>
+        ))}
+        <div className="foot">
+          <span className="dot" /> CopilotKit · AG-UI
+        </div>
+      </nav>
+      <main>
+        <ModeSwitch />
+        <div className="stage" onClick={toggleMic} role="button" tabIndex={0} aria-label="Tap to talk">
+          <Thread mood={mood} levelRef={level} />
+          <div className="state">{status}</div>
+        </div>
+        <div className={`convo ${pending ? "blocked" : ""}`}>
+          {!shown.length && (
+            <div className="welcome">
+              <h2>{greeting()}</h2>
+              <p>Tap the line and talk, or try:</p>
+              <div className="chips">
+                {suggestions.map((q) => <button key={q} className="chip" onClick={() => send(q)}>{q}</button>)}
+              </div>
+            </div>
+          )}
+          {shown.map((m, i) => (
+            <Fragment key={m.id}>
+              <div className={`msg ${m.role}`}>
+                <b>{m.role === "user" ? "You" : "Unequal"}</b>
+                <span>{m.content}</span>
+              </div>
+              {i === lastUser && <Progress state={state} />}
+            </Fragment>
+          ))}
+          {lastUser < 0 && <Progress state={state} />}
+          <ApprovalCards state={state} />
+          <div ref={endRef} />
+        </div>
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask Unequal anything…" aria-label="Message" />
+          <button type="submit" className="go" aria-label="Send">→</button>
+          <button type="button" className={`mic ${rec ? "rec" : ""}`} onClick={toggleMic} aria-label="Microphone">●</button>
+        </form>
+      </main>
+    </div>
+  );
+}

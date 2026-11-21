@@ -18,3 +18,7 @@ tools/livekit/*.zip
 desktop/.venv/
 tools/aws/
 deploy/stack.env
+
+# web (React) build
+web/node_modules/
+web/dist/
