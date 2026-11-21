@@ -212,7 +212,11 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                 replies.append("Nothing pending." if not items else "Pending, most important first: " + "; ".join(
                     f"{i + 1}. {x['title']}" + (f" ({', '.join(x['why'][:2])})" if x["why"] else "") for i, x in enumerate(items[:5])))
             elif route == "reply":
-                replies.append("Hi, boss. What can I do for you?" if source == "voice" else "Hi! What can I do for you?")
+                kind = (c.get("slots") or {}).get("kind", "greeting")
+                spoken = source == "voice"
+                replies.append({"thanks": "Anytime, boss." if spoken else "Anytime.",
+                                "night": "Good night, boss." if spoken else "Good night."}.get(
+                    kind, "Hi, boss. What can I do for you?" if spoken else "Hi! What can I do for you?"))
             else:
                 plan_parts.append(c)
         except Exception as e:

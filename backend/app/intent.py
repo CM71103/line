@@ -51,11 +51,14 @@ RUN_PENDING = (r"\b(do|run|finish|complete|start|handle|clear)\b.{0,20}\b(all|th
                r"\b(sab|saare|anni|motham)\b.{0,15}\b(pending|baaki|migilina)\b")
 LIST_PENDING = r"\b(what('?s| is| are)|show|list|any)\b.{0,15}\bpending\b|\bpending (tasks?|things|work)\??$|\bemi pending\b|\bkya pending\b"
 
+FILLER = r"(?:[\s,.!]+(?:please|sir|boss|it|that|now|na|ra|do it|send it|go ahead|do that|sure|don'?t|not now|send|kar do|karo|kardo|cheyyi|chey))*[\s,.!?]*$"
+
 RULES: list[tuple[str, str, float]] = [
     # (intent, pattern, confidence) — first strong match wins per clause; order = priority
     ("cancel", r"^(stop|cancel|wait|aapu|aapey|aagu|ruko|ruk jao|bas|enough|leave it|vaddule)\b", 0.95),
-    ("decline", r"^(no|nope|don'?t|do not|vaddu|vadhu|nahi|nahin|mat|cancel that|not now)\b", 0.9),
-    ("approve", r"^(yes|yeah|yep|ok(ay)?|sure|go ahead|send it|do it|haan|haa|ha ji|avunu|sare|sari|cheyyi|kar do|approve)\b", 0.9),
+    # a yes/no only counts when it is the WHOLE reply ("okay, news" or "okay, can you scroll" is a new request, not an approval)
+    ("decline", r"^(no|nope|don'?t|do not|vaddu|vadhu|nahi|nahin|mat|cancel that|not now)\b" + FILLER, 0.9),
+    ("approve", r"^(yes|yeah|yep|ok(ay)?|sure|go ahead|send it|do it|haan|haa|ha ji|avunu|sare|sari|cheyyi|kar do|approve)\b" + FILLER, 0.9),
     ("remember", r"\b(remember (that|this)|note (that|this)|gurthu pettuko|gurtupettuko|yaad rakh(na|o)?|save this)\b", 0.92),
     ("reminder", r"\b(remind me|reminder|gurthu cheyyi|gurtu cheyyi|yaad dila(na|o|ana)|alarm)\b", 0.9),
     ("personal_recall", r"\b(my|naa|na|mera|meri|mere)\b.{0,30}\b(rent|bill|emi|salary|balance|appointment|flight|pnr|"
@@ -194,8 +197,12 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
         return Clause(text, "task", 0.9, "plan", device, {})
     if re.search(SEARCH, t) or re.search(r"^(what|who|when|where|why|how|which)\b.{6,}", t):
         return Clause(text, "web_search", 0.7, "tool:search_web", device, {"query": text})
-    if re.fullmatch(r"(?:(?:hi|hello|hey|namaste|namaskaram|thanks|thank you|good (?:morning|night|evening))[\s,.!?]*)+", t):
-        return Clause(text, "smalltalk", 0.9, "reply", device, {})
+    if re.fullmatch(r"(?:(?:thanks|thank you|thankyou|thx|dhanyavad(?:alu)?)[\s,.!?]*)+(?:so much|boss|friday)?[\s,.!?]*", t):
+        return Clause(text, "smalltalk", 0.9, "reply", device, {"kind": "thanks"})
+    if re.fullmatch(r"(?:good night[\s,.!?]*)+", t):
+        return Clause(text, "smalltalk", 0.9, "reply", device, {"kind": "night"})
+    if re.fullmatch(r"(?:(?:hi|hello|hey|namaste|namaskaram|good (?:morning|evening))[\s,.!?]*)+", t):
+        return Clause(text, "smalltalk", 0.9, "reply", device, {"kind": "greeting"})
     return Clause(text, "task", 0.5, "plan", device, {})
 
 

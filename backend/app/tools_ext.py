@@ -64,6 +64,45 @@ async def play_latest_video(channel: str, device: str = "") -> str:
     return _j({**info, "status": "playing" if ok else "failed"})
 
 
+@tool
+async def open_site(site: str, device: str = "") -> str:
+    """Open a WEBSITE in the user's browser right away (about a second): "open Bloomberg", "open the NDTV site", or a
+    domain like "bbc.com". Use this for any plain "open <website>"; do not start a browser agent for that. `site` is the
+    name or domain; `device` "phone" or "desktop" (default: the device the user is on)."""
+    import re
+    import webbrowser
+
+    import httpx
+
+    from . import devices, phone, webintel
+    s = site.strip().lower().removeprefix("https://").removeprefix("http://").removeprefix("www.").strip("/ ")
+    url = None
+    if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", s.split("/")[0]):
+        url = "https://" + s
+    else:
+        slug = re.sub(r"[^a-z0-9]", "", s)
+        if slug:
+            try:
+                async with httpx.AsyncClient(timeout=3, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as c:
+                    r = await c.get(f"https://www.{slug}.com")
+                if r.status_code < 400:
+                    url = str(r.url)
+            except httpx.HTTPError:
+                pass
+        if not url:                                        # not a plain .com: ask the web for the official site
+            hits = (await webintel.search(f"{site} official website", max_results=3)).get("results", [])
+            url = next((h["url"] for h in hits if h.get("url", "").startswith("https://")), None)
+    if not url:
+        return _j({"error": f"I couldn't work out which website {site} is."})
+    target = (device or devices.active() or "desktop").lower()
+    if "phone" in target:
+        if not devices.is_online("phone"):
+            return _j({"status": "queued", "url": url, "note": "Your phone is offline, so it will open when it is back."})
+        await phone.command("open_url", {"url": url})
+        return _j({"status": "opened", "url": url, "device": "phone"})
+    return _j({"status": "opened" if webbrowser.open(url) else "failed", "url": url, "device": "desktop"})
+
+
 # ---- Groww: reads are free, orders need the user's Yes ------------------------------------------------------------
 def _groww_guard() -> str | None:
     return None if groww.configured() else _j({"error": "Groww isn't connected yet. Add GROWW_API_KEY and GROWW_API_SECRET to .env."})

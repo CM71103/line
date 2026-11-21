@@ -34,3 +34,19 @@ def test_play_latest_video_reports_unknown_channel(monkeypatch):
         return {"error": "nope"}
     monkeypatch.setattr(youtube, "latest", fake_latest)
     assert json.loads(asyncio.run(tools_ext.play_latest_video("zzz"))) == {"error": "nope"}
+
+
+def test_yes_no_only_when_the_whole_reply():
+    from app import intent
+    assert intent.classify_clause("Yes.", "desktop").intent == "approve"
+    assert intent.classify_clause("ok go ahead", "desktop").intent == "approve"
+    assert intent.classify_clause("no, don't do it", "desktop").intent == "decline"
+    for t in ["Okay, news.", "Okay, can you scroll it a bit?", "no way, show me news"]:
+        assert intent.classify_clause(t, "desktop").intent not in {"approve", "decline"}
+
+
+def test_open_site_opens_a_domain(monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda u: opened.append(u) or True)
+    out = json.loads(asyncio.run(tools_ext.open_site("bbc.com", device="desktop")))
+    assert out["status"] == "opened" and opened == ["https://bbc.com"]

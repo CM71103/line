@@ -414,7 +414,7 @@ $("#mic").onclick = toggleCall;
 
 let talkOver = 0;
 function listen(samples) {
-  if (!stream || (busy && !playback)) return;
+  if (!stream) return;                                   // keep listening while it works: a new request simply takes over
   const level = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
   if (playback) {                                        // barge-in: talk over the answer and it stops, then listens to you
     preroll.push(samples);
@@ -493,6 +493,7 @@ $("#keyboardForm").onsubmit = (event) => {
 
 async function runTurn(input, spoken) {
   const turn = ++turnNumber;
+  playback?.stop();                                      // a newer request cuts off the old answer
   busy = true;
   th.target = 0;
   try {
@@ -525,13 +526,16 @@ async function runTurn(input, spoken) {
       if (task.source !== "background") void finishTask(task.id, turn);
       return;
     }
+    if (turn !== turnNumber) return;                     // superseded: it keeps running in the backend, the bar follows the newest
     await showResult(task);
   } catch (error) {
-    status(error.name === "TimeoutError" ? "Unequal took too long. Try again." : error.message, "idle");
+    if (turn === turnNumber) status(error.name === "TimeoutError" ? "Still working. See it in Unequal." : error.message, "idle");
   } finally {
-    busy = false;
-    if (feed.on) feedEnd();
-    if (micOn && stream) th.mood = "listening";
+    if (turn === turnNumber) {
+      busy = false;
+      if (feed.on) feedEnd();
+      if (micOn && stream) th.mood = "listening";
+    }
   }
 }
 async function showResult(result) {

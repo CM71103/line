@@ -83,6 +83,7 @@ export default function App() {
   const level = useRef(0);
   const endRef = useRef(null);
   const busy = useRef(false);
+  const reqId = useRef(0);
   const micOpening = useRef(false);
 
   const [working, setWorking] = useState(false);
@@ -109,7 +110,8 @@ export default function App() {
 
   const send = async (t, byVoice = false, language) => {
     const v = (t ?? text).trim();
-    if (!v || busy.current) return;
+    if (!v) return;
+    const id = ++reqId.current;                  // a new request is always accepted; the screen follows the newest one
     busy.current = true;
     setWorking(true);
     activityBegin();                  // live steps + approvals for this request, polled while the request runs
@@ -123,6 +125,7 @@ export default function App() {
       await syncTurns();
       const deadline = Date.now() + 12 * 60 * 1000;
       while (ACTIVE_TASKS.has(task.status) && Date.now() < deadline) {
+        if (id !== reqId.current) return;        // superseded: it keeps running in the backend
         task = await api("/api/v1/tasks/" + encodeURIComponent(task.id));
         const approvals = (task.approvals || []).filter((item) => item.status === "pending");
         setState({
@@ -136,6 +139,7 @@ export default function App() {
         if (ACTIVE_TASKS.has(task.status)) await delay(800);
       }
       await syncTurns();
+      if (id !== reqId.current) return;
       const reply = task.result?.spoken || task.error;
       if (byVoice && reply && task.source !== "background") {
         setMood("speaking");
@@ -149,14 +153,16 @@ export default function App() {
       setMood("idle");
       setStatus("Unequal couldn’t finish the request — " + e.message);
     } finally {
-      busy.current = false;
-      setWorking(false);
-      activityEnd();
+      if (id === reqId.current) {
+        busy.current = false;
+        setWorking(false);
+        activityEnd();
+      }
     }
   };
 
   const toggleMic = async () => {
-    if (busy.current || micOpening.current) return;
+    if (micOpening.current) return;              // the mic works while a request runs; speaking replaces it
     micOpening.current = true;
     try {
     if (rec) {
