@@ -26,7 +26,8 @@ DESKTOP_SITES = {
 
 def _is_fast(u: dict) -> bool:
     """Certain, simple commands skip the model: every clause is a high-confidence direct tool call."""
-    return bool(u["clauses"]) and all(c["confidence"] >= 0.9 and (c["route"].startswith("tool:") or c["route"] == "reply")
+    return bool(u["clauses"]) and all(c["confidence"] >= 0.9 and (c["route"].startswith("tool:") or c["route"] == "reply"
+                                      or c["intent"] == "email_summary")
                                       for c in u["clauses"])           # includes greetings: no model call for "hi"
 
 
@@ -41,16 +42,33 @@ def _friendly(exc: Exception) -> str:
 
 async def handle(text: str, *, device: str = "", source: str = "text", language: str | None = None,
                  session_id: str | None = None, desktop_links_on_client: bool = False) -> dict:
-    from . import agent, mcp_tools
+    device = device or "desktop"
+    with devices.request_device(device, allow_phone=devices.phone_requested(intent.to_latin(text))):
+        return await _handle(text, device=device, source=source, language=language, session_id=session_id,
+                             desktop_links_on_client=desktop_links_on_client)
+
+
+async def _handle(text: str, *, device: str, source: str, language: str | None, session_id: str | None,
+                  desktop_links_on_client: bool) -> dict:
+    from . import agent, mcp_tools, phone
     from .supervisor import Plan, PlanStep, supervisor
+    app_routes = {"tool:open_on_phone", "tool:open_on_laptop"}
+    concurrent = bool(re.search(intent.SIMULTANEOUS + r"|\band in the background\b", text, re.I))
+
+    def mixed_request(clauses: list[dict]) -> bool:
+        return (any(c["route"] in app_routes for c in clauses)
+                and any(c["route"] == "plan" and (concurrent or c["intent"] == "email_summary") for c in clauses))
+
     if agent.available():
         # Rules only (~1 ms). Certain commands run instantly; everything else is decided by the tool-calling agent.
         u = await intent.understand(text, device or devices.active(), use_llm=False)
-        if not _is_fast(u):
+        if not _is_fast(u) and not mixed_request(u["clauses"]):
             try:
-                out = await agent.run(text, device=device, session_id=session_id)
+                out = await agent.run(text, device=device, session_id=session_id, spoken=source == "voice")
                 bus.publish("intent.understood", {"text": text, "tier": "agent", "tools": [t["name"] for t in out["tools"]],
-                                                  "steps": out["steps"], "halted": out["halted"]}, actor="agent")
+                                                  "steps": out["steps"], "halted": out["halted"],
+                                                  "reason": "The request did not match a direct rule with high confidence."},
+                            actor="agent", session_id=session_id)
                 if out["reply"]:
                     return {"understood": {**u, "tier": "agent"}, "reply": out["reply"], "task_ids": [],
                             "plan_task": None, "desktop_urls": [], "agent": out}
@@ -59,24 +77,43 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
     else:
         u = await intent.understand(text, device or devices.active())
     bus.publish("intent.understood", {"text": text, "clauses": [{k: c[k] for k in ("text", "intent", "confidence", "route", "device")}
-                                                                 for c in u["clauses"]], "tier": u["tier"], "ms": u["ms"]},
-                actor="intent")
+                                                                 for c in u["clauses"]], "tier": u["tier"], "ms": u["ms"],
+                                     "reason": ("Independent actions can run in parallel." if mixed_request(u["clauses"])
+                                                else "Matched intent and device from the current request.")},
+                actor="intent", session_id=session_id)
     replies, task_ids, background = [], [], []
     desktop_urls = []
+    desktop_media = []
     plan_parts = []
     clauses = u["clauses"]
-    app_routes = {"tool:open_on_phone", "tool:open_on_laptop"}
-    concurrent = bool(re.search(intent.SIMULTANEOUS + r"|\band in the background\b", text, re.I))
-    mixed = concurrent and any(c["route"] in app_routes for c in clauses) and any(c["route"] == "plan" for c in clauses)
+    mixed = mixed_request(clauses)
     if mixed:
         clauses = sorted(clauses, key=lambda c: c["route"] not in app_routes)
     for c in clauses:
         route, slots = c["route"], c["slots"] or {}
         try:
-            if route == "plan":
+            if devices.pc_only() and c["device"] == "phone":
+                replies.append(devices.PC_ONLY_MESSAGE)
+            elif route == "tool:recent_activity":
+                activity = mcp_tools.recent_activity(minutes=slots["minutes"])
+                entries = activity["events"][-8:]
+                if entries:
+                    listing = ". ".join(f"At {item['clock']}, {item['event']}" for item in entries)
+                    extra = activity["count"] - len(entries)
+                    replies.append(listing + (f". There were {extra} more entries in Trace." if extra else "."))
+                else:
+                    replies.append("I have no recorded activity in that time window.")
+            elif route == "tool:assistant_status":
+                active_tasks = db.query(
+                    "SELECT instruction FROM tasks WHERE status IN ('CREATED','PLANNING','RUNNING','SYNTHESIZING') "
+                    "AND COALESCE(target_device, '') != 'phone' ORDER BY created_at DESC LIMIT 1"
+                )
+                replies.append(f"I'm working on: {active_tasks[0]['instruction']}" if active_tasks else
+                               "I’m here, boss. I don’t have any tasks running right now.")
+            elif route == "plan":
                 plan_parts.append(c)
             elif route == "tool:open_on_phone":
-                if devices.status() and not devices.is_online("phone"):
+                if not phone.status()["online"]:
                     replies.append(json.loads(mcp_tools.do_on_device(device="phone", instruction=c["text"])).get("note", "Queued for your phone."))
                 else:
                     app = slots.get("app") or ""
@@ -93,13 +130,18 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
                         media = supervisor.submit(c["text"], source="media", language=language, origin_device=device or None,
                                                   target_device="phone", plan=media_plan, session_id=session_id)
                         task_ids.append(media["id"])
-                    if not mixed:
+                    if not mixed and source != "voice":
                         replies.append(engage("phone"))
             elif route == "tool:open_on_laptop":
                 app = slots.get("app")
                 url = DESKTOP_SITES.get(app)
                 simple_open = url and not slots.get("query") and not slots.get("play")
-                if simple_open and desktop_links_on_client:
+                if app == "youtube" and desktop_links_on_client and not simple_open:
+                    desktop_media.append(asyncio.create_task(mcp_tools.youtube_link(
+                        slots.get("query") or "", bool(slots.get("play")),
+                    )))
+                    replies.append("Opening YouTube on your PC.")
+                elif simple_open and desktop_links_on_client:
                     desktop_urls.append(url)
                     replies.append(f"Opening {'YouTube' if app == 'youtube' else app} on your laptop.")
                 elif simple_open and settings.app_env != "production":
@@ -113,7 +155,7 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
                                                    else f" and search for {slots['query']}") if slots.get("query") else "")
                     background.append(asyncio.create_task(mcp_tools.open_on_laptop(task=goal.strip())))
                     replies.append(f"Opening {slots.get('app') or 'it'} on your laptop.")
-                if not mixed and devices.is_online("desktop"):
+                if not mixed and source != "voice" and devices.is_online("desktop"):
                     replies.append(engage("desktop"))
             elif route == "tool:browse_in_background":
                 r = json.loads(mcp_tools.browse_in_background(task=slots.get("task") or c["text"]))
@@ -174,15 +216,21 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
     plan_task = None
     if plan_parts:
         instruction = " and ".join(c["text"] for c in plan_parts)
-        plan = None
         if len(plan_parts) == 1 and plan_parts[0]["intent"] == "email_summary":
-            plan = Plan(language=language or "en-IN", intent_english=instruction,
-                        steps=[PlanStep(id="s1", agent="email", title="Summarize email", instruction=instruction)])
-        plan_task = supervisor.submit(instruction, source="background" if mixed else source, language=language,
-                                      origin_device=device or None, plan=plan, session_id=session_id,
-                                      record_reply=session_id is not None)
+            plan_task = mcp_tools.summarize_inbox(instruction, language or "en-IN",
+                                                  source="background" if mixed else source, session_id=session_id)
+        else:
+            plan_task = supervisor.submit(instruction, source="background" if mixed else source, language=language,
+                                          origin_device=device or None, session_id=session_id,
+                                          record_reply=session_id is not None)
         task_ids.append(plan_task["id"])
         replies.append("On it — my agents are working on that.")
+    if desktop_media:
+        desktop_urls.extend(await asyncio.gather(*desktop_media))
+    if desktop_urls:
+        bus.publish("desktop.handoff", {"urls": desktop_urls, "device": device,
+                                        "reason": "The Line launches links in the PC's browser."},
+                    actor="router", session_id=session_id)
     return {"understood": u, "reply": " ".join(r for r in replies if r).strip(), "task_ids": task_ids,
             "plan_task": plan_task, "desktop_urls": desktop_urls}
 
@@ -190,6 +238,8 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
 def run_pending(device: str, limit: int = 6) -> str:
     """'Do all the pending tasks': rank the user's open commitments with their personal weights, say the plan,
     start them (the supervisor runs at most 3 agents at once, the rest wait their turn)."""
+    if device == "phone" and devices.pc_only():
+        return devices.PC_ONLY_MESSAGE
     from . import knowledge
     from .supervisor import supervisor
     items = knowledge.prioritized(device)[:limit]
@@ -225,10 +275,11 @@ def engage(device: str) -> str:
     return "Meanwhile, " + msg[0].lower() + msg[1:]
 
 
-def record_quick_task(text: str, reply: str, u: dict, device: str, *, session_id: str | None = None) -> dict:
+def record_quick_task(text: str, reply: str, u: dict, device: str, *, session_id: str | None = None,
+                      language: str | None = None) -> dict:
     """Fast-path requests still appear in Activity/trace as a completed task."""
     ts = db.now()
-    t = {"id": db.new_id("task"), "instruction": text, "language": "en-IN", "source": "quick", "status": "COMPLETED",
+    t = {"id": db.new_id("task"), "instruction": text, "language": language or "en-IN", "source": "quick", "status": "COMPLETED",
          "plan": {"intent": [c["intent"] for c in u["clauses"]]}, "error": None, "created_at": ts, "updated_at": ts,
          "result": {"spoken": reply, "details_markdown": reply, "agents": [], "artifacts": [], "follow_ups": [],
                     "routed": [{k: c[k] for k in ("intent", "route", "device")} for c in u["clauses"]]},

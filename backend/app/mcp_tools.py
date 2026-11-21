@@ -10,8 +10,13 @@ from __future__ import annotations
 import functools
 import inspect
 import json
+import re
 import time
 import webbrowser
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+
+import httpx
 
 try:  # MCP SDK v1 name
     from mcp.server.fastmcp import FastMCP
@@ -36,19 +41,27 @@ def _j(obj) -> str:
 def traced(fn):
     """Record every tool call in the session trace: args, result, duration, device, errors."""
     sig = inspect.signature(fn)
+    purpose = (inspect.getdoc(fn) or "").splitlines()
 
     def named(args, kwargs):
         """Accept positional calls too (tool(url) as well as tool(url=url)); the trace always records names."""
         return dict(sig.bind(*args, **kwargs).arguments) if args else kwargs
 
     def start(kwargs):
+        if devices.pc_only() and fn.__name__ in devices.PHONE_TOOLS:
+            raise ValueError(devices.PC_ONLY_MESSAGE)
+        call_id, session_id = db.new_id("call"), sessions.current_id()
         bus.publish("mcp.call", {"tool": fn.__name__, "args": {k: str(v)[:300] for k, v in kwargs.items()},
-                                 "device": devices.active()}, actor="mcp")
-        return time.perf_counter()
+                                 "device": devices.active(), "call_id": call_id,
+                                 "purpose": purpose[0] if purpose else ""}, actor="mcp", session_id=session_id)
+        return time.perf_counter(), call_id, session_id
 
-    def end(t0, result=None, error=None):
-        bus.publish("mcp.result", {"tool": fn.__name__, "ok": error is None, "ms": int((time.perf_counter() - t0) * 1000),
-                                   "result": (str(result)[:600] if error is None else str(error)[:300])}, actor="mcp")
+    def end(call, result=None, error=None):
+        t0, call_id, session_id = call
+        bus.publish("mcp.result", {"tool": fn.__name__, "call_id": call_id, "ok": error is None,
+                                   "ms": round((time.perf_counter() - t0) * 1000),
+                                   "result": (str(result)[:600] if error is None else str(error)[:300])},
+                    actor="mcp", session_id=session_id)
 
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
@@ -94,7 +107,8 @@ def tool(fn=None, *, readonly: bool = False):
 @tool(readonly=True)
 def my_devices() -> str:
     """Which of the user's devices are online and which one they are talking from right now."""
-    return _j({"devices": devices.status(), "user_is_on": devices.active() or "unknown"})
+    available = {"desktop": devices.status("desktop")} if devices.pc_only() else devices.status()
+    return _j({"devices": available, "user_is_on": devices.active() or "unknown"})
 
 
 @tool
@@ -104,8 +118,11 @@ def do_on_device(device: str, instruction: str) -> str:
     approve it as soon as the device is back. Use whenever the user says 'on my PC/laptop/phone' for a job to be done
     there. You do NOT need to check device status first: this tool handles offline devices itself."""
     device = "desktop" if device.lower() in ("pc", "laptop", "computer", "desktop", "mac") else "phone" if "phone" in device.lower() else device
+    if device == "phone" and devices.pc_only():
+        raise ValueError(devices.PC_ONLY_MESSAGE)
     s = sessions.current()
-    if devices.is_online(device):
+    online = phone.status()["online"] if device == "phone" else devices.is_online(device)
+    if online:
         t = supervisor.submit(instruction, source="voice", session_id=s["id"], origin_device=devices.active(),
                               target_device=device)
         return _j({"task_id": t["id"], "status": "started", "device": device})
@@ -121,7 +138,7 @@ def pending_tasks() -> str:
     anything waiting for the user's approval. Read the order and reasons out when asked 'what's pending'."""
     from . import knowledge
     ranked = [{"id": x["id"], "title": x["title"], "device": x.get("device"), "why": x["why"], "score": x["score"]}
-              for x in knowledge.prioritized(None)[:10]]
+              for x in knowledge.prioritized("desktop" if devices.pc_only() else None)[:10]]
     asks = db.query("SELECT id, title, kind FROM approvals WHERE status = 'pending' ORDER BY created_at")
     return _j({"pending_ranked": ranked, "waiting_for_your_ok": asks})
 
@@ -203,12 +220,39 @@ def answer_approval(approval_id: str, approve: bool, choice: str = "") -> str:
 
 
 # ---- laptop ----------------------------------------------------------------------------------------
+@tool(readonly=True)
+async def youtube_link(query: str, play: bool = True) -> str:
+    """Resolve a YouTube search to a playable watch URL, or return the results URL if selection is unavailable."""
+    base = "https://www.youtube.com"
+    search_url = f"{base}/results?{urlencode({'search_query': query})}" if query else base
+    if not play:
+        return search_url
+    try:
+        async with httpx.AsyncClient(timeout=5, follow_redirects=True) as client:
+            response = await client.get(search_url, headers={"Accept-Language": "en-IN,en;q=0.8"})
+            response.raise_for_status()
+        match = re.search(r'"videoRenderer":\s*\{\s*"videoId":\s*"([A-Za-z0-9_-]{11})"', response.text)
+        if match:
+            return f"{base}/watch?v={match.group(1)}"
+    except httpx.HTTPError:
+        pass
+    return search_url
+
+
 @tool
 async def open_on_laptop(task: str) -> str:
     """Open and use a website in a VISIBLE browser on the laptop so the user can watch (browser-use). Phrase `task` as
     the end goal, e.g. "Open youtube.com and play the first Arijit Singh song"."""
     if not devices.is_online("desktop") and devices.status():
         return do_on_device(device="desktop", instruction=task)
+    from . import intent
+    from .router import DESKTOP_SITES
+    clause = intent.classify_clause(task, "desktop")
+    url = DESKTOP_SITES.get(clause.slots.get("app"))
+    if clause.route == "tool:open_on_laptop" and clause.slots.get("app") == "youtube":
+        return send_link_to_laptop(await youtube_link(clause.slots.get("query") or "", bool(clause.slots.get("play"))))
+    if clause.route == "tool:open_on_laptop" and url and not (clause.slots.get("query") or clause.slots.get("play")):
+        return send_link_to_laptop(url)
     return await browser_use_runner.run(task, headless=False)
 
 
@@ -292,11 +336,14 @@ async def send_link_to_phone(url: str) -> str:
 # ---- knowledge ---------------------------------------------------------------------------------------
 @tool(readonly=True)
 async def search_web(query: str) -> str:
-    """Search the public web (Tavily when configured). Returns the top results with titles, snippets and links."""
-    import httpx
-    async with httpx.AsyncClient(timeout=15) as client:
-        hits = await web_search(client, query)
-    return _j([{"title": h["title"], "snippet": h.get("snippet", "")[:300], "url": h["url"]} for h in hits[:5]])
+    """Search the public web for facts: returns a short answer when available plus sources with dates and links. For
+    current events and 'what's going on' use world_news instead. To read one specific page use read_page. If the
+    result says provider "fallback", tell the user it came from a basic search without dates."""
+    from . import webintel
+    try:
+        return _j(await webintel.search(query))
+    except Exception as e:
+        return _j({"error": f"Search failed ({type(e).__name__})."})
 
 
 @tool(readonly=True)
@@ -356,7 +403,59 @@ def task_status(task_id: str) -> str:
                "agents": agents, "waiting_for_user": [w["title"] for w in waiting]})
 
 
+@tool(readonly=True)
+def recent_activity(minutes: int = 60) -> dict:
+    """Look up actual timestamped tasks and tool results across sessions. Use for questions like what happened in the last hour."""
+    minutes = min(24 * 60, max(1, minutes))
+    end = db.now()
+    start = end - minutes * 60
+    zone = timezone(timedelta(hours=5, minutes=30), "IST")
+    events = db.query(
+        "SELECT e.ts, e.type, e.data, t.instruction, t.status FROM events e LEFT JOIN tasks t ON e.task_id = t.id "
+        "WHERE e.ts BETWEEN ? AND ? AND (e.type IN ('mcp.result','tool.call','task.created','task.completed','task.queued','approval.decided') "
+        "OR (e.type = 'task.status' AND json_extract(e.data, '$.status') IN ('FAILED','CANCELLED'))) "
+        "AND COALESCE(t.source, '') != 'system' ORDER BY e.ts, e.seq",
+        [start, end],
+    )
+    entries = []
+    for event in events:
+        data = event["data"]
+        if event["type"] in {"mcp.result", "tool.call"}:
+            tool_name = data.get("tool")
+            if tool_name in {None, "recent_activity"}:
+                continue
+            failed = data.get("ok") is False or data.get("status") in {"failed", "error"}
+            label = f"{tool_name.replace('_', ' ').replace('.', ' ')} {'failed' if failed else 'returned'}"
+        elif event["type"] == "task.created":
+            label = f"Started: {event['instruction'] or data.get('instruction') or 'Task'}"
+        elif event["type"] == "task.completed":
+            if event["status"] in {"FAILED", "CANCELLED"}:
+                continue  # The terminal status event reports the outcome at its actual time.
+            label = f"{event['status'] or 'Completed'}: {event['instruction'] or 'Task'}"
+        elif event["type"] == "task.status":
+            label = f"{data['status'].title()}: {event['instruction'] or 'Task'}"
+        elif event["type"] == "task.queued":
+            label = f"Queued: {data.get('instruction') or event['instruction'] or 'Task'}"
+        else:
+            label = "Approval granted" if data.get("approved") else "Approval declined"
+        ts = datetime.fromtimestamp(event["ts"], zone)
+        entries.append({"at": ts.isoformat(timespec="seconds"), "clock": ts.strftime("%H:%M:%S"), "event": label})
+    return {"from": datetime.fromtimestamp(start, zone).isoformat(timespec="seconds"),
+            "to": datetime.fromtimestamp(end, zone).isoformat(timespec="seconds"),
+            "count": len(entries), "events": entries[-40:]}
+
+
 # ---- calendar, inbox, messages ------------------------------------------------------------------------------
+@tool
+def summarize_inbox(instruction: str, language: str = "en-IN", source: str = "background",
+                    session_id: str | None = None) -> dict:
+    """Start a read-only inbox digest. Returns a tracked task immediately so other actions can continue."""
+    plan = Plan(language=language, intent_english=instruction,
+                steps=[PlanStep(id="s1", agent="email", title="Summarize email", instruction=instruction)])
+    return supervisor.submit(instruction, source=source, language=language, plan=plan,
+                             session_id=session_id, record_reply=True)
+
+
 @tool(readonly=True)
 def my_calendar(days: int = 7) -> str:
     """The user's schedule: calendar events and WHEN they are (meetings, gym, appointments), soonest first. For
@@ -392,3 +491,6 @@ def message_someone(who: str, what: str, channel: str = "email") -> str:
     t = supervisor.submit(instruction, source="text", plan=plan, session_id=sessions.current_id(),
                           origin_device=devices.active() or None, record_reply=False)
     return _j({"task_id": t["id"], "status": "drafting", "note": "The user will be asked to approve before it is sent."})
+
+
+from . import tools_ext  # noqa: E402,F401  (registers world_news, read_page and the Groww tools)

@@ -12,24 +12,24 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from uuid import uuid4
 
 import httpx
 from dotenv import load_dotenv
-from livekit.agents import Agent, AgentSession, JobContext, WorkerOptions, cli
+from livekit import rtc
+from livekit.agents import (APIConnectionError, Agent, AgentSession, JobContext, MetricsCollectedEvent, StopResponse,
+                           WorkerOptions, cli, metrics, stt, tts)
+from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
 from livekit.agents.llm import mcp
 from livekit.plugins import openai as lk_openai   # plugins MUST be imported here (main thread), not inside a call
 from livekit.plugins import silero
 
 try:
-    from livekit.plugins import sarvam
-except ImportError:      # optional
-    sarvam = None
-try:
     from livekit.plugins import aws
 except ImportError:      # optional
     aws = None
 
-from app.persona import SPOKEN_STYLE, address_boss
+from app.persona import SPOKEN_STYLE, STT_PROMPT, TOOL_RULES, TTS_STYLE
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 log = logging.getLogger("unequal.voice")
@@ -38,31 +38,16 @@ BACKEND = os.getenv("BACKEND_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')
 TOKEN = os.getenv("APP_TOKEN", "").strip()
 HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
 
-INSTRUCTIONS = """You are Unequal, the user's personal AI on a live voice call. The user is Indian and may speak
-Telugu, Hindi or English, often mixed. Reply in the language they used, warm and brief: one or two short spoken
-sentences, no lists, no markdown, never read out links or tool names.
+from app import lang as _lang  # noqa: E402
 
-Act, don't explain. Call tools immediately:
-- "open X / play Y / show me Z" on the laptop -> open_on_laptop (say "Opening it." first, it takes a few seconds)
-- anything on their phone ("YouTube lo ... pettu", "open WhatsApp") -> open_on_phone for one step, do_on_phone for several
-- questions about their own life (bills, rent, people, appointments, calls) -> ask_memory first; if it finds nothing, say
-  you don't know yet — never invent personal facts
-- "what's due / what do I have today" -> whats_due
-- general knowledge or news -> search_web
-- bigger jobs (research + documents + email, several steps) -> run_task, then tell them you've started and they'll
-  hear updates; don't wait for it
-- "do X in the background / find out and tell me" on the web -> browse_in_background, keep talking meanwhile
-- "do this on my PC / laptop / phone" -> do_on_device; if that device is offline it gets queued and the user approves
-  it when the device is back — tell them that plainly
-- the user may move between phone and laptop: it is ONE conversation; use session_recap if they refer to earlier
-- if a name could be several people, ask which one
-Anything that sends, pays or deletes is confirmed by the user (on screen, or by clearly saying yes — then call
-answer_approval). Tell them when their OK is needed.""" + "\n\n" + SPOKEN_STYLE
+INSTRUCTIONS = SPOKEN_STYLE + "\n" + TOOL_RULES + "\n" + _lang.prompt()      # language lock for live calls
 
 
 def _llm():
     if os.getenv("OPENAI_API_KEY"):
-        return lk_openai.LLM(model=os.getenv("VOICE_LLM_MODEL", "gpt-4.1-mini"))
+        model = os.getenv("VOICE_LLM_MODEL") or os.getenv("OPENAI_FAST_MODEL") or "gpt-6-luna"
+        options = {"reasoning_effort": "none"} if model.startswith(("gpt-5", "gpt-6")) else {}
+        return lk_openai.LLM(model=model, **options)
     if os.getenv("COMPAT_API_KEY") and os.getenv("COMPAT_BASE_URL"):
         return lk_openai.LLM(model=os.getenv("COMPAT_FAST_MODEL") or os.getenv("COMPAT_SMART_MODEL"),
                              api_key=os.getenv("COMPAT_API_KEY"), base_url=os.getenv("COMPAT_BASE_URL"))
@@ -71,50 +56,103 @@ def _llm():
 
 
 def _stt():
-    if os.getenv("SARVAM_API_KEY") and sarvam:
-        return sarvam.STT(language="unknown", model=os.getenv("VOICE_STT_MODEL", "saarika:v2.5"))
-    return lk_openai.STT()
+    if _use_sarvam():
+        return SarvamSTT()
+    # (realtime streaming STT closes immediately on this key/network, so: standard transcription after each turn)
+    return lk_openai.STT(model=os.getenv("VOICE_STT_MODEL_OPENAI", os.getenv("OPENAI_STT_MODEL", "gpt-4o-mini-transcribe")),
+                         detect_language=True, prompt=STT_PROMPT)
+
+
+def _use_sarvam() -> bool:
+    provider = os.getenv("VOICE_PROVIDER", "openai" if os.getenv("OPENAI_API_KEY") else "sarvam")
+    return provider.strip().lower() == "sarvam"
 
 
 def _tts():
-    if os.getenv("SARVAM_API_KEY") and sarvam:
-        return sarvam.TTS(target_language_code=os.getenv("VOICE_TTS_LANGUAGE", "en-IN"),
-                          model=os.getenv("VOICE_TTS_MODEL", "bulbul:v2"),
-                          speaker=os.getenv("VOICE_TTS_SPEAKER", "anushka"))
-    return lk_openai.TTS(voice=os.getenv("VOICE_OPENAI_VOICE", "nova"))
+    if _use_sarvam():
+        return SarvamTTS()
+    model = os.getenv("VOICE_TTS_MODEL_OPENAI", os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"))
+    style = {"instructions": TTS_STYLE} if model not in {"tts-1", "tts-1-hd"} else {}
+    return lk_openai.TTS(model=model, voice=os.getenv("VOICE_OPENAI_VOICE", os.getenv("OPENAI_TTS_VOICE", "nova")), **style)
+
+
+class SarvamSTT(stt.STT):
+    def __init__(self):
+        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
+
+    async def _recognize_impl(self, buffer, *, language, conn_options):
+        data = rtc.combine_audio_frames(buffer).to_wav_bytes()
+        try:
+            async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
+                response = await client.post(f"{BACKEND}/api/v1/voice/transcribe", data={"keyterms": "false"},
+                                             files={"audio": ("speech.wav", data, "audio/wav")})
+                response.raise_for_status()
+                heard = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise APIConnectionError("Sarvam transcription failed") from exc
+        return stt.SpeechEvent(type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+                               alternatives=[stt.SpeechData(text=heard["text"], language=heard["language_code"])])
+
+
+class SarvamTTS(tts.TTS):
+    def __init__(self):
+        super().__init__(capabilities=tts.TTSCapabilities(streaming=False), sample_rate=24000, num_channels=1)
+
+    def synthesize(self, text, *, conn_options=DEFAULT_API_CONNECT_OPTIONS):
+        return SarvamSpeech(tts=self, input_text=text, conn_options=conn_options)
+
+
+class SarvamSpeech(tts.ChunkedStream):
+    async def _run(self, output_emitter):
+        try:
+            async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
+                response = await client.post(f"{BACKEND}/api/v1/voice/speak", json={"text": self.input_text})
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise APIConnectionError("Sarvam synthesis failed") from exc
+        output_emitter.initialize(request_id=uuid4().hex, sample_rate=24000, num_channels=1, mime_type="audio/wav")
+        output_emitter.push(response.content)
+        output_emitter.flush()
 
 
 class Unequal(Agent):
     def __init__(self, device: str = "") -> None:
-        where = {"phone": "The user is talking from their PHONE right now (maybe on the move; the laptop may be closed).",
-                 "desktop": "The user is talking from their LAPTOP right now."}.get(device, "")
+        device = device or "desktop"
+        where = {"phone": "The user is talking from their phone.",
+                 "desktop": "The user is talking from their PC."}.get(device, "")
+        device_headers = {**HEADERS, "X-Equal-Device": device}
         super().__init__(
             instructions=INSTRUCTIONS + ("\n\n" + where if where else ""),
-            mcp_servers=[mcp.MCPServerHTTP(url=f"{BACKEND}/mcp/sse", headers=HEADERS, timeout=10,
+            mcp_servers=[mcp.MCPServerHTTP(url=f"{BACKEND}/mcp/sse", headers=device_headers, timeout=10,
                                            client_session_timeout_seconds=180)],
         )
+        self.origin_device = device
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
-        """Before replying, run Unequal's intent layer (rules + names + money/dates, ~3 ms) and hand the result to the
-        model as a hint, so it picks the right tool and device first time and asks when a name is ambiguous."""
+        """Send explicit PC-to-phone commands through the same device gate as typed commands."""
         text = getattr(new_message, "text_content", None) or ""
-        if not text:
+        if not text or self.origin_device != "desktop":
             return
         try:
             async with httpx.AsyncClient(timeout=3, headers=HEADERS) as c:
-                u = (await c.post(f"{BACKEND}/api/v1/intent", json={"text": text})).json()
-            hint = "; ".join(f"“{x['text']}” → {x['intent']} via {x['route']}" + (f" on {x['device']}" if x.get("device") else "")
-                             for x in u.get("clauses", []))
-            ask = [p for p in u.get("needs_clarification", [])]
-            note = f"Intent analysis (hint, verify against what the user said): {hint}."
-            if ask:
-                note += f" Needs clarification before acting: {ask}."
-            turn_ctx.add_message(role="system", content=note)
-        except Exception:
-            pass
-
-    async def on_enter(self) -> None:
-        self.session.say("Ready when you are, boss.", allow_interruptions=True)
+                response = await c.post(f"{BACKEND}/api/v1/intent",
+                                        json={"text": text, "device": self.origin_device, "fast": True})
+                response.raise_for_status()
+                u = response.json()
+        except (httpx.HTTPError, ValueError):
+            return
+        if u.get("phone_requested"):
+            try:
+                async with httpx.AsyncClient(timeout=55, headers={**HEADERS, "X-Equal-Device": self.origin_device,
+                                                                 "X-Equal-Surface": "live-call"}) as c:
+                    response = await c.post(f"{BACKEND}/api/v1/tasks", json={"instruction": text, "source": "voice"})
+                    response.raise_for_status()
+                    task = response.json()
+                reply = (task.get("result") or {}).get("spoken") or "I’ve started that request, boss."
+            except (httpx.HTTPError, ValueError):
+                reply = "I couldn't reach the phone controls, boss."
+            self.session.say(reply, allow_interruptions=True)
+            raise StopResponse()
 
 
 async def narrate(session: AgentSession, started_at: float) -> None:
@@ -133,7 +171,7 @@ async def narrate(session: AgentSession, started_at: float) -> None:
                 if key not in said and a.get("created_at", 0) >= started_at:
                     said[key] = "1"
                     ask = "Quick question on your screen: " if a.get("kind") == "clarification" else "I need your OK on screen: "
-                    session.say(address_boss(ask + a.get("title", "")), allow_interruptions=True)
+                    session.say(ask + a.get("title", ""), allow_interruptions=True)
             for t in tasks:
                 if t.get("source") != "voice" or t.get("created_at", 0) < started_at:
                     continue
@@ -141,7 +179,7 @@ async def narrate(session: AgentSession, started_at: float) -> None:
                 if t["status"] in ("COMPLETED", "FAILED", "CANCELLED") and prev != "done":
                     said[t["id"]] = "done"
                     text = t.get("spoken") or (f"That didn't work: {t.get('error')}" if t.get("error") else "Done.")
-                    session.say(address_boss(text), allow_interruptions=True)
+                    session.say(text, allow_interruptions=True)
 
 
 async def log_turn(role: str, text: str, device: str) -> None:
@@ -189,6 +227,10 @@ async def entrypoint(ctx: JobContext) -> None:
         resume_false_interruption=True,        # if it was just noise, carry on speaking
     )
 
+    @session.on("metrics_collected")
+    def _metrics(ev: MetricsCollectedEvent) -> None:      # per-stage latency (end-of-turn, STT, LLM TTFT, TTS TTFB) in the log
+        metrics.log_metrics(ev.metrics)
+
     @session.on("conversation_item_added")
     def _on_item(ev) -> None:
         item = ev.item
@@ -207,4 +249,6 @@ if __name__ == "__main__":
     os.environ.setdefault("LIVEKIT_URL", "ws://127.0.0.1:7880")
     os.environ.setdefault("LIVEKIT_API_KEY", "devkey")
     os.environ.setdefault("LIVEKIT_API_SECRET", "secret")
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint))
+    # one user on one PC: accept calls even during short CPU spikes (default refuses above 70% load, which made
+    # calls silently go unanswered) and keep a single warm helper process instead of four
+    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, load_threshold=0.95, num_idle_processes=1))

@@ -58,9 +58,9 @@ class WorkerContext:
         self.emit("agent.progress", operation=text, **data)
 
     def tool(self, name: str, input_summary: str, output_summary: str = "", status: str = "ok",
-             duration_ms: int | None = None) -> None:
+             duration_ms: int | None = None, purpose: str = "") -> None:
         self.emit("tool.call", tool=name, input=input_summary[:500], output=output_summary[:800],
-                  status=status, duration_ms=duration_ms)
+                  status=status, duration_ms=duration_ms, purpose=purpose)
 
     # ---- human in the loop --------------------------------------------------
     async def request_approval(self, *, action_type: str, title: str, target: str, payload: dict,

@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from . import db
+from . import db, devices
 from .events import bus
 
 _waiting: dict[str, asyncio.Future] = {}
@@ -31,6 +31,8 @@ def status() -> dict:
 
 async def command(op: str, args: dict | None = None, *, task_id: str | None = None, agent_id: str | None = None,
                   timeout: float = 25) -> dict:
+    if devices.pc_only():
+        raise PhoneUnavailable(devices.PC_ONLY_MESSAGE)
     if not status()["online"]:
         raise PhoneUnavailable("Your phone isn't connected — open Unequal on the phone and turn on 'Phone hands'.")
     cmd_id = db.new_id("cmd")

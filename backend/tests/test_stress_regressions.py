@@ -31,6 +31,85 @@ def test_concurrent_first_turns_share_one_session(tmp_path, monkeypatch):
         connection.close()
 
 
+def test_web_line_and_android_share_conversation(tmp_path, monkeypatch):
+    from app.main import app
+
+    monkeypatch.setattr(db, "_conn", None)
+    monkeypatch.setattr(db.settings, "db_path", tmp_path / "surfaces.sqlite")
+    monkeypatch.setattr(db.settings, "app_token", "test-shared-token")
+    connection = db.conn()
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"X-Equal-Token": "test-shared-token"}) as client:
+            ids = []
+            for surface, device in (("web", "desktop"), ("line", "desktop"), ("phone", "phone")):
+                response = await client.post("/api/v1/tasks", json={"instruction": "Hello"},
+                                             headers={"X-Equal-Device": device, "X-Equal-Surface": surface})
+                assert response.status_code == 201
+                ids.append(response.json()["session_id"])
+            assert len(set(ids)) == 1
+            for device in ("desktop", "phone"):
+                response = await client.get("/api/v1/session/turns", headers={"X-Equal-Device": device})
+                assert response.status_code == 200
+                user_turns = [turn for turn in response.json()["turns"] if turn["role"] == "user"]
+                assert [turn["device"] for turn in user_turns] == ["desktop", "desktop", "phone"]
+            trace = (await client.get(f"/api/v1/sessions/{ids[0]}/trace")).json()
+            assert trace["session"]["id"] == ids[0]
+            assert len([event for event in trace["events"] if event["type"] == "turn.timing"]) == 3
+            assert any(event["data"].get("reason") for event in trace["events"] if event["type"] == "intent.understood")
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        connection.close()
+
+
+def test_supervisor_accepts_work_from_a_sync_mcp_tool(monkeypatch):
+    from app.supervisor import Supervisor
+
+    monkeypatch.setattr(db, "insert", lambda *args, **kwargs: None)
+    monkeypatch.setattr("app.supervisor.bus.publish", lambda *args, **kwargs: None)
+
+    async def exercise():
+        supervisor = Supervisor()
+        supervisor.start()
+        ran = asyncio.Event()
+
+        async def run(*args):
+            ran.set()
+
+        monkeypatch.setattr(supervisor, "_run", run)
+        await asyncio.to_thread(supervisor.submit, "Summarize inbox", session_id="ses_test")
+        await asyncio.wait_for(ran.wait(), timeout=1)
+        await supervisor.shutdown()
+
+    asyncio.run(exercise())
+
+
+def test_recent_activity_uses_recorded_times_across_sessions(tmp_path, monkeypatch):
+    from app import intent, mcp_tools
+    from app.events import bus
+
+    monkeypatch.setattr(db, "_conn", None)
+    monkeypatch.setattr(db.settings, "db_path", tmp_path / "activity.sqlite")
+    connection = db.conn()
+    try:
+        monkeypatch.setattr(db, "now", lambda: 1700000000 - 3700)
+        bus.publish("mcp.result", {"tool": "old_tool", "ok": True}, session_id="ses_old")
+        monkeypatch.setattr(db, "now", lambda: 1700000000 - 60)
+        bus.publish("mcp.result", {"tool": "search_web", "ok": True}, session_id="ses_previous")
+        monkeypatch.setattr(db, "now", lambda: 1700000000)
+        clause = intent.classify_clause("What happened in the last hour?", "desktop")
+        assert clause.route == "tool:recent_activity"
+        result = mcp_tools.recent_activity(**clause.slots)
+        assert result["count"] == 1
+        assert result["events"][0]["event"] == "search web returned"
+        assert result["events"][0]["at"] == "2023-11-15T03:42:20+05:30"
+    finally:
+        connection.close()
+
+
 def test_browser_uses_one_headless_chromium_and_reports_incomplete_jobs(monkeypatch):
     import browser_use
 

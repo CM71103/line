@@ -71,9 +71,9 @@ class Settings:
     openai_tts_voice = _env("OPENAI_TTS_VOICE", "nova")
     sarvam_api_key = _env("SARVAM_API_KEY")
     sarvam_stt_model = _env("SARVAM_STT_MODEL", "saaras:v4")
-    sarvam_stt_mode = _env("SARVAM_STT_MODE", "transcribe")   # transcribe | codemix | translit | translate
-    sarvam_tts_model = _env("SARVAM_TTS_MODEL", "bulbul:v3")
-    sarvam_tts_speaker = _env("SARVAM_TTS_SPEAKER", "")         # empty = model default
+    sarvam_stt_mode = _env("SARVAM_STT_MODE", "codemix")
+    sarvam_tts_model = _env("SARVAM_TTS_MODEL", "bulbul:v4-flash")
+    sarvam_tts_speaker = _env("SARVAM_TTS_SPEAKER", "sanchita_en_companion" if sarvam_tts_model == "bulbul:v4-flash" else "")
 
     # ---- Tools -------------------------------------------------------------
     tavily_api_key = _env("TAVILY_API_KEY")
@@ -84,6 +84,13 @@ class Settings:
     browser_max_steps = _int("BROWSER_MAX_STEPS", 12)
 
     # ---- Concurrency / lifecycle (PRD 3.5) --------------------------------
+    voice_languages = [x.strip() for x in _env("VOICE_LANGUAGES", "te-IN,hi-IN,en-IN").split(",") if x.strip()]
+    groww_api_key = _env("GROWW_API_KEY")               # Groww (broker): the user adds these to .env themselves
+    groww_api_secret = _env("GROWW_API_SECRET")
+    groww_totp_token = _env("GROWW_TOTP_TOKEN")         # optional no-expiry flow
+    groww_totp_secret = _env("GROWW_TOTP_SECRET")
+    groww_orders_enabled = _bool("GROWW_ORDERS_ENABLED", True)    # master switch; every order still needs the user's Yes
+    groww_max_order_value = float(_env("GROWW_MAX_ORDER_VALUE", "25000") or 25000)    # rupees per order, hard cap
     agent_mode = _bool("AGENT_MODE", True)             # typed requests go through the tool-calling agent
     max_active_agents = _int("AGENT_MAX_CONCURRENCY", 3)   # at most 3 agents run at once; others queue for a slot
     max_browser_workers = _int("BROWSER_MAX_CONCURRENCY", 2)

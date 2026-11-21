@@ -2,12 +2,11 @@
 sensitive-field refusal, and a clean failure when the phone is offline."""
 
 import asyncio
-import os
 import sys
-import tempfile
 from pathlib import Path
 
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_phone_")
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import approvals, db, phone, seed  # noqa: E402
@@ -15,6 +14,17 @@ from app import llm as llm_pkg  # noqa: E402
 from app.agents import phone_agent  # noqa: E402
 from app.agents.base import WorkerContext, WorkerError  # noqa: E402
 from app.events import bus  # noqa: E402
+
+@pytest.fixture(autouse=True)
+def isolated_phone_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(db.settings, "db_path", tmp_path / "phone.sqlite")
+    monkeypatch.setattr(db, "_conn", None)
+    try:
+        yield
+    finally:
+        if db._conn is not None:
+            db._conn.close()
+
 
 SCREENS = {
     "home": {"package": "com.android.launcher", "nodes": [{"i": 0, "cls": "TextView", "text": "YouTube", "clickable": True}]},

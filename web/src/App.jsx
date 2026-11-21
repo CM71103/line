@@ -1,8 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
 import Thread from "./Thread.jsx";
 import { ApprovalCards, Progress, useSuggestions } from "./Cards.jsx";
-import { api, DEVICE, NATIVE, SURFACE } from "./api.js";
+import { api, NATIVE } from "./api.js";
 import Today from "./pages/Today.jsx";
 import You from "./pages/You.jsx";
 import Activity from "./pages/Activity.jsx";
@@ -14,11 +13,14 @@ const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["T
 const DEV_ONLY = new Set(["trace", "evals"]);       // developer pages: shown on the PC, hidden in the phone app / on small screens
 const isPhone = () => Boolean(NATIVE) || matchMedia("(max-width: 760px)").matches;
 const PAGES = { today: Today, you: You, activity: Activity, trace: Trace, evals: Evals };
+const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Still up?" : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : h < 21 ? "Good evening." : "Good night."; };
 
 // Web app | The Line: where voice and typing happen. The other surface mirrors the same session.
 function ModeSwitch({ busyLocal }) {
   const [s, setS] = useState({ available: false, visible: false, busy: false, locked: false });
+  const [error, setError] = useState("");
   const refresh = useCallback(async () => {
     try {
       const r = await api("/api/v1/line");
@@ -37,28 +39,30 @@ function ModeSwitch({ busyLocal }) {
   const flip = async () => {
     if (locked) return;
     setS((p) => ({ ...p, busy: true }));
+    setError("");
     try {
       const r = await api("/api/v1/line", { method: "PUT", body: JSON.stringify({ visible: !s.visible }) });
       setS({ ...r, busy: false });
-    } catch {
+    } catch (err) {
       setS((p) => ({ ...p, busy: false }));
+      setError(err.message);
     }
   };
   return (
+    <div>
     <button className="mode" role="switch" aria-checked={s.visible} aria-pressed={s.visible} disabled={s.busy || locked} onClick={flip}
       title={locked ? "Finish the current call or recording first" : "Choose where you talk to Unequal"}>
       <span className="web">Web app</span>
       <span className="line">The Line</span>
     </button>
+    {error && <p role="alert">{error}</p>}
+    </div>
   );
 }
 
 export default function App() {
-  const { agent } = useAgent({ agentId: "unequal" });
-  const { copilotkit } = useCopilotKit();
-  const state = agent.state || {};
-  const isLoading = Boolean(agent.isRunning);
-  const visibleMessages = agent.messages || [];
+  const [state, setState] = useState({});
+  const [shown, setShown] = useState([]);
   const suggestions = useSuggestions();
   const [view, setView] = useState(() => {
     const v = location.hash.slice(1) || "talk";
@@ -77,58 +81,75 @@ export default function App() {
   const [rec, setRec] = useState(null);
   const level = useRef(0);
   const endRef = useRef(null);
-  const lastSpoken = useRef("");
-  const sentByVoice = useRef(false);
+  const busy = useRef(false);
+  const micOpening = useRef(false);
 
-  const shown = (visibleMessages || [])
-    .filter((m) => ["user", "assistant"].includes(String(m.role).toLowerCase()) && typeof m.content === "string" && m.content.trim())
-    .map((m) => ({ id: m.id, role: String(m.role).toLowerCase(), content: m.content }));
   const pending = (state?.approvals || []).length > 0;
   const lastUser = shown.map((m) => m.role).lastIndexOf("user");
 
+  const syncTurns = useCallback(async () => {
+    const { turns } = await api("/api/v1/session/turns");
+    setShown(turns.map((turn) => ({ id: turn.seq, role: turn.role, content: turn.text })));
+  }, []);
   useEffect(() => {
-    if (pending) {
-      setMood("needs");
-      setStatus("Waiting for your OK");
-    } else if (isLoading) {
-      setMood("thinking");
-      setStatus("Working…");
-    } else if (mood === "thinking" || mood === "needs") {
-      setMood("done");
-      setStatus("Done");
-    }
-  }, [isLoading, pending]); // eslint-disable-line react-hooks/exhaustive-deps
+    const refresh = () => { if (!busy.current) syncTurns().catch(() => {}); };
+    refresh();
+    const timer = setInterval(refresh, 2500);
+    return () => clearInterval(timer);
+  }, [syncTurns]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [shown.length, state]);
+  }, [shown.length]);
 
-  // speak the reply when the request came by voice
-  useEffect(() => {
-    const last = [...shown].reverse().find((m) => m.role === "assistant");
-    if (!last || isLoading || last.id === lastSpoken.current) return;
-    lastSpoken.current = last.id;
-    if (!sentByVoice.current) return;
-    sentByVoice.current = false;
-    setMood("speaking");
-    setStatus("");
-    speak(last.content, (l) => (level.current = l), () => {
-      setMood("done");
-      setStatus("Done");
-    });
-  }, [shown, isLoading]);
-
-  const send = (t, byVoice = false) => {
+  const send = async (t, byVoice = false, language) => {
     const v = (t ?? text).trim();
-    if (!v) return;
-    sentByVoice.current = byVoice;
+    if (!v || busy.current) return;
+    busy.current = true;
     setText("");
-    agent.setState({ ...(agent.state || {}), device: DEVICE, surface: SURFACE });   // which device is talking
-    agent.addMessage({ id: crypto.randomUUID(), role: "user", content: v });
-    copilotkit.runAgent({ agent }).catch((e) => setStatus("Couldn’t reach Unequal — " + e.message));
+    setMood("thinking");
+    setStatus("Working…");
+    setState({});
+    try {
+      let task = await api("/api/v1/tasks", { method: "POST",
+        body: JSON.stringify({ instruction: v, source: byVoice ? "voice" : "text", language }) });
+      await syncTurns();
+      const deadline = Date.now() + 12 * 60 * 1000;
+      while (ACTIVE_TASKS.has(task.status) && Date.now() < deadline) {
+        task = await api("/api/v1/tasks/" + encodeURIComponent(task.id));
+        const approvals = (task.approvals || []).filter((item) => item.status === "pending");
+        setState({
+          task, approvals, artifacts: task.artifacts,
+          agents: (task.agents || []).map((item) => ({
+            ...item, operation: item.current_operation, summary: item.output?.summary,
+          })),
+        });
+        setMood(approvals.length ? "needs" : "thinking");
+        setStatus(approvals.length ? "Waiting for your OK" : "Working…");
+        if (ACTIVE_TASKS.has(task.status)) await delay(800);
+      }
+      await syncTurns();
+      const reply = task.result?.spoken || task.error;
+      if (byVoice && reply && task.source !== "background") {
+        setMood("speaking");
+        setStatus("Speaking…");
+        await new Promise((resolve) => speak(reply, (l) => (level.current = l), resolve, task.language || language));
+      }
+      setMood("done");
+      setStatus(task.error || (task.status === "WAITING_DEVICE" ? "Queued for the device" :
+        ACTIVE_TASKS.has(task.status) ? "See progress in Activity" : "Done"));
+    } catch (e) {
+      setMood("idle");
+      setStatus("Unequal couldn’t finish the request — " + e.message);
+    } finally {
+      busy.current = false;
+    }
   };
 
   const toggleMic = async () => {
+    if (busy.current || micOpening.current) return;
+    micOpening.current = true;
+    try {
     if (rec) {
       const stop = rec;
       setRec(null);
@@ -139,7 +160,7 @@ export default function App() {
         const got = await stop();
         const j = got instanceof Blob ? await transcribe(got) : got;      // the phone app returns the transcript itself
         if (j.error) throw new Error(j.error);
-        if (j.text) send(j.text, true);
+        if (j.text) await send(j.text, true, j.language_code);
         else {
           setMood("idle");
           setStatus("Didn't catch that");
@@ -158,6 +179,9 @@ export default function App() {
     } catch {
       setStatus("Microphone blocked");
     }
+    } finally {
+      micOpening.current = false;
+    }
   };
 
   return (
@@ -171,13 +195,15 @@ export default function App() {
           </button>
         ))}
         <div className="foot">
-          <span className="dot" /> CopilotKit · AG-UI
+          <span className="dot" /> Unequal
         </div>
       </nav>
       {view !== "talk" && PAGES[view] && <main className="scroll">{(() => { const P = PAGES[view]; return <P />; })()}</main>}
       <main style={{ display: view === "talk" ? "flex" : "none" }}>
         <ModeSwitch busyLocal={Boolean(rec) || mood === "speaking"} />
-        <div className="stage" onClick={toggleMic} role="button" tabIndex={0} aria-label="Tap to talk">
+        <div className="stage" onClick={toggleMic} onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleMic(); }
+        }} role="button" tabIndex={0} aria-label="Tap to talk">
           <Thread mood={mood} levelRef={level} />
           <div className="state">{status}</div>
         </div>

@@ -20,6 +20,7 @@ function nativeRecording(onLevel) {
 }
 
 export async function startRecording(onLevel) {
+  await ctx().resume();
   if (NATIVE) return nativeRecording(onLevel);
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   const rec = new MediaRecorder(stream);
@@ -52,8 +53,10 @@ export async function startRecording(onLevel) {
 
 export async function transcribe(blob) {
   const fd = new FormData();
-  fd.append("audio", blob, "speech.webm");
-  const r = await fetch(BASE + "/api/v1/voice/transcribe", { method: "POST", body: fd, headers: headers() });
+  fd.append("audio", blob, blob.type.includes("mp4") ? "speech.mp4" : "speech.webm");
+  const r = await fetch(BASE + "/api/v1/voice/transcribe", {
+    method: "POST", body: fd, headers: headers(), signal: AbortSignal.timeout(20000),
+  });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
   return r.json();
 }
@@ -64,6 +67,7 @@ export async function speak(text, onLevel, onEnd, lang = "en-IN") {
       method: "POST",
       headers: headers({ "content-type": "application/json" }),
       body: JSON.stringify({ text, language: lang }),
+      signal: AbortSignal.timeout(12000),
     });
     if (!r.ok) throw new Error("no tts");
     const audio = await ctx().decodeAudioData(await r.arrayBuffer());
@@ -93,7 +97,7 @@ export async function speak(text, onLevel, onEnd, lang = "en-IN") {
     if ("speechSynthesis" in window) {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = lang;
-      u.onend = onEnd;
+      u.onend = u.onerror = onEnd;
       speechSynthesis.speak(u);
     } else onEnd();
   }

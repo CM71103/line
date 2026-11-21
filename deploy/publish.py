@@ -74,9 +74,16 @@ def main() -> None:
         "AWS_REGION": args.region, "APP_TOKEN": state["app_token"], "MEM0_TOKEN": state["mem0_token"],
         "LIVEKIT_API_KEY": "unequal", "LIVEKIT_API_SECRET": state["livekit_secret"],
         "OPENAI_API_KEY": os.environ["OPENAI_API_KEY"],
-        "OPENAI_FAST_MODEL": os.getenv("OPENAI_FAST_MODEL", "gpt-5.4-nano"),
+        "OPENAI_FAST_MODEL": os.getenv("OPENAI_FAST_MODEL", "gpt-6-luna"),
         "VOICE_LIVE_ENABLED": "0", "LIVEKIT_PUBLIC_URL": "ws://127.0.0.1:17880",
     }
+    if os.getenv("VOICE_PROVIDER", "").lower() == "sarvam":
+        if not os.getenv("SARVAM_API_KEY"):
+            raise SystemExit("Sarvam voice is selected but SARVAM_API_KEY is unavailable.")
+        variables.update(VOICE_PROVIDER="sarvam", SARVAM_API_KEY=os.environ["SARVAM_API_KEY"])
+        for key in ("SARVAM_STT_MODEL", "SARVAM_STT_MODE", "SARVAM_TTS_MODEL", "SARVAM_TTS_SPEAKER"):
+            if os.getenv(key):
+                variables[key] = os.environ[key]
     if any("\n" in value or "\r" in value or "'" in value for value in variables.values()):
         raise SystemExit("A deployment setting contains an unsupported character.")
     dotenv = "".join(f"{key}='{value}'\n" for key, value in variables.items()).encode()

@@ -6,6 +6,7 @@ import json
 import os
 import asyncio
 import logging
+from time import perf_counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -29,6 +30,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 async def lifespan(app: FastAPI):
     if settings.app_env == "production" and (len(settings.app_token) < 24 or settings.app_token.startswith("replace-with-")):
         raise RuntimeError("A random APP_TOKEN of at least 24 characters is required in production")
+    supervisor.start()
     db.conn()
     if settings.seed_demo and seed.seed():
         log.info("Seeded demo personal context (SEED_DEMO=1)")
@@ -83,6 +85,9 @@ async def require_mcp_token(request: Request, call_next):
     if request.url.path == "/mcp" or request.url.path.startswith("/mcp/"):
         if settings.app_token and request.headers.get("x-equal-token") != settings.app_token:
             return Response(status_code=401)
+        from . import devices
+        with devices.request_device(request.headers.get("x-equal-device", "")):
+            return await call_next(request)
     return await call_next(request)
 
 
@@ -185,43 +190,61 @@ def task_detail(task_id: str) -> dict:
 @app.post(f"{API}/tasks", dependencies=[Depends(auth)], status_code=201)
 async def create_task(body: TaskIn, request: Request):
     device = request.headers.get("x-equal-device") or ("phone" if "native=1" in (request.headers.get("referer") or "") else "")
-    surface = request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")   # line | web | phone
-    return await _run_task(body, device, surface)
+    surface = request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")
+    started = perf_counter()
+    task = await _run_task(body, device, surface)
+    bus.publish("turn.timing", {"surface": surface, "status": task["status"],
+                                "ms": round((perf_counter() - started) * 1000)},
+                task_id=task["id"], session_id=task["session_id"], actor="api")
+    return task
 
 
 async def _run_task(body: TaskIn, device: str, surface: str):
     from . import devices, sessions
+    device = device or "desktop"
+    language = body.language
+    if body.source == "voice" and (not language or language in {"auto", "unknown"}):
+        language = voice.transcript_language(body.instruction)
     if device:
         devices.set_active(device)
         devices.seen(device)
-    user_turn = sessions.add_turn("user", body.instruction, device, {"surface": surface, "source": body.source})
-    session_id = user_turn["session_id"]
+    # The LiveKit worker records its spoken conversation, including replies sent through this endpoint.
+    if surface == "live-call":
+        session_id = sessions.current_id()
+    else:
+        user_turn = sessions.add_turn("user", body.instruction, device, {"surface": surface, "source": body.source})
+        session_id = user_turn["session_id"]
     if body.attachments:   # shared content always goes through the planner
-        return supervisor.submit(body.instruction, source=body.source, language=body.language,
+        return supervisor.submit(body.instruction, source=body.source, language=language,
                                  attachments=body.attachments, origin_device=device or None,
                                  session_id=session_id, record_reply=True)
     from . import router
-    out = await router.handle(body.instruction, device=device, source=body.source, language=body.language,
-                              session_id=session_id,
-                              desktop_links_on_client=device == "desktop" and surface == "line")
+    out = await router.handle(body.instruction, device=device, source=body.source, language=language,
+                              session_id=session_id, desktop_links_on_client=device == "desktop" and surface == "line")
     links = {"desktop_urls": out["desktop_urls"]} if out["desktop_urls"] else {}
     if out["plan_task"]:
         return {**out["plan_task"], **links}
-    task = router.record_quick_task(body.instruction, out["reply"], out["understood"], device, session_id=session_id)
-    sessions.add_turn("assistant", out["reply"], device, {"task_id": task["id"], "surface": surface}, session_id=session_id)
+    reply = out["reply"]
+    if body.source == "voice" and (out.get("agent") is None or language == "en-IN"):
+        reply = await voice.localize_reply(reply, body.instruction, language)
+    task = router.record_quick_task(body.instruction, reply, out["understood"], device,
+                                    session_id=session_id, language=language)
+    if surface != "live-call":
+        sessions.add_turn("assistant", reply, device, {"task_id": task["id"], "surface": surface}, session_id=session_id)
     return {**task, **links}
 
 
 class IntentIn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     device: str = ""
+    fast: bool = False          # rules only (no model call): used as a hint on the live-voice hot path
 
 
 @app.post(f"{API}/intent", dependencies=[Depends(auth)])
 async def detect_intent(body: IntentIn):
     """Intent layer only (no action): clauses, intents, routes, device, slots, people, money/dates."""
     from . import devices, intent
-    return await intent.understand(body.text, body.device or devices.active())
+    return await intent.understand(body.text, body.device or devices.active(), use_llm=not body.fast)
 
 
 @app.get(f"{API}/tasks", dependencies=[Depends(auth)])
@@ -473,30 +496,51 @@ async def share(body: ShareIn):
 # ---- voice ------------------------------------------------------------------------
 class SpeakIn(BaseModel):
     text: str = Field(min_length=1, max_length=2500)
-    language: str = "en-IN"
+    language: str | None = None
 
 
 @app.post(f"{API}/voice/transcribe", dependencies=[Depends(auth)])
 async def transcribe(request: Request, audio: UploadFile = File(...), language: str | None = Form(None),
-                     keyterms: bool = Form(True)):
+                     keyterms: bool | None = Form(None)):
     data = await audio.read()
     if not data:
         raise HTTPException(400, "empty audio")
+    from . import sessions
+    session_id = sessions.current_id()
+    started = perf_counter()
+    trace = {"stage": "Transcription", "provider": settings.voice_provider,
+             "surface": request.headers.get("x-equal-surface", ""), "ok": False}
     try:
         timeout = 10 if request.headers.get("x-equal-surface") == "line" else 45
-        return await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
-                                      language, use_keyterms=keyterms, timeout=timeout)
+        if keyterms is None:
+            keyterms = request.headers.get("x-equal-device") != "desktop"
+        result = await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
+                                        language, use_keyterms=keyterms, timeout=timeout)
+        trace.update(model=result.get("model"), language=result.get("language_code"), ok=True)
+        return result
     except voice.VoiceUnavailable as e:
         raise HTTPException(503, str(e))
+    finally:
+        bus.publish("voice.timing", {**trace, "ms": round((perf_counter() - started) * 1000)},
+                    actor="voice", session_id=session_id)
 
 
 @app.post(f"{API}/voice/speak", dependencies=[Depends(auth)])
 async def speak(body: SpeakIn, request: Request):
+    started = perf_counter()
+    ok = False
     try:
         timeout = 6 if request.headers.get("x-equal-surface") == "line" else 45
         wav = await voice.speak(body.text, body.language, timeout=timeout)
+        ok = True
     except voice.VoiceUnavailable as e:
         raise HTTPException(503, str(e))
+    finally:
+        model = settings.sarvam_tts_model if settings.voice_provider == "sarvam" else settings.openai_tts_model
+        bus.publish("voice.timing", {"stage": "Speech synthesis", "provider": settings.voice_provider,
+                                    "surface": request.headers.get("x-equal-surface", ""),
+                                    "model": model, "language": body.language, "ok": ok,
+                                    "ms": round((perf_counter() - started) * 1000)}, actor="voice")
     return Response(wav, media_type="audio/wav")
 
 

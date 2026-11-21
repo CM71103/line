@@ -74,6 +74,8 @@ details.safety summary { cursor: pointer; color: var(--muted); font-size: 13px; 
 .mini.COMPLETED i { background: var(--ink); }
 .long { white-space: pre-wrap; color: var(--muted); font-size: 14px; }
 .trace { border: 1px solid var(--line); border-radius: var(--radius); }
+.trace-session { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+.trace-session code { color: var(--ink); overflow-wrap: anywhere; }
 .trow { display: grid; grid-template-columns: 74px 70px 1fr; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); align-items: start; font-size: 14px; }
 .trow:first-child { border-top: 0; }
 .trow time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 2px; }

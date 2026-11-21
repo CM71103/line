@@ -22,11 +22,11 @@ import webview
 BACKEND = os.getenv("UNEQUAL_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')}").rstrip("/")
 TOKEN = os.getenv("APP_TOKEN", "")
 HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
-W, PILL_H, GAP, PANEL_H = 440, 46, 8, 46
-H_COLLAPSED, H_OPEN = PILL_H, PILL_H + GAP + PANEL_H
+W, PILL_H = 440, 46
+H_COLLAPSED, H_MAX = PILL_H, 320
 
 
-def _shape(win: "webview.Window", expanded: bool) -> None:
+def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
     """Clip the window to the pill (and the drop-down panel) so nothing but the bar shows on screen."""
     try:
         import ctypes
@@ -38,9 +38,8 @@ def _shape(win: "webview.Window", expanded: bool) -> None:
         s = (rect.right - rect.left) / W            # DPI scale (physical px per CSS px)
         w = rect.right - rect.left
         pill = gdi32.CreateRoundRectRgn(0, 0, w + 1, int(PILL_H * s) + 1, int(PILL_H * s), int(PILL_H * s))
-        if expanded:
-            top = int((PILL_H + GAP) * s)
-            panel = gdi32.CreateRoundRectRgn(0, top, w + 1, top + int(PANEL_H * s) + 1, int(36 * s), int(36 * s))
+        for top, bottom in sections:
+            panel = gdi32.CreateRoundRectRgn(0, int(top * s), w + 1, int(bottom * s) + 1, int(32 * s), int(32 * s))
             gdi32.CombineRgn(pill, pill, panel, 2)  # RGN_OR
             gdi32.DeleteObject(panel)
         if not user32.SetWindowRgn(hwnd, pill, True):
@@ -54,7 +53,7 @@ class LineApi:
         self.win: webview.Window | None = None
         self.screen_w = 1920
         self.screen_h = 1080
-        self.open = False
+        self.sections: list[tuple[int, int]] = []
         self.visible = True
 
     def move_by(self, dx: float, dy: float = 0) -> None:
@@ -62,18 +61,21 @@ class LineApi:
         w = self.win
         if not w:
             return
-        height = H_OPEN if self.open else H_COLLAPSED
+        height = self.sections[-1][1] if self.sections else H_COLLAPSED
         x = max(0, min(int(w.x + dx), self.screen_w - W))
         y = max(0, min(int(w.y + dy), self.screen_h - height))
         w.move(x, y)
 
-    def expand(self, on: bool) -> None:
-        if self.win:
-            self.open = on
-            if on and self.win.y + H_OPEN > self.screen_h:   # near the bottom: lift so the drop-down fits
-                self.win.move(self.win.x, max(0, self.screen_h - H_OPEN))
-            self.win.resize(W, H_OPEN if on else H_COLLAPSED)
-            _shape(self.win, on)
+    def resize_sections(self, sections: list[list[int]]) -> None:
+        measured = [(top, bottom) for top, bottom in sections if PILL_H <= top < bottom <= H_MAX]
+        if not self.win or measured == self.sections:
+            return
+        self.sections = measured
+        height = measured[-1][1] if measured else H_COLLAPSED
+        if self.win.y + height > self.screen_h:
+            self.win.move(self.win.x, max(0, self.screen_h - height))
+        self.win.resize(W, height)
+        _shape(self.win, measured)
 
     def open_link(self, url: str) -> bool:
         link = urlsplit(url)
@@ -86,7 +88,7 @@ class LineApi:
             return
         if visible:
             self.win.show()
-            _shape(self.win, self.open)
+            _shape(self.win, self.sections)
             self.win.run_js("void window.resumeLine?.()")
         else:
             self.win.run_js("void window.pauseLine?.()")
@@ -154,11 +156,11 @@ def main() -> None:
                                 x=(api.screen_w - W) // 2, y=4, frameless=True, on_top=True, transparent=True,
                                 easy_drag=False, resizable=False, shadow=False, focus=True, min_size=(W, H_COLLAPSED))
     api.win = win
-    win.expose(api.move_by, api.expand, api.open_link)
-    win.events.shown += lambda: _shape(win, api.open)
+    win.expose(api.move_by, api.resize_sections, api.open_link)
+    win.events.shown += lambda: _shape(win, api.sections)
 
     def started() -> None:
-        _shape(win, False)
+        _shape(win, api.sections)
         threading.Thread(target=_hotkey, args=(api,), daemon=True).start()
         threading.Thread(target=_presence, daemon=True).start()
         threading.Thread(target=_follow_visibility, args=(api,), daemon=True).start()

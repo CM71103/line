@@ -248,7 +248,7 @@ textarea.field { min-height: 120px; resize: vertical; }
     </section>
     <!-- TRACE -->
     <section class="view" id="v-trace">
-      <h1>Session trace</h1><p class="sub">Everything Unequal did in this conversation, across phone and laptop: what you said, every tool it called, every agent it spawned, every approval.</p>
+      <h1>Session trace</h1><p class="sub">Conversation, routing decisions, tool calls and timings.</p>
       <div class="tbar"><select class="field" id="tSession" style="max-width:320px;margin:0"></select>
         <span id="tFilters"></span></div>
       <div class="tstats" id="tStats"></div>
@@ -693,7 +693,7 @@ function refreshDevice() {
   } catch (e) { $("#deviceText").textContent = "Native controls available"; }
 }
 /* ---- trace ---- */
-const TF = [["all", "All"], ["voice", "Conversation"], ["tool", "Tools"], ["agent", "Agents"], ["task", "Tasks"], ["approval", "Approvals"], ["device", "Devices"]];
+const TF = [["all", "All"], ["voice", "Conversation"], ["tool", "Tools"], ["route", "Routing"], ["timing", "Timing"], ["agent", "Agents"], ["task", "Tasks"], ["approval", "Approvals"], ["device", "Devices"]];
 let traceFilter = "all", traceSession = null;
 $("#tFilters").innerHTML = TF.map(([k, l]) => `<button class="chip ${k === "all" ? "on" : ""}" data-tf="${k}">${l}</button>`).join(" ");
 $("#tFilters").onclick = (e) => { const b = e.target.closest("[data-tf]"); if (!b) return; traceFilter = b.dataset.tf;
@@ -702,26 +702,53 @@ $("#tSession").onchange = () => { traceSession = $("#tSession").value; refreshTr
 const hms = (ts) => new Date(ts * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 function traceRows(tr) {
   const rows = [], agents = Object.fromEntries((tr.agents || []).map((a) => [a.id, a]));
-  const pendingCalls = {};
+  const pendingCalls = new Map();
+  const tasks = new Map((tr.tasks || []).map((t) => [t.id, t]));
   for (const e of tr.events) {
     const d = e.data || {}, a = agents[e.agent_id];
     const push = (kind, cat, title, detail, extra = {}) => rows.push({ ts: e.ts, kind, cat, title, detail, ...extra });
     switch (e.type) {
       case "session.turn": push(d.role === "user" ? "You" : "Unequal", "voice", d.text, "", { device: d.device }); break;
-      case "mcp.call": pendingCalls[d.tool] = rows.length; push("Tool", "tool", d.tool, "", { device: d.device, args: d.args }); break;
-      case "mcp.result": { const i = pendingCalls[d.tool]; if (i !== undefined) { rows[i].ms = d.ms; rows[i].result = d.result; rows[i].ok = d.ok; delete pendingCalls[d.tool]; } break; }
+      case "mcp.call": {
+        const key = d.call_id || d.tool;
+        pendingCalls.set(key, [...(pendingCalls.get(key) || []), rows.length]);
+        push("Tool", "tool", d.tool, d.purpose, { device: d.device, args: d.args });
+        break;
+      }
+      case "mcp.result": {
+        const key = d.call_id || d.tool, pending = pendingCalls.get(key), i = pending?.shift();
+        const result = { ms: d.ms, result: d.result, ok: d.ok };
+        if (i === undefined) push("Tool", "tool", d.tool, "", result);
+        else Object.assign(rows[i], result);
+        if (!pending?.length) pendingCalls.delete(key);
+        break;
+      }
+      case "intent.understood": push("Route", "route", (d.clauses || []).map((c) => [c.intent, c.route, c.device].filter(Boolean).join(" · ")).join(" / ") ||
+        d.tools?.join(", ") || "Agent selected the next step", [d.tier, d.reason].filter(Boolean).join(" · "), { ms: d.ms, args: d.clauses }); break;
+      case "desktop.handoff": push("Route", "route", "Open in the PC browser", d.reason, { device: d.device, result: d.urls }); break;
+      case "voice.timing": push("Timing", "timing", d.stage, [d.provider, d.model, d.language].filter(Boolean).join(" · "), { ms: d.ms, ok: d.ok }); break;
+      case "agent.model": push("Timing", "timing", "Model step " + d.step, d.provider, { ms: d.ms }); break;
+      case "turn.timing": push("Timing", "timing", "Request processing", d.surface, { ms: d.ms }); break;
       case "task.created": push("Task", "task", "New task: " + (d.instruction || ""), d.source ? "from " + d.source : ""); break;
       case "task.queued": push("Queued", "device", "Waiting for your " + d.target_device + ": " + d.instruction, "asked from " + (d.origin_device || "?")); break;
       case "plan.created": push("Plan", "task", (d.steps || []).length + " agents planned", (d.steps || []).map((s) => s.agent + ": " + s.title).join(" · ")); break;
       case "agent.created": push("Spawn", "agent", "Spawned " + (d.role || "") + " agent — " + (d.title || ""), d.depends_on && d.depends_on.length ? "waits for " + d.depends_on.join(", ") : "runs in parallel"); break;
       case "agent.status": if (["COMPLETED", "FAILED", "SKIPPED", "CANCELLED"].includes(d.status) && a) push("Agent", "agent", a.title + " — " + d.status.toLowerCase(), d.summary || d.error || ""); break;
-      case "tool.call": push("Step", "agent", (a ? a.title + " · " : "") + d.tool, d.output || "", { args: { input: d.input }, ms: d.duration_ms }); break;
+      case "tool.call": push("Tool", "tool", d.tool, [a?.title, d.purpose || d.output].filter(Boolean).join(" · "),
+        { args: d.input, result: d.output, ms: d.duration_ms, ok: !["failed", "error"].includes(d.status) }); break;
       case "approval.requested": push("Ask", "approval", d.title, d.target || "", { args: d.payload }); break;
       case "approval.decided": push("Answer", "approval", d.approved ? "Approved" : "Declined", d.note || (d.choice ? "chose " + d.choice : "")); break;
       case "device.online": push("Device", "device", (d.device || "device") + " came online", d.name || ""); break;
       case "security.quarantined": push("Blocked", "approval", "Blocked a suspicious message", d.reason || ""); break;
       case "security.blocked": push("Blocked", "approval", "Policy blocked " + d.action, (d.denied || []).join(", ")); break;
-      case "task.completed": push("Done", "task", d.spoken || "Task finished", ""); break;
+      case "task.completed": {
+        const task = tasks.get(e.task_id);
+        push("Done", "task", d.spoken || "Task finished", task?.error, {
+          ms: task && task.source !== "quick" ? Math.round((task.updated_at - task.created_at) * 1000) : null,
+          ok: task?.status !== "FAILED",
+        });
+        break;
+      }
     }
   }
   return rows;
@@ -734,9 +761,9 @@ async function refreshTrace() {
   if (!traceSession) { $("#tRows").innerHTML = `<div class="empty">No session yet. Talk to Unequal and it shows up here.</div>`; return; }
   let tr; try { tr = await api(`/api/v1/sessions/${traceSession}/trace`); } catch (e) { return; }
   const rows = traceRows(tr), count = (c) => rows.filter((r) => r.cat === c).length;
-  $("#tStats").innerHTML = `<span><b>${count("voice")}</b>turns</span><span><b>${count("tool")}</b>tool calls</span><span><b>${(tr.agents || []).length}</b>agents spawned</span>`
+  $("#tStats").innerHTML = `<span>Session ID <code>${esc(tr.session.id)}</code></span><span><b>${count("voice")}</b>turns</span><span><b>${count("tool")}</b>tool calls</span><span><b>${(tr.agents || []).length}</b>agents spawned</span>`
     + `<span><b>${(tr.tasks || []).length}</b>tasks</span><span><b>${count("approval")}</b>approvals & blocks</span><span>devices: ${esc((tr.session.devices || []).join(", ") || "—")}</span>`;
-  const shown = rows.filter((r) => traceFilter === "all" || r.cat === traceFilter);
+  const shown = rows.filter((r) => traceFilter === "all" || r.cat === traceFilter || (traceFilter === "timing" && r.ms != null));
   $("#tRows").innerHTML = shown.map((r) => `<div class="trow"><div class="tm">${hms(r.ts)}</div>
       <div class="kind ${r.cat === "voice" ? "k-voice" : r.cat === "tool" ? "k-tool" : ""}">${esc(r.kind)}</div>
       <div class="what"><div class="t">${esc(r.title)}${r.device ? `<span class="dev">${esc(r.device)}</span>` : ""}${r.ms != null ? `<span class="ms">${r.ms} ms</span>` : ""}${r.ok === false ? ' <span class="ms">failed</span>' : ""}</div>

@@ -24,6 +24,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #ask button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid #e0e0e4; background: #fff; font-size: 13px; flex: none; }
 #ask button.yes { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
 #message { border: 0; outline: 0; background: transparent; color: inherit; font: inherit; flex: 1; min-width: 0; }
+#work { box-sizing: border-box; margin-top: 8px; padding: 4px 12px; border: 1px solid #dedee4; border-radius: 16px; background: #fff; max-height: 156px; overflow: auto; }
+.work-item { padding: 8px 0; }
+.work-item + .work-item { border-top: 1px solid #ebebef; }
+.work-title, .work-detail { display: block; overflow-wrap: anywhere; }
+.work-title { font-size: 13px; font-weight: 600; }
+.work-detail { color: #555764; font-size: 12px; margin-top: 3px; white-space: pre-wrap; }
+#pill:is([data-working="true"], [data-mood="thinking"]) { border-color: #7464e9; box-shadow: inset 0 0 12px #8173f445; }
+#pill:is([data-working="true"], [data-mood="thinking"]) #status { color: #4939b9; }
 </style>
 </head>
 <body>
@@ -41,6 +49,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 <form id="keyboardForm" hidden>
   <input id="message" aria-label="Message to Unequal" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
 </form>
+<section id="work" aria-label="Task progress" aria-live="polite" hidden></section>
 <script>
 "use strict";
 const $ = (selector) => document.querySelector(selector);
@@ -78,7 +87,10 @@ requestAnimationFrame(draw);
 function status(text, mood) {
   $("#status").textContent = text;
   $("#status").title = text;
-  if (mood) th.mood = mood;
+  if (mood) {
+    th.mood = mood;
+    $("#pill").dataset.mood = mood;
+  }
 }
 
 
@@ -110,6 +122,43 @@ addEventListener("mouseup", () => { down = null; });
 // ---- approvals right in the bar: the request, and the decision, without opening the app ----
 let asking = null;
 const clip = (text, n) => (text && text.length > n ? text.slice(0, n - 1) + "…" : text || "");
+function sizeBar() {
+  const sections = ["#ask", "#keyboardForm", "#work"].map($).filter((el) => !el.hidden).map((el) => {
+    const rect = el.getBoundingClientRect();
+    return [Math.round(rect.top), Math.round(rect.bottom)];
+  });
+  if (native()?.resize_sections) void native().resize_sections(sections);
+  else void native()?.expand?.(sections.length > 0);
+}
+const jobs = new Map();
+function trackJob(task, id = task.id) {
+  if (!id) return;
+  jobs.set(id, { ...jobs.get(id), ...task });
+  while (jobs.size > 5) {
+    const finished = [...jobs].find(([, job]) => !active.has(job.status));
+    jobs.delete(finished?.[0] || jobs.keys().next().value);
+  }
+  const panel = $("#work");
+  panel.replaceChildren();
+  for (const job of jobs.values()) {
+    const row = document.createElement("div");
+    row.className = "work-item";
+    const title = document.createElement("span");
+    title.className = "work-title";
+    title.textContent = job.instruction || "Unequal task";
+    const detail = document.createElement("span");
+    detail.className = "work-detail";
+    detail.textContent = job.spoken || job.error || ({
+      CREATED: "Queued", PLANNING: "Planning…", RUNNING: job.operation || "Working…",
+      SYNTHESIZING: "Preparing the result…", COMPLETED: "Done", FAILED: "Couldn’t finish", CANCELLED: "Stopped",
+    })[job.status] || job.status;
+    row.append(title, detail);
+    panel.append(row);
+  }
+  panel.hidden = !jobs.size;
+  $("#pill").dataset.working = String([...jobs.values()].some((job) => active.has(job.status)));
+  sizeBar();
+}
 function showAsk(a) {
   asking = a;
   const box = $("#ask");
@@ -125,13 +174,13 @@ function showAsk(a) {
   else if (free) { btn("Send", "yes", () => decideAsk(true, null, label.value.trim())); btn("Skip", "", () => decideAsk(false)); }
   else { btn("Decline", "", () => decideAsk(false)); btn("Approve", "yes", () => decideAsk(true)); }
   box.hidden = false;
-  native()?.expand?.(true);
+  sizeBar();
   status(options.length ? clip(a.title, 40) : "Needs your OK", "needs");
   if (free) label.focus();
 }
 function hideAsk() {
   asking = null; $("#ask").hidden = true;
-  if ($("#keyboardForm").hidden) native()?.expand?.(false);
+  sizeBar();
 }
 async function decideAsk(approved, choice, value) {
   const a = asking; if (!a) return;
@@ -145,7 +194,7 @@ async function decideAsk(approved, choice, value) {
 function setKeyboard(open) {
   $("#keyboardForm").hidden = !open;
   $("#keyboard").setAttribute("aria-expanded", String(open));
-  native()?.expand?.(open);
+  sizeBar();
   if (open) $("#message").focus();
 }
 $("#keyboard").onclick = () => setKeyboard($("#keyboardForm").hidden);
@@ -153,7 +202,7 @@ $("#message").addEventListener("keydown", (event) => { if (event.key === "Escape
 
 let context, stream, input, sampler, capture, playback, workletReady;
 let busy = false, paused = false, micOn = false, micEpoch = 0, turnNumber = 0;
-let preroll = [], noiseFloor = 0.003;
+let preroll = [], noiseFloor = 0.003, onset = 0;
 const FRAME_MS = 30;
 function audio() { return context ||= new AudioContext({ sampleRate: 16000 }); }
 function loadSampler(ctx) {
@@ -193,6 +242,7 @@ function muteLine() {
   micEpoch++;
   capture = null;
   preroll = [];
+  onset = 0;
   noiseFloor = 0.003;
   stream?.getTracks().forEach((track) => track.stop());
   input?.disconnect();
@@ -216,7 +266,9 @@ async function toggleCall() {
     workletReady ||= loadSampler(ctx).catch((error) => { workletReady = null; throw error; });
     await workletReady;
     if (!micOn || epoch !== micEpoch) return;
-    const granted = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    const granted = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    });
     if (!micOn || epoch !== micEpoch) { granted.getTracks().forEach((track) => track.stop()); return; }
     stream = granted;
     input = ctx.createMediaStreamSource(stream);
@@ -243,18 +295,23 @@ function listen(samples) {
   if (!capture) {
     preroll.push(samples);
     if (preroll.length > 10) preroll.shift();
-    if (voiced) capture = { frames: [...preroll], speech: FRAME_MS, silence: 0 };
-    else noiseFloor = noiseFloor * 0.95 + level * 0.05;
+    onset = voiced ? onset + FRAME_MS : 0;
+    if (onset >= 90) capture = { frames: [...preroll], speech: onset, silence: 0 };
+    else if (!voiced) noiseFloor = noiseFloor * 0.95 + level * 0.05;
     return;
   }
   capture.frames.push(samples);
   capture.speech += voiced ? FRAME_MS : 0;
   capture.silence = voiced ? 0 : capture.silence + FRAME_MS;
-  if (capture.silence < 450 && capture.frames.length * FRAME_MS < 15000) return;
-  const { frames, speech } = capture;
+  if (capture.silence < 630 && capture.frames.length * FRAME_MS < 15000) return;
+  const { frames, speech, silence } = capture;
   capture = null;
   preroll = [];
-  if (speech >= 120) runTurn(wave(frames), true);
+  onset = 0;
+  if (speech >= 180) {
+    const trim = Math.max(0, Math.floor((silence - 150) / FRAME_MS));
+    runTurn(wave(trim ? frames.slice(0, -trim) : frames), true);
+  }
 }
 function wave(frames) {
   const rate = audio().sampleRate;
@@ -291,6 +348,7 @@ $("#keyboardForm").onsubmit = (event) => {
   $("#message").value = "";
   capture = null;
   preroll = [];
+  onset = 0;
   runTurn(text, false);
 };
 
@@ -313,15 +371,17 @@ async function runTurn(input, spoken) {
     } else {
       await audio().resume().catch(() => {});
     }
-    status("Working: " + text, "thinking");
+    status((spoken ? "Heard: " : "Working: ") + text, "thinking");
     if (paused) return;
     const task = await (await post("/api/v1/tasks", { instruction: text, source: spoken ? "voice" : "text", language },
       { "X-Equal-Surface": "line" }, 25000)).json();
+    if (active.has(task.status) && !jobs.has(task.id)) trackJob(task);
     for (const url of task.desktop_urls || []) {
       if (!(await native()?.open_link(url))) throw new Error("Couldn't open the link on this PC");
     }
     if (active.has(task.status)) {
-      status("Working in Unequal", "idle");
+      const running = active.has(jobs.get(task.id)?.status || task.status);
+      status(task.desktop_urls?.length ? "Opened on this PC" : running ? "Working in Unequal" : "See the result below", "idle");
       if (task.source !== "background") void finishTask(task.id, turn);
       return;
     }
@@ -341,6 +401,7 @@ async function showResult(result) {
 async function finishTask(id, turn) {
   try {
     const task = await followTask(id);
+    trackJob({ ...task, spoken: task.result?.spoken });
     if (!busy && !capture && !paused && turn === turnNumber) await showResult(task);
   } catch (error) {
     if (!busy && !paused && turn === turnNumber) status("See task progress in Unequal", "idle");
@@ -372,20 +433,7 @@ async function speakReply(text, language) {
     status(text, "speaking");
     await new Promise((resolve) => { clip.onended = resolve; clip.start(); });
   } catch (error) {
-    if (!paused) {
-      if (window.speechSynthesis) {
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = language || "en-IN";
-        pending.stop = () => speechSynthesis.cancel();
-        await new Promise((resolve) => {
-          const timer = setTimeout(() => { speechSynthesis.cancel(); resolve(); }, 12000);
-          utterance.onend = utterance.onerror = () => { clearTimeout(timer); resolve(); };
-          speechSynthesis.speak(utterance);
-        });
-      } else {
-        status(text + " · Audio unavailable", "idle");
-      }
-    }
+    if (!paused) status(text + " · Audio unavailable", "idle");
   } finally {
     playback = null;
     if (th.mood === "speaking") th.mood = "idle";
@@ -397,17 +445,28 @@ window.pauseLine = () => {
   playback?.stop();
   setKeyboard(false);
 };
-window.resumeLine = () => { paused = false; };
+window.resumeLine = () => { paused = false; sizeBar(); };
 
 function connect() {
   const suffix = token ? "?token=" + encodeURIComponent(token) : "";
   const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/v1/stream" + suffix);
+  ws.onopen = async () => {
+    try {
+      const tasks = await (await api("/api/v1/tasks?current_session=true&limit=12")).json();
+      for (const task of [...tasks].reverse()) {
+        if (task.source === "background" && task.origin_device !== "phone" && !jobs.has(task.id)) trackJob(task);
+      }
+    } catch { /* reconnecting resolves a temporary failure */ }
+  };
   ws.onmessage = (message) => {
     const event = JSON.parse(message.data);
     if (paused) return;
     if (event.type === "approval.requested") showAsk(event.data);       // approvals always reach the user
     else if (event.type === "approval.decided" && asking && event.data.id === asking.id) hideAsk();
-    else if (busy || playback || micOn || asking) return;                // progress text only when idle
+    else if (event.type === "task.status" && (jobs.has(event.task_id) ||
+      (event.data.source === "background" && event.data.origin_device !== "phone"))) trackJob(event.data, event.task_id);
+    else if (event.type === "agent.progress" && jobs.has(event.task_id)) trackJob(event.data, event.task_id);
+    else if (busy || playback || micOn || asking) return;                // keep the main pill available for the mic
     else if (event.type === "plan.created") status(`${(event.data.steps || []).length} agents working…`, "thinking");
     else if (event.type === "task.completed" && event.data.spoken) status(clip(event.data.spoken, 70), "idle");
   };

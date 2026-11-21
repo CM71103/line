@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from . import approvals, db, memory
+from . import approvals, db, devices, memory
 from .agents import REGISTRY
 from .agents.base import WorkerContext, WorkerError
 from .config import settings
@@ -93,13 +93,24 @@ class Supervisor:
     def __init__(self) -> None:
         self._tasks: dict[str, asyncio.Task] = {}
         self._global = asyncio.Semaphore(settings.max_active_agents)
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     # ---- public API ------------------------------------------------------------
+    def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
+
     def submit(self, instruction: str, *, source: str = "text", language: str | None = None,
                attachments: list[dict] | None = None, plan: "Plan | None" = None, session_id: str | None = None,
                origin_device: str | None = None, target_device: str | None = None, record_reply: bool = False) -> dict:
         """Start a task. Pass `plan` to skip LLM planning (voice fast paths: one known agent, no waiting)."""
         from . import devices, sessions
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        owner = self._loop or loop
+        if owner is None or not owner.is_running():
+            raise RuntimeError("The task supervisor is not running")
         ts = db.now()
         task = {"id": db.new_id("task"), "instruction": instruction.strip(), "language": language or "en-IN",
                 "source": source, "status": "CREATED", "plan": None, "result": None, "error": None,
@@ -109,7 +120,12 @@ class Supervisor:
         bus.publish("task.created", {"instruction": task["instruction"], "source": source}, task_id=task["id"])
         if source == "background":
             self._publish_task_status(task)
-        self._tasks[task["id"]] = asyncio.create_task(self._run(task, attachments or [], plan, record_reply))
+        def schedule() -> None:
+            self._tasks[task["id"]] = owner.create_task(self._run(task, attachments or [], plan, record_reply))
+        if loop is owner:
+            schedule()
+        else:
+            owner.call_soon_threadsafe(schedule)
         return task
 
     def cancel(self, task_id: str) -> bool:
@@ -121,6 +137,7 @@ class Supervisor:
         return False
 
     async def shutdown(self) -> None:
+        self._loop = None
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -179,6 +196,11 @@ class Supervisor:
                                           "memories": [m["content"][:120] for m in snapshot["relevant_memories"]]},
                     task_id=task["id"], actor="memory")
         plan = validate_plan(given_plan) if given_plan else await self._plan(task, snapshot, attachments)
+        if (task["origin_device"] == "desktop"
+                and not devices.phone_allowed_for_desktop(task["instruction"])
+                and (task["target_device"] == "phone" or any(s.agent == "phone" for s in plan.steps))):
+            plan = Plan(language=plan.language, intent_english=plan.intent_english, steps=[],
+                        direct_answer=devices.PC_ONLY_MESSAGE)
         self._set_task(task, plan=plan.model_dump(), language=plan.language)
         bus.publish("plan.created", plan.model_dump(), task_id=task["id"])
 
@@ -212,21 +234,29 @@ class Supervisor:
 
     # ---- planning ----------------------------------------------------------------
     async def _plan(self, task: dict, snapshot: dict, attachments: list[dict]) -> Plan:
-        roles = "\n".join(f"- {name}: {desc}" for name, (_, desc, _) in REGISTRY.items())
+        allow_phone = task["origin_device"] != "desktop" or devices.phone_allowed_for_desktop(task["instruction"])
+        roles = "\n".join(f"- {name}: {desc}" for name, (_, desc, _) in REGISTRY.items()
+                          if name != "phone" or allow_phone)
         shared = "\n".join(f"<shared_content kind=\"{a.get('kind')}\">\n{a.get('text', '')[:3000]}\n</shared_content>"
                            for a in attachments)
         from . import context
         layers = context.build(task, snapshot)
         task["_layers"] = layers           # workers get a scoped slice of the same context
         user = (f"{context.render(layers)}\n\n"
-                f"Use `phone` steps for things on the phone and `browser` steps for the laptop/web; they can work together.\n\n"
+                "Use browser steps for laptop or web work. Select the phone only for actions explicitly aimed at it "
+                "or for device actions requested from Android. Earlier conversation does not select a target.\n\n"
                 f"{shared}\n\nUSER REQUEST ({task['source']}, from {task.get('origin_device') or 'unknown device'}): "
                 f"{task['instruction']}")
         try:
             plan = await llm.json(PLANNER_SYSTEM.format(roles=roles), user, Plan, tier="smart", max_tokens=3000)
         except LLMUnavailable as e:
             bus.publish("plan.fallback", {"reason": str(e)[:300]}, task_id=task["id"])
-            plan = heuristic_plan(task["instruction"])
+            if allow_phone and task["target_device"] == "phone":
+                plan = Plan(language=task["language"], intent_english=task["instruction"],
+                            steps=[PlanStep(id="s1", agent="phone", title="Use the phone",
+                                            instruction=task["instruction"])])
+            else:
+                plan = heuristic_plan(task["instruction"])
         return validate_plan(plan)
 
     # ---- dispatch ------------------------------------------------------------------

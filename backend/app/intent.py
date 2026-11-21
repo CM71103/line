@@ -16,12 +16,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from . import indic_itn, names
+from . import devices, indic_itn, names
 from .names import to_latin
 
 Intent = Literal["open_app", "web_search", "background_web", "personal_recall", "whats_due", "remember",
                  "send_message", "reminder", "device_task", "approve", "decline", "cancel", "smalltalk", "task",
-                 "run_pending", "list_pending"]
+                 "run_pending", "list_pending", "recent_activity"]
 
 APPS = {
     "youtube": "youtube", "you tube": "youtube", "yt": "youtube", "y t": "youtube",
@@ -37,11 +37,12 @@ APPS = {
 }
 ACTION_VERBS = r"\b(check|make|create|prepare|build|research|compare|find|email|mail|send|book|download|upload|summari[sz]e|draft|write|collect|update|schedule)\b"
 DESKTOP_WORDS = r"(on|in) (my )?(pc|laptop|computer|desktop|mac|system)|pc lo|laptop lo|laptop me|laptop pe|pc pe|pc me|computer me|system lo"
-PHONE_WORDS = r"(on|in) (my )?(phone|mobile)|phone lo|mobile lo|phone me|phone pe|mobile me|mobile pe"
 BACKGROUND = r"\b(in the background|background lo|background me|while i|meanwhile|find out and tell me|and get back|report back|check and tell|kanukkoni cheppu|pata karke batao)\b"
 SIMULTANEOUS = r"\b(?:mean\s*while|at the same time|while you(?:'re| are) at it)\b"
 INBOX_SUMMARY = r"\b(?:summari[sz]e|recap|digest|read|review)\s*(?:my\s+)?(?:[\w’-]+\s+){0,4}(?:(?:e-?)?mails?|inbox)\b"
 RECALL_TURN = r"\bwhat (?:did|have) (i|you) (?:just )?(?:said|say|asked|ask|tell (?:me|you))(?: just now| before)?[?!.]*$"
+GREETING_PREFIX = r"^(?:(?:hi|hello|hey|namaste)[\s,.!?]+)+(?=\S)"
+CONTINUE_SUFFIX = r"[.!?]\s+(?:go(?:a)? on|go ahead|carry on|that's all)[\s.!?]*$"
 PLAY = r"\b(play|pettu|pet|chalao|chala do|lagao|laga do|start|vey|veyyi|open cheyyi|open chey|kholo|open)\b"
 SEARCH = r"\b(search|find|look up|dhundo|vetuku|vethuku|search cheyyi|google)\b"
 
@@ -96,7 +97,8 @@ class LLMIntents(BaseModel):
 
 SPLIT = re.compile(r"\s*(?:,\s*)?(?:\band\s+)?"+ SIMULTANEOUS +
                    r"\s*|\s*(?:,\s*)?\b(?:and then|and also|and in the background|then|also|after that|tarvata|taruvata|"
-                   r"aur phir|phir|uske baad|inka|alage)\b\s*|\s*;\s*", re.I)
+                   r"aur phir|phir|uske baad|inka|alage)\b\s*|"
+                   r"\s*(?:,\s*|\band\s+)(?=(?:please\s+)?summari[sz]e\b)|\s*;\s*", re.I)
 
 
 def split_clauses(text: str) -> list[str]:
@@ -110,7 +112,7 @@ def split_clauses(text: str) -> list[str]:
 def _device(t: str, default: str) -> str:
     if re.search(DESKTOP_WORDS, t, re.I):
         return "desktop"
-    if re.search(PHONE_WORDS, t, re.I):
+    if devices.phone_requested(t):
         return "phone"
     return default
 
@@ -123,10 +125,12 @@ def _app_and_query(t: str) -> tuple[str | None, str | None]:
             app = APPS[k]
             break
     query = None
+    if not app and re.search(r"\bplay\b.{0,100}\bvideo\b", low):
+        app = "youtube"
     if app:
         rest = re.sub(rf"\b({'|'.join(map(re.escape, [k for k, v in APPS.items() if v == app]))})\b", " ", low)
-        rest = re.sub(DESKTOP_WORDS + "|" + PHONE_WORDS, " ", rest, flags=re.I)
-        rest = re.sub(PLAY + r"|\b(lo|me|pe|on|in|my|the|a|songs?|video|please|can you|could you|for me|ki|ko)\b",
+        rest = re.sub(DESKTOP_WORDS + "|" + devices.PHONE_TARGET, " ", rest, flags=re.I)
+        rest = re.sub(PLAY + r"|\b(lo|me|pe|on|in|my|the|a|and|songs?|video|please|can you|could you|for me|ki|ko)\b",
                       " ", rest, flags=re.I)
         rest = re.sub(r"\s+", " ", rest).strip(" ,.!?")
         if rest and rest not in {"some", "something", "anything"}:
@@ -136,10 +140,19 @@ def _app_and_query(t: str) -> tuple[str | None, str | None]:
 
 def classify_clause(text: str, active_device: str = "") -> Clause:
     t = to_latin(text).lower().strip()
+    t = re.sub(CONTINUE_SUFFIX, ".", re.sub(GREETING_PREFIX, "", t))
     device = _device(t, "")
     bg = bool(re.search(BACKGROUND, t, re.I))
     app, query = _app_and_query(t)
 
+    if re.fullmatch(r"what (?:are|r|care) you doing(?: (?:now|right now))?[?!.]*|what are you working on[?!.]*", t):
+        return Clause(text, "assistant_status", 0.98, "tool:assistant_status")
+    activity = re.search(r"\b(?:what (?:all )?(?:happened|did you do)|(?:show|recap|summari[sz]e) .{0,25}(?:activity|logs?))"
+                         r"\b.*?\b(?:last|past)\s+(?:(\d+|an?|one)\s+)?(hours?|minutes?)\b", t)
+    if activity:
+        amount, unit = activity.groups()
+        minutes = (int(amount) if amount and amount.isdecimal() else 1) * (60 if unit.startswith("hour") else 1)
+        return Clause(text, "recent_activity", 0.98, "tool:recent_activity", slots={"minutes": minutes})
     if re.search(RUN_PENDING, t, re.I):
         return Clause(text, "run_pending", 0.92, "tool:run_pending", device or active_device, {})
     if re.search(LIST_PENDING, t, re.I):
@@ -158,7 +171,7 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
     if device == "desktop" and not app and len(t.split()) > 3:
         return Clause(text, "device_task", 0.88, "tool:do_on_device", "desktop", {"instruction": text})
     if app and (re.search(PLAY, t) or query or len(t.split()) <= 3):
-        dev = device or (active_device if active_device in ("phone", "desktop") else "phone")
+        dev = device or ("phone" if active_device == "phone" else "desktop")
         tool = "tool:open_on_phone" if dev == "phone" else "tool:open_on_laptop"
         # A bare "open X" is certain. Anything with leftover words (what to play/search) is slot extraction, which
         # is language understanding, not pattern matching -> lower confidence hands the clause to the model tier.
@@ -195,8 +208,8 @@ async def understand(text: str, active_device: str = "", use_llm: bool = True) -
         if c.confidence < 0.75:
             hit = shortcuts.match(c.text)
             if hit:
-                dev = hit["device"] or c.device
-                route = "tool:open_on_phone" if (dev or active_device) != "desktop" else "tool:open_on_laptop"
+                dev = c.device or ("phone" if active_device == "phone" else "desktop")
+                route = "tool:open_on_phone" if dev == "phone" else "tool:open_on_laptop"
                 clauses[i] = Clause(c.text, hit["intent"], 0.93, route, dev, hit["slots"], "shortcut")
                 tier = "rules+shortcut"
     if use_llm and any(c.confidence < 0.75 for c in clauses):   # shortcut hits are 0.93 and don't reach here
@@ -208,21 +221,25 @@ async def understand(text: str, active_device: str = "", use_llm: bool = True) -
                 "to do in the background and report back), personal_recall (a question about the user's own life), "
                 "whats_due, remember, send_message, reminder, device_task (explicitly on the PC/laptop or phone), "
                 "approve, decline, cancel, smalltalk, task (anything multi-step). For open_app give app (lowercase app name), "
-                "query (only what to search/play, no filler or verbs) and play=true if they want it to start playing.",
+                "query (only what to search/play, no filler or verbs) and play=true if they want it to start playing. "
+                "Keep each clause's words as spoken. Use the current device by default and preserve explicit targets.",
                 f"User is on: {active_device or 'unknown'}\nRequest: {text}", LLMIntents, tier="fast", max_tokens=700,
                 reasoning="off")
             merged = []
             for lc in res.clauses:
                 rule = classify_clause(lc.text, active_device)
+                if active_device != "phone" and rule.device == "phone" and not devices.phone_requested(to_latin(text)):
+                    rule = classify_clause(re.sub(devices.PHONE_TARGET, "", to_latin(lc.text), flags=re.I), "desktop")
                 if rule.confidence >= 0.85 and rule.intent == lc.intent:
                     merged.append(rule)
                     continue
-                route = {"open_app": "tool:open_on_phone" if (lc.device or active_device) != "desktop" else "tool:open_on_laptop",
+                requested_device = rule.device
+                route = {"open_app": "tool:open_on_phone" if (requested_device or active_device) == "phone" else "tool:open_on_laptop",
                          "web_search": "tool:search_web", "background_web": "tool:browse_in_background",
                          "personal_recall": "tool:ask_memory", "whats_due": "tool:whats_due", "remember": "tool:remember",
                          "device_task": "tool:do_on_device", "approve": "tool:answer_approval",
                          "decline": "tool:answer_approval", "cancel": "tool:cancel"}.get(lc.intent, "plan")
-                merged.append(Clause(lc.text, lc.intent, lc.confidence, route, lc.device or rule.device,
+                merged.append(Clause(lc.text, lc.intent, lc.confidence, route, requested_device or rule.device or active_device,
                                      {"app": lc.app or rule.slots.get("app"), "query": lc.query, "play": lc.play}
                                      if (lc.app or lc.intent == "open_app") else rule.slots, "model"))
             for mc in merged:
@@ -240,4 +257,5 @@ async def understand(text: str, active_device: str = "", use_llm: bool = True) -
         if c.route.startswith("tool:") and c.confidence < 0.7 and c.intent != "open_app":
             c.route = "plan"
     return {"text": text, "clauses": [asdict(c) for c in clauses], "people": people, "entities": entities["entities"],
+            "phone_requested": devices.phone_requested(to_latin(text)),
             "needs_clarification": needs, "tier": tier, "ms": round((time.perf_counter() - t0) * 1000, 1)}

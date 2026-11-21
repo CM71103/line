@@ -8,6 +8,9 @@ declined ones are cancelled. Nothing runs on a device without the user seeing it
 from __future__ import annotations
 
 import asyncio
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from . import approvals, db
 from .events import bus
@@ -18,6 +21,39 @@ CAPS = {
     "desktop": ["visible_browser", "headless_browser", "documents", "screen_stream", "notifications_bar", "voice"],
 }
 _last_active: dict[str, str] = {"device": ""}   # the device the user most recently spoke/typed from
+_request_device: ContextVar[str] = ContextVar("request_device", default="")
+_allow_phone: ContextVar[bool | None] = ContextVar("allow_phone", default=None)
+PC_ONLY_MESSAGE = "Say “on my phone” if you want me to use your phone."
+PHONE_TARGET = (r"\b(?:(?:on|in) (?:my |the |this )?(?:phone|mobile)|"
+                r"(?:phone|mobile) (?:lo|me|pe)|use (?:my |the |this )?(?:phone|mobile)(?: to)?)\b")
+PHONE_TOOLS = frozenset({"open_on_phone", "do_on_phone", "read_phone_screen", "send_link_to_phone"})
+
+
+@contextmanager
+def request_device(device: str, *, allow_phone: bool = False):
+    token = _request_device.set(device)
+    phone_token = _allow_phone.set(allow_phone)
+    try:
+        yield
+    finally:
+        _allow_phone.reset(phone_token)
+        _request_device.reset(token)
+
+
+def pc_only() -> bool:
+    return _request_device.get() == "desktop" and not _allow_phone.get()
+
+
+def phone_requested(text: str) -> bool:
+    return bool(re.search(PHONE_TARGET, text, re.I)) and not re.search(
+        r"\b(?:don['’]t|do not|never|without|not) (?:use |on |in |using )?(?:my |the |this )?(?:phone|mobile)\b",
+        text, re.I,
+    )
+
+
+def phone_allowed_for_desktop(instruction: str) -> bool:
+    allowed = _allow_phone.get()
+    return allowed if allowed is not None else phone_requested(instruction)
 
 
 def hello(device_id: str, info: dict | None = None) -> dict:
@@ -71,7 +107,7 @@ def set_active(device: str) -> None:
 
 
 def active() -> str:
-    return _last_active["device"]
+    return _request_device.get() or _last_active["device"]
 
 
 def pending_for(device_id: str) -> list[dict]:

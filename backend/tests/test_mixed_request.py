@@ -1,6 +1,6 @@
 import asyncio
 
-from app import devices, mcp_tools, router
+from app import agent, devices, mcp_tools, phone, router
 from app.supervisor import Plan, supervisor
 
 
@@ -22,8 +22,46 @@ def test_line_routes_spoken_site_aliases_to_the_desktop_browser(monkeypatch):
     assert result["plan_task"] is None
 
 
+def test_pc_voice_cleanly_routes_app_and_status_requests(monkeypatch):
+    monkeypatch.setattr(agent, "available", lambda: True)
+    monkeypatch.setattr(devices, "active", lambda: "phone")
+    monkeypatch.setattr(devices, "is_online", lambda device: False)
+    monkeypatch.setattr(router.bus, "publish", lambda *args, **kwargs: None)
+    monkeypatch.setattr(router.db, "query", lambda *args: [])
+
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("A clear desktop voice request should not need a model or phone")
+
+    monkeypatch.setattr(agent, "run", unexpected)
+    monkeypatch.setattr(mcp_tools, "open_on_phone", unexpected)
+    opened = asyncio.run(router.handle(
+        "Hello, hello. Hello. Open YouTube, please. Goa on.",
+        source="voice", device="desktop", desktop_links_on_client=True,
+    ))
+    status = asyncio.run(router.handle("What Care you doing?", source="voice", device="desktop"))
+
+    assert opened["desktop_urls"] == ["https://www.youtube.com/"]
+    assert "any tasks running" in status["reply"]
+
+    async def open_on_phone(app, search):
+        assert not devices.pc_only()
+        assert (app, search) == ("youtube", "")
+        return "Opened YouTube on the phone."
+
+    monkeypatch.setattr(phone, "status", lambda: {"online": True})
+    monkeypatch.setattr(mcp_tools, "open_on_phone", open_on_phone)
+    monkeypatch.setattr(router, "engage", lambda device: "")
+    explicit = asyncio.run(router.handle("Open YouTube on my phone", source="voice", device="desktop"))
+    assert explicit["reply"] == "Opened YouTube on the phone."
+    assert explicit["desktop_urls"] == []
+    with devices.request_device("desktop"):
+        assert devices.pc_only()
+
+
 def test_opens_youtube_before_starting_background_inbox_work(monkeypatch):
     actions = []
+    monkeypatch.setattr(agent, "available", lambda: True)
+    monkeypatch.setattr(phone, "status", lambda: {"online": True})
     monkeypatch.setattr(devices, "status", lambda: {"phone": {"online": True}})
     monkeypatch.setattr(devices, "is_online", lambda device: device == "phone")
     monkeypatch.setattr(router.bus, "publish", lambda *args, **kwargs: None)
@@ -50,6 +88,31 @@ def test_opens_youtube_before_starting_background_inbox_work(monkeypatch):
     assert result["plan_task"] == {"id": "background"}
 
 
+def test_line_returns_a_youtube_watch_url_and_starts_an_inbox_job(monkeypatch):
+    actions = []
+    monkeypatch.setattr(agent, "available", lambda: True)
+    monkeypatch.setattr(router.bus, "publish", lambda *args, **kwargs: None)
+
+    async def video(query, play):
+        actions.append(("video", query, play))
+        return "https://www.youtube.com/watch?v=abcdefghijk"
+
+    def submit(instruction, *, source, plan, **kwargs):
+        actions.append((source, plan.steps[0].agent, instruction))
+        return {"id": "inbox", "source": source}
+
+    monkeypatch.setattr(mcp_tools, "youtube_link", video)
+    monkeypatch.setattr(supervisor, "submit", submit)
+    result = asyncio.run(router.handle(
+        "Open MrBeast and play a YT video and summarise all the mails",
+        source="voice", device="desktop", desktop_links_on_client=True,
+    ))
+    assert ("video", "mrbeast", True) in actions
+    assert ("background", "email", "summarise all the mails") in actions
+    assert result["desktop_urls"] == ["https://www.youtube.com/watch?v=abcdefghijk"]
+    assert result["plan_task"]["id"] == "inbox"
+
+
 def test_background_notification_contains_the_email_workers_result(monkeypatch):
     notifications = []
     monkeypatch.setattr(router.db, "query", lambda *args: [])
@@ -70,7 +133,13 @@ def test_background_notification_contains_the_email_workers_result(monkeypatch):
 def test_tools_accept_positional_and_keyword_calls(monkeypatch):
     """Regression: send_link_to_laptop(url) failed with 'takes 0 positional arguments'."""
     import webbrowser
+    trace = []
+    monkeypatch.setattr(mcp_tools.bus, "publish", lambda kind, data, **kwargs: trace.append((kind, data, kwargs)))
     monkeypatch.setattr(webbrowser, "open", lambda url: True)
     monkeypatch.setattr(devices, "status", lambda: {})
     assert mcp_tools.send_link_to_laptop("https://www.youtube.com/") == "Opened on the laptop."
     assert mcp_tools.send_link_to_laptop(url="https://www.youtube.com/") == "Opened on the laptop."
+    assert [kind for kind, _, _ in trace] == ["mcp.call", "mcp.result", "mcp.call", "mcp.result"]
+    assert trace[0][1]["call_id"] == trace[1][1]["call_id"]
+    assert trace[2][1]["call_id"] == trace[3][1]["call_id"] != trace[0][1]["call_id"]
+    assert trace[0][2]["session_id"] == trace[1][2]["session_id"]
