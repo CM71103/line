@@ -445,6 +445,27 @@ def artifact(path: str):
     return FileResponse(f)
 
 
+@app.get(f"{API}/evals", dependencies=[Depends(auth)])
+def evals():
+    """Latest developer-facing eval results (memory eval, red-team, voice benchmark) for the dashboard."""
+    import json as _json
+    base = Path(__file__).resolve().parent.parent / "eval" / "results"
+    out = {}
+    for name in ("memory_eval", "redteam", "summary"):
+        f = base / f"{name}.json"
+        if f.exists():
+            try:
+                out[name] = _json.loads(f.read_text(encoding="utf-8")).get("summary")
+            except Exception:
+                pass
+    return out
+
+
+@app.get("/app", response_class=HTMLResponse)
+def web_app():
+    return FileResponse(STATIC / "app.html")
+
+
 @app.get("/demo/tracker", response_class=HTMLResponse)
 def demo_tracker():
     return FileResponse(STATIC / "tracker.html")
@@ -452,8 +473,7 @@ def demo_tracker():
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return ("<h3>Equal Companion backend is running.</h3><p>API under <code>/api/v1</code>, docs at "
-            "<a href='/docs'>/docs</a>, demo tracker at <a href='/demo/tracker'>/demo/tracker</a>.</p>")
+    return FileResponse(STATIC / "app.html")
 
 
 def run() -> None:
