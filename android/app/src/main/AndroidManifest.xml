@@ -23,7 +23,7 @@
         android:name=".EqualApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="Equal Companion"
+        android:label="Unequal AI"
         android:supportsRtl="true"
         android:theme="@style/Theme.Equal"
         android:usesCleartextTraffic="true">

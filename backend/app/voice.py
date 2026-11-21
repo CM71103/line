@@ -11,7 +11,7 @@ import logging
 
 import httpx
 
-from . import memory
+from . import memory, names
 from .config import settings
 
 log = logging.getLogger("equal.voice")
@@ -34,7 +34,9 @@ def keyterms(limit: int = 50) -> list[str]:
 
 
 async def transcribe(audio: bytes, filename: str, content_type: str, language: str | None = None,
-                     use_keyterms: bool = True) -> dict:
+                     use_keyterms: bool = True, correct: bool | None = None) -> dict:
+    """use_keyterms: bias Saaras with contact names. correct: snap names to contacts afterwards (defaults to use_keyterms)."""
+    correct = use_keyterms if correct is None else correct
     if not settings.sarvam_api_key:
         raise VoiceUnavailable("SARVAM_API_KEY not configured")
     data = {"model": settings.sarvam_stt_model, "mode": settings.sarvam_stt_mode,
@@ -53,9 +55,16 @@ async def transcribe(audio: bytes, filename: str, content_type: str, language: s
         if r.status_code >= 400:
             raise VoiceUnavailable(f"Sarvam STT {r.status_code}: {r.text[:300]}")
         body = r.json()
-    return {"text": body.get("transcript", "").strip(), "language_code": body.get("language_code") or language or "en-IN",
-            "language_probability": body.get("language_probability"), "keyterms_used": len(terms),
-            "model": settings.sarvam_stt_model}
+    raw = body.get("transcript", "").strip()
+    out = {"raw_text": raw, "text": raw, "language_code": body.get("language_code") or language or "en-IN",
+           "language_probability": body.get("language_probability"), "keyterms_used": len(terms),
+           "model": settings.sarvam_stt_model, "names": []}
+    if correct:  # the full harness: also snap misheard names to real contacts
+        corrected, hits = names.find_names(raw)
+        out["text"] = corrected
+        out["names"] = [{"span": h.span, "matched": h.matched, "candidates": h.names, "entity_ids": h.entity_ids,
+                         "ambiguous": h.ambiguous, "corrected_to": h.replacement, "score": h.score} for h in hits]
+    return out
 
 
 async def speak(text: str, language: str) -> bytes:

@@ -66,7 +66,7 @@ def build_pptx(deck: Deck, path) -> None:
     sb.text_frame.word_wrap = True
     _text(sb.text_frame, deck.subtitle, 18, RGBColor(0xC9, 0xCF, 0xDB))
     ft = s.shapes.add_textbox(Inches(0.8), Inches(6.6), Inches(11.5), Inches(0.5))
-    _text(ft.text_frame, "Prepared by Equal Companion", 12, RGBColor(0x8A, 0x93, 0xA6))
+    _text(ft.text_frame, "Prepared by Unequal AI", 12, RGBColor(0x8A, 0x93, 0xA6))
 
     for i, sl in enumerate(deck.slides, 1):
         s = prs.slides.add_slide(blank)
