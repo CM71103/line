@@ -37,10 +37,9 @@ def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         s = (rect.right - rect.left) / W            # DPI scale (physical px per CSS px)
         w = rect.right - rect.left
-        pill = gdi32.CreateRoundRectRgn(0, 0, w + 1, int(PILL_H * s) + 1, int(PILL_H * s), int(PILL_H * s))
+        pill = gdi32.CreateRectRgn(0, 0, w, int(PILL_H * s))              # square corners: the window is exactly the bar
         for top, bottom in sections:
-            r = min(23, (bottom - top) / 2) if bottom - top <= PILL_H + 2 else 16      # same radius as the page's CSS
-            panel = gdi32.CreateRoundRectRgn(0, int(top * s), w + 1, int(bottom * s) + 1, int(2 * r * s), int(2 * r * s))
+            panel = gdi32.CreateRectRgn(0, int(top * s), w, int(bottom * s))
             gdi32.CombineRgn(pill, pill, panel, 2)  # RGN_OR
             gdi32.DeleteObject(panel)
         if not user32.SetWindowRgn(hwnd, pill, True):
