@@ -24,6 +24,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #ask button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid #e0e0e4; background: #fff; font-size: 13px; flex: none; }
 #ask button.yes { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
 #message { border: 0; outline: 0; background: transparent; color: inherit; font: inherit; flex: 1; min-width: 0; }
+#answer { box-sizing: border-box; position: relative; margin-top: 8px; padding: 10px 34px 10px 14px; border: 1px solid #dedee4; border-radius: 12px; background: #fff; max-height: 220px; overflow: auto; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+#answer .close { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: transparent; color: #8a8a92; font-size: 16px; line-height: 1; cursor: pointer; }
+#answer .close:hover { background: #f0f0f3; color: #111; }
 #work { box-sizing: border-box; margin-top: 8px; padding: 4px 12px; border: 1px solid #dedee4; border-radius: 12px; background: #fff; max-height: 156px; overflow: auto; }
 /* live steps: a logo (monochrome mark) and a light in that service's own color, blinking while the step runs */
 #stepMark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
@@ -72,6 +75,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 <form id="keyboardForm" hidden>
   <input id="message" aria-label="Message to Unequal" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
 </form>
+<section id="answer" aria-label="Answer" aria-live="polite" hidden></section>
 <section id="work" aria-label="Task progress" aria-live="polite" hidden><div id="stepRows"></div><div id="jobRows"></div></section>
 <script>
 "use strict";
@@ -123,7 +127,6 @@ function showUsed(rows) {                                // the services behind 
 function status(text, mood) {
   clearTimeout(settleTimer);
   $("#status").textContent = text;
-  $("#status").title = text;
   if (mood === "thinking" || mood === "listening") showUsed([]);
   if (mood === "idle" && text.length > 24) {            // an answer stays a few seconds, then the pill is ready again
     settleTimer = setTimeout(() => { if (!busy && !playback && !asking) { showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle"); } }, 9000);
@@ -164,7 +167,7 @@ addEventListener("mouseup", () => { down = null; });
 let asking = null;
 const clip = (text, n) => (text && text.length > n ? text.slice(0, n - 1) + "…" : text || "");
 function sizeBar() {
-  const sections = ["#ask", "#keyboardForm", "#work"].map($).filter((el) => !el.hidden).map((el) => {
+  const sections = ["#ask", "#keyboardForm", "#answer", "#work"].map($).filter((el) => !el.hidden).map((el) => {
     const rect = el.getBoundingClientRect();
     return [Math.round(rect.top), Math.round(rect.bottom)];
   });
@@ -329,6 +332,8 @@ let context, stream, input, sampler, capture, playback, workletReady;
 let busy = false, paused = false, micOn = false, micEpoch = 0, turnNumber = 0;
 let preroll = [], noiseFloor = 0.003, onset = 0;
 const FRAME_MS = 30;
+// Mic sensitivity, in the middle: not so low that room noise starts a capture (latency, junk to STT), not so high you must shout.
+const MIN_LEVEL = 0.012, NOISE_MULT = 3.5, ONSET_MS = 120, MIN_SPEECH_MS = 260, END_SILENCE_MS = 600;
 function audio() { return context ||= new AudioContext({ sampleRate: 16000 }); }
 function loadSampler(ctx) {
   const code = `
@@ -431,7 +436,7 @@ function listen(samples) {
     if (preroll.length > 14) preroll.shift();
     // Adaptive: learn how loud its own voice leaks into the mic (peak envelope), cut in when you are clearly louder.
     const warm = performance.now() - playStart < 450;                 // first moments of playback: only learn the leak
-    const loud = !warm && level >= Math.max(0.012, echo * 1.6, noiseFloor * 4);
+    const loud = !warm && level >= Math.max(MIN_LEVEL + 0.003, echo * 1.6, noiseFloor * 4);
     talkOver = loud ? talkOver + FRAME_MS : 0;
     if (!loud) echo = Math.max(level, echo * 0.97);
     if (talkOver >= 180) {
@@ -444,24 +449,24 @@ function listen(samples) {
     return;
   }
   th.target = Math.min(1, level * 4);
-  const voiced = level >= Math.max(0.009, noiseFloor * 3);
+  const voiced = level >= Math.max(MIN_LEVEL, noiseFloor * NOISE_MULT);
   if (!capture) {
     preroll.push(samples);
     if (preroll.length > 10) preroll.shift();
     onset = voiced ? onset + FRAME_MS : 0;
-    if (onset >= 90) capture = { frames: [...preroll], speech: onset, silence: 0 };
+    if (onset >= ONSET_MS) capture = { frames: [...preroll], speech: onset, silence: 0 };
     else if (!voiced) noiseFloor = noiseFloor * 0.95 + level * 0.05;
     return;
   }
   capture.frames.push(samples);
   capture.speech += voiced ? FRAME_MS : 0;
   capture.silence = voiced ? 0 : capture.silence + FRAME_MS;
-  if (capture.silence < 630 && capture.frames.length * FRAME_MS < 15000) return;
+  if (capture.silence < END_SILENCE_MS && capture.frames.length * FRAME_MS < 15000) return;
   const { frames, speech, silence } = capture;
   capture = null;
   preroll = [];
   onset = 0;
-  if (speech >= 180) {
+  if (speech >= MIN_SPEECH_MS) {
     const trim = Math.max(0, Math.floor((silence - 150) / FRAME_MS));
     runTurn(wave(trim ? frames.slice(0, -trim) : frames), true);
   }
@@ -507,6 +512,7 @@ $("#keyboardForm").onsubmit = (event) => {
 
 async function runTurn(input, spoken) {
   const turn = ++turnNumber;
+  showAnswer("");
   playback?.stop();                                      // a newer request cuts off the old answer
   busy = true;
   th.target = 0;
@@ -552,9 +558,24 @@ async function runTurn(input, spoken) {
     }
   }
 }
+function showAnswer(text) {                              // the full answer, in a dropdown under the bar (no browser tooltip)
+  const box = $("#answer");
+  box.replaceChildren();
+  if (text) {
+    const body = document.createElement("span");
+    body.textContent = text;
+    const close = document.createElement("button");
+    close.className = "close"; close.type = "button"; close.setAttribute("aria-label", "Close"); close.textContent = "×";
+    close.onclick = () => showAnswer("");
+    box.append(body, close);
+  }
+  box.hidden = !text;
+  sizeBar();
+}
 async function showResult(result) {
   const reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
-  status(reply || result.status, "idle");
+  status(clip(reply || result.status, 70), "idle");
+  if (reply && reply.length > 70) showAnswer(reply);
   void usedNow();
   if (reply && !paused) await speakReply(reply, result.language);
 }
@@ -603,6 +624,7 @@ async function speakReply(text, language) {
 }
 window.pauseLine = () => {
   paused = true;
+  showAnswer("");
   muteLine();
   playback?.stop();
   setKeyboard(false);

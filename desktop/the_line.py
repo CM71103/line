@@ -23,7 +23,7 @@ BACKEND = os.getenv("UNEQUAL_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')
 TOKEN = os.getenv("APP_TOKEN", "")
 HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
 W, PILL_H = 440, 46
-H_COLLAPSED, H_MAX = PILL_H, 320
+H_COLLAPSED, H_MAX = PILL_H, 470
 RADIUS = 12                      # corner radius in CSS px; overlay.html uses the same value
 
 
