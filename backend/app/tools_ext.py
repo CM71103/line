@@ -103,6 +103,62 @@ async def open_site(site: str, device: str = "") -> str:
     return _j({"status": "opened" if webbrowser.open(url) else "failed", "url": url, "device": "desktop"})
 
 
+# ---- reminders and scheduled tasks ---------------------------------------------------------------------------
+def _when(when_iso: str, in_minutes: float) -> float | None:
+    from . import schedules
+    return schedules.parse_when(when_iso, in_minutes)
+
+
+@tool
+def add_reminder(title: str, when_iso: str = "", in_minutes: float = 0, repeat: str = "") -> str:
+    """Remind the user at a TIME ("remind me at 6 pm to call Raj", "in 10 minutes tell me to stretch", "every weekday at 9
+    remind me to take medicine"). Give `in_minutes` for "in N minutes/hours" (convert hours to minutes), or `when_iso` as
+    an ISO-8601 time with the +05:30 offset for a clock time or date. `repeat`: daily, weekdays, weekly or empty.
+    Use add_todo only for a to-do with no time."""
+    from . import schedules
+    due = _when(when_iso, in_minutes)
+    if due is None:
+        return _j({"error": "I need a time: say when (in N minutes, or a clock time)."})
+    try:
+        row = schedules.add(title, due, repeat=repeat, source="agent")
+    except ValueError as e:
+        return _j({"error": str(e)})
+    return _j({"status": "scheduled", "id": row["id"], "title": row["title"], "at": schedules.describe(row)["when"], "repeat": repeat})
+
+
+@tool
+def schedule_task(instruction: str, when_iso: str = "", in_minutes: float = 0, repeat: str = "", title: str = "") -> str:
+    """Have Unequal DO something later, by itself, at a time ("every morning at 8 summarize my mail", "at 6 pm open
+    Bloomberg", "tomorrow 9 am read me the news"). `instruction` is the request exactly as it should run then. Time as in
+    add_reminder (in_minutes or when_iso with +05:30). `repeat`: daily, weekdays, weekly or empty. Anything that sends a
+    message or moves money will still ask the user for a Yes when it runs."""
+    from . import schedules
+    due = _when(when_iso, in_minutes)
+    if due is None:
+        return _j({"error": "I need a time: say when (in N minutes, or a clock time)."})
+    try:
+        row = schedules.add(title or instruction[:80], due, instruction=instruction, repeat=repeat, source="agent")
+    except ValueError as e:
+        return _j({"error": str(e)})
+    return _j({"status": "scheduled", "id": row["id"], "title": row["title"], "at": schedules.describe(row)["when"], "repeat": repeat})
+
+
+@tool(readonly=True)
+def list_schedules() -> str:
+    """The user's upcoming reminders and scheduled tasks, soonest first ("what reminders do I have", "what's scheduled")."""
+    from . import schedules
+    return _j({"schedules": [{"id": r["id"], "title": r["title"], "kind": r["kind"], "at": schedules.describe(r)["when"],
+                              "repeat": r["repeat"]} for r in schedules.listing()]})
+
+
+@tool
+def cancel_schedule(which: str) -> str:
+    """Cancel a reminder or scheduled task, by its id or part of its title ("cancel the 6 pm reminder")."""
+    from . import schedules
+    done = schedules.cancel(which)
+    return _j({"status": "cancelled", "title": done["title"]} if done else {"error": "I couldn't find exactly one active reminder like that."})
+
+
 # ---- Groww: reads are free, orders need the user's Yes ------------------------------------------------------------
 def _groww_guard() -> str | None:
     return None if groww.configured() else _j({"error": "Groww isn't connected yet. Add GROWW_API_KEY and GROWW_API_SECRET to .env."})

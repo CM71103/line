@@ -40,6 +40,8 @@ TOOLS: dict[str, tuple[str, str | None]] = {
     "my_calendar": ("Reading your calendar", "googlecalendar"), "read_inbox": ("Reading your email", "gmail"),
     "message_someone": ("Drafting a message to {who}", None),
     "open_site": ("Opening {site}", "web"),
+    "add_reminder": ("Setting a reminder", "googlecalendar"), "schedule_task": ("Scheduling that", "googlecalendar"),
+    "list_schedules": ("Checking your reminders", "googlecalendar"), "cancel_schedule": ("Cancelling a reminder", "googlecalendar"),
     "play_latest_video": ("Opening the latest {channel} video", "youtube"),
     "search_web": ("Searching the web", "web"), "world_news": ("Reading the news", "web"),
     "read_page": ("Reading {site}", None),

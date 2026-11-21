@@ -657,6 +657,12 @@ function connect() {
     else if (event.type === "task.status" && (jobs.has(event.task_id) ||
       (event.data.source === "background" && event.data.origin_device !== "phone"))) trackJob(event.data, event.task_id);
     else if (event.type === "agent.progress" && jobs.has(event.task_id)) trackJob(event.data, event.task_id);
+    else if (event.type === "schedule.fired") {                           // a reminder or timed task: always reaches you
+      const text = event.data.text || "";
+      status(clip(text, 70), "idle");
+      showAnswer(text);
+      if (!busy && !playback) void speakReply(text);
+    }
     else if (oldTasks.has(event.task_id)) return;                        // an earlier request finishing: not what you are looking at
     else if (busy || playback || micOn || asking) return;                // keep the main pill available for the mic
     else if (event.type === "plan.created") status(`${(event.data.steps || []).length} agents working…`, "thinking");

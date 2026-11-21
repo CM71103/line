@@ -54,6 +54,8 @@ How to work:
   world -> search_web. What is coming up -> whats_due or my_calendar.
 - The user's words come from speech recognition and short words get misheard. "my last 5 minutes/meals/males" next to
   an email-style request means "mails": use read_inbox(latest=5). Mail questions go to read_inbox, not the news.
+- Anything LATER or on a clock -> add_reminder (just tell the user) or schedule_task (Unequal does it then). The time
+  is IST; convert "in 2 hours" to in_minutes. Confirm back the exact time you set.
 - "Open <website>" -> open_site (about a second). Use the visible-browser agent (open_on_laptop) only when the user wants
   something DONE on a page (search, click, fill), never just to open one.
 - Several independent things at once -> call all their tools in the same step.

@@ -67,3 +67,16 @@ Open work, in order: (1) voice latency; (2) verify phone app + install updated A
 (has "Atlas" demo mode) and unused CopilotKit runtime/AG-UI code after the user confirms "prime version"; (5) desktop control as an agent tool (decision pending, see below);
 (6) Zomato demo via phone-hands (user decision pending); (7) held-out agent eval set (current 100% was tuned on the same cases).
 Desktop: browser work on the PC works (visible: `open_on_laptop`, headless: `browse_in_background`, links). Mouse/keyboard control exists as `app/desktop.py` + `/desktop/control` but is OFF (`DESKTOP_CONTROL=0`) and **not an agent tool**.
+
+## Added 2026-11-22 (morning)
+- **Reminders and scheduled tasks** (`backend/app/schedules.py`, table `schedules`): kind `reminder` (tell the user) or `task` (run the instruction
+  through the agent at the time, via `main._scheduled_run`). Added by hand on the web Activity page (`Scheduled`) or by voice via agent tools
+  `add_reminder` / `schedule_task` / `list_schedules` / `cancel_schedule`. Runner `schedules.loop` ticks every 10 s and claims a firing before running it
+  (never twice). Fired items emit `schedule.fired` (the bar shows + speaks it) and add an assistant turn (web feed). Repeats: daily, weekdays, weekly (IST).
+- **Google Calendar without the phone** (`gcal.py`): the calendar's private iCal address in `.env` `CALENDAR_ICS_URL` (the user sets it), read live, cached 5 min,
+  never copied into memory. Merged into `/api/v1/calendar` and the `my_calendar` tool.
+- **Web app is hands-free** (`web/src/voice.js startConversation`): mic stays open, sentence sent on pause (WAV, Sarvam rejects WebM), talk-over stops speech.
+  Same tuning constants as the bar (`overlay.html` MIN_LEVEL etc.). Android keeps its native mic.
+- **Memory consolidation is incremental** (`consolidate.py`): one long session is processed in chunks by a timestamp watermark (`sessions.consolidated_at`).
+- **Fast mail**: `email_client.latest(n)` (one fetch, reused IMAP session); the agent no longer sees the slow `summarize_inbox` tool.
+- Speech text is cleaned before TTS (`textutil.speakable`); the bar shows the full answer in a dropdown (`#answer`), square-ish 12 px corners (`desktop/the_line.py RADIUS`).

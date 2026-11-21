@@ -53,8 +53,11 @@ async def lifespan(app: FastAPI):
     from . import mem0_bridge
     from . import agent
     from . import maintenance as db_maintenance
+    from . import schedules
+    schedules.init()
     maintenance = [asyncio.create_task(consolidate.scheduler()),   # consolidates quiet conversations
                    asyncio.create_task(db_maintenance.loop())]     # keeps the database tidy (retention rules)
+    maintenance.append(asyncio.create_task(schedules.loop(_scheduled_run)))     # reminders and timed tasks
     if agent.available():
         maintenance.append(asyncio.create_task(agent.warmup()))     # first request must not pay the cold-start cost
     if mem0_bridge.configured():
@@ -861,6 +864,59 @@ async def agui(body: AguiIn, request: Request):
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+class ScheduleIn(BaseModel):
+    title: str = ""
+    instruction: str = ""            # empty = a reminder; otherwise Unequal does this at the time
+    when_iso: str = ""
+    in_minutes: float = 0
+    repeat: str = ""
+
+
+@app.get(f"{API}/schedules", dependencies=[Depends(auth)])
+def schedules_list(all: bool = False):
+    from . import schedules
+    return [schedules.describe(r) for r in schedules.listing(include_finished=all)]
+
+
+@app.post(f"{API}/schedules", dependencies=[Depends(auth)], status_code=201)
+def schedules_add(body: ScheduleIn):
+    from . import schedules
+    due = schedules.parse_when(body.when_iso, body.in_minutes)
+    if due is None:
+        raise HTTPException(422, "Give a time (when_iso or in_minutes)")
+    try:
+        return schedules.describe(schedules.add(body.title, due, instruction=body.instruction, repeat=body.repeat, source="user"))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post(f"{API}/schedules/{{schedule_id}}/cancel", dependencies=[Depends(auth)])
+def schedules_cancel(schedule_id: str):
+    from . import schedules
+    done = schedules.cancel(schedule_id)
+    if not done:
+        raise HTTPException(404, "No such active reminder")
+    return schedules.describe(done)
+
+
+@app.post(f"{API}/schedules/{{schedule_id}}/run", dependencies=[Depends(auth)])
+async def schedules_run_now(schedule_id: str):
+    """Fire it now (a task: Unequal does it right away). A repeating one keeps its schedule."""
+    from . import schedules, sessions
+    row = schedules.find(schedule_id)
+    if not row or row["status"] != "active":
+        raise HTTPException(404, "No such active reminder")
+    out = await schedules.fire({**row, "due_at": min(row["due_at"], db.now())}, _scheduled_run)
+    sessions.add_turn("assistant", out["text"], "", {"schedule_id": row["id"]})
+    return out
+
+
+async def _scheduled_run(instruction: str) -> str:
+    """What a scheduled task does when its time comes: exactly what typing the instruction would do."""
+    task = await _run_task(TaskIn(instruction=instruction, source="text"), "desktop", "scheduler")
+    return ((task.get("result") or {}).get("spoken") or task.get("error") or "").strip()
 
 
 @app.get(f"{API}/calendar", dependencies=[Depends(auth)])

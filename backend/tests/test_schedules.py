@@ -1,0 +1,85 @@
+import asyncio
+import json
+from datetime import datetime
+
+import pytest
+
+from app import db, schedules, tools_ext
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def test_parse_when_minutes_and_iso():
+    now = 1_800_000_000.0
+    assert schedules.parse_when(in_minutes=10, now=now) == now + 600
+    iso = schedules.parse_when("2026-11-23T08:00:00+05:30")
+    assert datetime.fromtimestamp(iso, schedules.IST).hour == 8
+    assert schedules.parse_when("not a time") is None and schedules.parse_when() is None
+
+
+def test_add_list_cancel_and_validation():
+    row = schedules.add("Call Raj", db.now() + 600)
+    assert row["kind"] == "reminder" and row["status"] == "active"
+    assert any(r["id"] == row["id"] for r in schedules.listing())
+    with pytest.raises(ValueError):
+        schedules.add("old", db.now() - 3600)
+    with pytest.raises(ValueError):
+        schedules.add("x", db.now() + 60, repeat="hourly")
+    assert schedules.cancel("call raj")["status"] == "cancelled"          # by part of the title
+    assert not any(r["id"] == row["id"] for r in schedules.listing())
+
+
+def test_next_after_repeats_in_ist_and_skips_weekends():
+    friday = datetime(2026, 11, 27, 9, 0, tzinfo=schedules.IST).timestamp()
+    nxt = schedules.next_after(friday, "weekdays")
+    assert nxt is None or datetime.fromtimestamp(nxt, schedules.IST).weekday() < 5
+    assert schedules.next_after(friday, "") is None
+
+
+def test_reminder_fires_once_and_task_runs_the_instruction():
+    seen = []
+
+    async def runner(instruction):
+        seen.append(instruction)
+        return "Done: 3 new mails."
+
+    rem = schedules.add("Stretch", db.now() + 1)
+    task = schedules.add("Morning mail", db.now() + 1, instruction="summarize my last 3 mails")
+    later = db.now() + 5
+    due = schedules.due(later)
+    assert {r["id"] for r in due} >= {rem["id"], task["id"]}
+    out = [_run(schedules.fire(r, runner, now=later)) for r in due if r["id"] in (rem["id"], task["id"])]
+    assert seen == ["summarize my last 3 mails"]
+    assert any("Reminder: Stretch" in o["text"] for o in out) and any("Done: 3 new mails." in o["text"] for o in out)
+    assert not any(r["id"] in (rem["id"], task["id"]) for r in schedules.due(later + 60))     # claimed: never twice
+    assert db.get("schedules", "id", rem["id"])["status"] == "done"
+
+
+def test_repeating_task_stays_active_with_a_later_time():
+    async def runner(_):
+        return "ok"
+    row = schedules.add("Daily news", db.now() + 1, instruction="read me the news", repeat="daily")
+    _run(schedules.fire(row, runner, now=db.now() + 5))
+    after = db.get("schedules", "id", row["id"])
+    assert after["status"] == "active" and after["due_at"] > db.now() + 3600
+
+
+def test_a_failing_task_does_not_break_the_runner():
+    async def boom(_):
+        raise RuntimeError("network down")
+    row = schedules.add("Fails", db.now() + 1, instruction="do the thing")
+    out = _run(schedules.fire(row, boom, now=db.now() + 5))
+    assert "couldn't finish" in out["text"]
+
+
+def test_agent_tools_schedule_in_minutes_and_report_errors():
+    ok = json.loads(tools_ext.add_reminder("Drink water", in_minutes=30))
+    assert ok["status"] == "scheduled" and ok["id"]
+    assert "error" in json.loads(tools_ext.add_reminder("No time"))
+    t = json.loads(tools_ext.schedule_task("open bloomberg", in_minutes=60, repeat="weekdays"))
+    assert t["status"] == "scheduled"
+    listed = json.loads(tools_ext.list_schedules())["schedules"]
+    assert {ok["id"], t["id"]} <= {r["id"] for r in listed}
+    assert json.loads(tools_ext.cancel_schedule(ok["id"]))["status"] == "cancelled"

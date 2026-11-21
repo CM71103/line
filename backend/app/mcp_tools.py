@@ -162,8 +162,9 @@ def do_pending_tasks(device: str = "", first: str = "") -> str:
 
 @tool
 def add_todo(title: str, device: str = "", importance: int = 3, for_person: str = "") -> str:
-    """Add something the user has to do (a commitment) — 'remind me to', 'I need to', 'I promised X I'd…'.
-    importance 1-5; device 'desktop'/'phone' if it must happen there."""
+    """Add something the user has to do, with NO particular time (a commitment) — 'I need to', 'I promised X I'd…'.
+    A reminder at a time ('remind me at 6 pm') is add_reminder instead. importance 1-5; device 'desktop'/'phone' if it
+    must happen there."""
     from . import knowledge
     c = knowledge.add_commitment(title, device=device or None, importance=importance, person=for_person or None,
                                  session_id=sessions.current_id(), source="voice")

@@ -22,6 +22,71 @@ function Detail({ id }) {
   );
 }
 
+const REPEAT = [["", "Once"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Every week"]];
+const pad = (n) => String(n).padStart(2, "0");
+const localInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const soon = () => { const d = new Date(Date.now() + 60 * 60 * 1000); d.setMinutes(0, 0, 0); return localInput(d); };
+function whenText(iso) {
+  const d = new Date(iso);
+  const day = d.toDateString() === new Date().toDateString() ? "Today" : d.toDateString() === new Date(Date.now() + 864e5).toDateString() ? "Tomorrow"
+    : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return `${day}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+}
+
+// Reminders (Unequal tells you) and scheduled tasks (Unequal does it). Add here, or just say it to Unequal.
+function Scheduled() {
+  const { data, reload } = useApi("/api/v1/schedules", { every: 5000 });
+  const [text, setText] = useState("");
+  const [when, setWhen] = useState(soon);
+  const [repeat, setRepeat] = useState("");
+  const [doIt, setDoIt] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const add = async (e) => {
+    e.preventDefault();
+    if (!text.trim() || busy) return;
+    setBusy(true); setErr("");
+    try {
+      await api("/api/v1/schedules", { method: "POST", body: JSON.stringify({
+        title: doIt ? "" : text.trim(), instruction: doIt ? text.trim() : "", when_iso: when, repeat }) });
+      setText(""); setWhen(soon()); setRepeat(""); setDoIt(false); reload();
+    } catch (e2) { setErr(e2.message || "Couldn't add that"); }
+    setBusy(false);
+  };
+  const act = async (id, what) => { await api(`/api/v1/schedules/${id}/${what}`, { method: "POST" }).catch(() => {}); reload(); };
+  const rows = data || [];
+  return (
+    <section className="sched" aria-label="Scheduled">
+      <h2>Scheduled</h2>
+      <p className="muted">Reminders tell you. Tasks are done by Unequal at the time. Add one here, or just say it: “remind me at 6”, “every morning at 8 summarize my mail”.</p>
+      <form className="schedform" onSubmit={add}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={doIt ? "What should Unequal do? e.g. read me the news" : "Remind me to… e.g. call Raj"} aria-label="What" />
+        <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} aria-label="When" />
+        <select value={repeat} onChange={(e) => setRepeat(e.target.value)} aria-label="Repeat">{REPEAT.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        <label className="check"><input type="checkbox" checked={doIt} onChange={(e) => setDoIt(e.target.checked)} /> Unequal does it</label>
+        <button className="chip primary" disabled={busy || !text.trim()}>Add</button>
+      </form>
+      {err && <p className="muted err">{err}</p>}
+      {rows.length === 0 ? <p className="muted none">Nothing scheduled.</p> : (
+        <div className="list">
+          {rows.map((r) => (
+            <article key={r.id} className="task schedrow">
+              <div className="schedmain">
+                <strong>{clip(r.title, 90)}</strong>
+                <small>{r.kind === "task" ? "Task" : "Reminder"} · {whenText(r.when)}{r.repeat ? ` · ${REPEAT.find(([v]) => v === r.repeat)?.[1]?.toLowerCase()}` : ""}{r.kind === "task" && r.instruction ? ` · ${clip(r.instruction, 70)}` : ""}</small>
+              </div>
+              <div className="schedact">
+                <button className="chip" onClick={() => act(r.id, "run")}>{r.kind === "task" ? "Run now" : "Remind now"}</button>
+                <button className="chip" onClick={() => act(r.id, "cancel")}>Cancel</button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function Activity() {
   const { data, reload } = useApi("/api/v1/tasks?limit=40", { every: 4000 });
   const [filter, setFilter] = useState("all");
@@ -32,6 +97,7 @@ export default function Activity() {
 
   return (
     <Page title="Activity" sub="Everything Unequal has done or is doing for you.">
+      <Scheduled />
       <div className="filters">{FILTERS.map(([k, l]) => <button key={k} className={`chip ${filter === k ? "on" : ""}`} onClick={() => setFilter(k)}>{l}</button>)}</div>
       {tasks.length === 0 ? <Empty hint="Ask for something on the Talk screen.">Nothing here yet.</Empty> : (
         <div className="list">

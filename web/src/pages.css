@@ -96,3 +96,21 @@ select { border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
   .page h1 { font-size: 32px; }
   .trow { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* Scheduled: reminders and timed tasks */
+.sched { display: flex; flex-direction: column; gap: 10px; margin-bottom: 22px; }
+.sched h2 { margin: 0; font-family: var(--serif, inherit); font-weight: 500; font-size: 22px; }
+.sched .muted { margin: 0; font-size: 13px; }
+.sched .none { padding: 6px 0; }
+.schedform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.schedform input[type="text"], .schedform input:not([type]) { flex: 1 1 220px; min-width: 0; }
+.schedform input, .schedform select { border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; font: inherit; font-size: 14px; background: var(--bg); color: var(--ink); outline: none; }
+.schedform input:focus, .schedform select:focus { border-color: var(--ink); }
+.schedform .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, #666); }
+.schedform .check input { width: 16px; height: 16px; padding: 0; }
+.schedrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; }
+.schedmain { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.schedmain small { color: var(--muted, #666); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedact { display: flex; gap: 6px; flex: none; }
+.err { color: #b3261e; }
+@media (max-width: 760px) { .schedrow { flex-direction: column; align-items: flex-start; } }
