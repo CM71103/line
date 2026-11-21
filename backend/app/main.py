@@ -515,6 +515,12 @@ def evals():
     return out
 
 
+@app.get("/overlay", response_class=HTMLResponse)
+def overlay():
+    """The Line: the floating desktop bar (shown by desktop/the_line.py)."""
+    return FileResponse(STATIC / "overlay.html")
+
+
 @app.get("/app", response_class=HTMLResponse)
 def web_app():
     return FileResponse(STATIC / "app.html")

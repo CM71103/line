@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Unequal Line</title>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&display=swap" rel="stylesheet">
+<style>
+/* The Line: a floating bar over every app. Drag sideways, click for updates, double-click for the full app. */
+:root { --paper: #ffffff; --ink: #0a0a0a; --muted: #6b6b70; --line: #e9e9ec; --wash: #f5f5f6;
+  --sans: "Hanken Grotesk", -apple-system, "Segoe UI", sans-serif; --serif: "Newsreader", Georgia, serif; color-scheme: light; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: transparent; font: 13px/1.4 var(--sans); color: var(--ink); overflow: hidden; user-select: none; }
+#pill { position: absolute; top: 0; left: 0; right: 0; height: 46px; box-sizing: border-box; border-radius: 23px; background: var(--paper);
+  border: 1px solid #dcdce0; display: flex; align-items: center; gap: 10px;
+  padding: 0 7px 0 16px; cursor: grab; }
+#pill:active { cursor: grabbing; }
+#thread { width: 120px; height: 30px; flex: none; }
+#status { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+#badge { min-width: 18px; height: 18px; border-radius: 9px; background: var(--ink); color: #fff; font-size: 11px; display: grid; place-items: center; padding: 0 5px; }
+#mic { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); background: var(--paper); display: grid; place-items: center; cursor: pointer; flex: none; }
+#mic svg { width: 16px; height: 16px; }
+#mic.live { background: var(--ink); color: #fff; border-color: var(--ink); }
+#panel { position: absolute; top: 54px; left: 0; right: 0; height: 330px; box-sizing: border-box; overflow: auto; background: var(--paper);
+  border: 1px solid #dcdce0; border-radius: 18px; padding: 6px 14px 12px; }
+h4 { margin: 10px 0 4px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.item { padding: 8px 0; border-bottom: 1px solid var(--line); } .item:last-child { border-bottom: 0; }
+.title { font-weight: 600; } .sub { color: var(--muted); font-size: 12px; margin-top: 2px; white-space: pre-wrap; max-height: 64px; overflow: hidden; }
+.row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; }
+button.b { font: 600 12px var(--sans); border-radius: 999px; padding: 6px 12px; cursor: pointer; border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+button.b.solid { background: var(--ink); color: #fff; border-color: var(--ink); }
+.st { font-size: 11px; color: var(--muted); } .st.run { color: var(--ink); font-weight: 600; }
+.empty { color: var(--muted); padding: 10px 0; }
+.answer { font-family: var(--serif); font-size: 16px; line-height: 1.3; }
+</style>
+</head>
+<body>
+<div id="pill" title="Drag to move · click for updates · double-click to open Unequal">
+  <canvas id="thread" width="240" height="60"></canvas>
+  <div id="status">Unequal · Ctrl+Space to talk</div>
+  <div id="badge" hidden></div>
+  <button id="mic" title="Talk (Ctrl+Space)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+</div>
+<div id="panel" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.5.7/dist/livekit-client.umd.min.js"></script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const TOKEN = new URLSearchParams(location.search).get("token") || "";
+const H = TOKEN ? { "X-Equal-Token": TOKEN } : {};
+const native = () => window.pywebview && window.pywebview.api;
+async function api(path, opt = {}) {
+  const r = await fetch(path, { ...opt, headers: { "content-type": "application/json", ...H, ...(opt.headers || {}) } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+  return r.json();
+}
+
+/* ---- the thread ---- */
+const th = { mood: "idle", level: 0, target: 0, t: 0 };
+function draw() {
+  const c = $("#thread"), g = c.getContext("2d"), W = c.width, Hh = c.height;
+  th.level += (th.target - th.level) * 0.25; th.t += 0.016;
+  const sp = { idle: 1.4, listening: 3.2, thinking: 5.5, speaking: 3.4, needs: 2 }[th.mood] || 1.4;
+  const base = { idle: Hh * .03, listening: Hh * .05, thinking: Hh * .1, speaking: Hh * .05, needs: Hh * .08 }[th.mood] || Hh * .03;
+  g.clearRect(0, 0, W, Hh);
+  const n = th.mood === "idle" ? 2 : 3;
+  for (let i = 0; i < n; i++) {
+    const A = (base + Hh * .42 * th.level) * (1 - i * .25); g.beginPath();
+    for (let k = 0; k <= 120; k++) { const u = k / 120, env = Math.pow(1 - Math.pow(2 * u - 1, 2), 2);
+      const y = Hh / 2 + A * env * Math.sin(u * (8 + i * 1.7) + th.t * (sp + i * .6) + i * 1.3); const x = 4 + u * (W - 8); k ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.strokeStyle = `rgba(10,10,10,${.92 - i * .25})`; g.lineWidth = i ? 1.6 : 2.6; g.lineCap = "round"; g.stroke();
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+function status(text, mood) { $("#status").textContent = text; if (mood) th.mood = mood; }
+
+/* ---- drag sideways, click = updates, double-click = full app ---- */
+let down = null, moved = false, clickTimer = null;
+$("#pill").addEventListener("mousedown", (e) => { if (e.target.closest("#mic")) return; down = e.screenX; moved = false; });
+addEventListener("mousemove", (e) => {
+  if (down === null) return;
+  const dx = e.screenX - down;
+  if (Math.abs(dx) > 3) { moved = true; down = e.screenX; native() && native().move_by(dx); }
+});
+addEventListener("mouseup", () => { down = null; });
+$("#pill").addEventListener("click", (e) => {
+  if (moved || e.target.closest("#mic")) return;
+  clearTimeout(clickTimer); clickTimer = setTimeout(() => togglePanel(), 230);
+});
+$("#pill").addEventListener("dblclick", () => { clearTimeout(clickTimer); native() && native().open_app(); });
+
+let open = false, autoClose = null;
+function setPanel(on) {
+  open = on; $("#panel").hidden = !on;
+  native() && native().expand(on);
+  if (on) refresh();
+}
+function togglePanel() { clearTimeout(autoClose); setPanel(!open); }
+function dropDown(seconds) {     // updates drop down on their own, then fold back
+  if (!open) setPanel(true);
+  clearTimeout(autoClose);
+  if (seconds) autoClose = setTimeout(() => { if (!document.querySelector("#panel:hover")) setPanel(false); }, seconds * 1000);
+}
+
+/* ---- updates: approvals, live agents, results ---- */
+let lastTask = null;
+async function refresh() {
+  let pending = [], tasks = [];
+  try { [pending, tasks] = await Promise.all([api("/api/v1/approvals?status=pending"), api("/api/v1/tasks?limit=4")]); }
+  catch (e) { status("Can't reach Unequal — is the backend running?", "idle"); return; }
+  $("#badge").hidden = !pending.length; $("#badge").textContent = pending.length;
+  const active = tasks.find((t) => ["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"].includes(t.status));
+  let html = "";
+  if (pending.length) {
+    html += `<h4>Needs you</h4>` + pending.map((a) => {
+      const p = a.payload || {};
+      if (a.kind === "clarification") return `<div class="item"><div class="title">${esc(a.title)}</div><div class="row">
+        ${(a.options || []).map((o) => `<button class="b" onclick="decide('${a.id}',true,'${esc(o.id)}')">${esc(o.label)}</button>`).join("")}
+        <button class="b" onclick="decide('${a.id}',false)">Skip</button></div></div>`;
+      return `<div class="item"><div class="title">${esc(a.title)}</div>
+        ${a.target ? `<div class="sub">${esc(a.target)}</div>` : ""}${p.message ? `<div class="sub">${esc(p.message)}</div>` : ""}
+        <div class="row"><button class="b" onclick="decide('${a.id}',false)">Don't</button><button class="b solid" onclick="decide('${a.id}',true)">Approve</button></div></div>`;
+    }).join("");
+  }
+  if (active) {
+    const t = await api("/api/v1/tasks/" + active.id).catch(() => null);
+    if (t) html += `<h4>Working · ${esc(t.instruction).slice(0, 60)}</h4>` + (t.agents || []).map((a) =>
+      `<div class="item"><div class="title">${esc(a.title)} <span class="st ${a.status === "RUNNING" ? "run" : ""}">${a.status === "WAITING" ? "needs you" : a.status.toLowerCase()}</span></div>
+       <div class="sub">${esc(a.current_operation || "")}</div></div>`).join("");
+  }
+  const done = tasks.filter((t) => t.spoken).slice(0, 2);
+  if (done.length) html += `<h4>Recent</h4>` + done.map((t) => `<div class="item"><div class="answer">${esc(t.spoken)}</div><div class="sub">${esc(t.instruction)}</div></div>`).join("");
+  $("#panel").innerHTML = html || `<div class="empty">Nothing yet. Press Ctrl+Space and ask for anything.</div>`;
+  if (pending.length) status(pending[0].title, "needs");
+  else if (active) status("Working: " + active.instruction, "thinking");
+  else if (!call.room) status(tasks[0] && tasks[0].spoken ? tasks[0].spoken : "Unequal · Ctrl+Space to talk", "idle");
+}
+async function decide(id, approved, choice) {
+  try { await api(`/api/v1/approvals/${id}/decision`, { method: "POST", body: JSON.stringify({ approved, choice }) }); } catch (e) {}
+  refresh();
+}
+window.decide = decide;
+
+function stream() {
+  const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/v1/stream" + (TOKEN ? "?token=" + encodeURIComponent(TOKEN) : ""));
+  ws.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    if (e.type === "ping") return;
+    if (e.type === "approval.requested") { dropDown(0); refresh(); return; }
+    if (e.type === "task.completed") { dropDown(8); refresh(); return; }
+    if (e.type === "security.quarantined") { status("Blocked a suspicious message for your safety", "needs"); dropDown(6); }
+    clearTimeout(stream._t); stream._t = setTimeout(refresh, 200);
+  };
+  ws.onclose = () => setTimeout(stream, 2500);
+}
+
+/* ---- live call (LiveKit, self-hosted) ---- */
+const call = { room: null, timer: null };
+async function toggleCall() { return call.room ? endCall() : startCall(); }
+window.toggleCall = toggleCall;
+async function startCall() {
+  if (!window.LivekitClient) { status("Voice library didn't load (offline?)", "idle"); return; }
+  status("Connecting…", "thinking");
+  try {
+    const tk = await api("/api/v1/voice/token");
+    const LK = window.LivekitClient, room = new LK.Room({ adaptiveStream: true });
+    call.room = room;
+    room.on(LK.RoomEvent.TrackSubscribed, (track) => { if (track.kind === "audio") { const el = track.attach(); el.style.display = "none"; document.body.appendChild(el); } });
+    room.on(LK.RoomEvent.Disconnected, () => endCall(true));
+    try { room.registerTextStreamHandler && room.registerTextStreamHandler("lk.transcription", async (reader, info) => {
+      const text = await reader.readAll(); if (text && info.identity !== room.localParticipant.identity) status(text, "speaking"); }); } catch (e) {}
+    await room.connect(tk.url, tk.token);
+    await room.localParticipant.setMicrophoneEnabled(true);
+    $("#mic").classList.add("live"); status("Listening…", "listening");
+    call.timer = setInterval(() => {
+      const me = room.localParticipant.audioLevel || 0;
+      const agent = Math.max(0, ...[...room.remoteParticipants.values()].map((p) => p.audioLevel || 0));
+      if (agent > 0.04 && agent >= me) { th.mood = "speaking"; th.target = Math.min(1, agent * 1.4); }
+      else { th.mood = "listening"; th.target = Math.min(1, me * 2.2); }
+    }, 80);
+  } catch (e) { endCall(true); status("Couldn't start the call: " + e.message, "idle"); }
+}
+function endCall(silent) {
+  clearInterval(call.timer); const r = call.room; call.room = null;
+  if (r) try { r.disconnect(); } catch (e) {}
+  document.querySelectorAll("audio").forEach((a) => a.remove());
+  $("#mic").classList.remove("live"); th.target = 0;
+  if (!silent) status("Unequal · Ctrl+Space to talk", "idle");
+}
+$("#mic").addEventListener("click", (e) => { e.stopPropagation(); toggleCall(); });
+
+stream(); refresh(); setInterval(refresh, 15000);
+</script>
+</body>
+</html>
