@@ -24,11 +24,39 @@ DESKTOP_SITES = {
 }
 
 
+def _is_fast(u: dict) -> bool:
+    """Certain, simple commands skip the model: every clause is a high-confidence direct tool call."""
+    return bool(u["clauses"]) and all(c["confidence"] >= 0.9 and c["route"].startswith("tool:") for c in u["clauses"])
+
+
+def _friendly(exc: Exception) -> str:
+    """Errors a user can act on, not stack-trace text."""
+    import socket
+    name = type(exc).__name__
+    if isinstance(exc, (socket.gaierror, ConnectionError, TimeoutError)) or name in ("ConnectError", "APIConnectionError", "ReadTimeout"):
+        return "I can't reach the internet right now. Check your connection and try again."
+    return f"That didn't work ({name}). Try again, or say it another way."
+
+
 async def handle(text: str, *, device: str = "", source: str = "text", language: str | None = None,
                  session_id: str | None = None, desktop_links_on_client: bool = False) -> dict:
-    from . import mcp_tools
+    from . import agent, mcp_tools
     from .supervisor import Plan, PlanStep, supervisor
-    u = await intent.understand(text, device or devices.active())
+    if agent.available():
+        # Rules only (~1 ms). Certain commands run instantly; everything else is decided by the tool-calling agent.
+        u = await intent.understand(text, device or devices.active(), use_llm=False)
+        if not _is_fast(u):
+            try:
+                out = await agent.run(text, device=device, session_id=session_id)
+                bus.publish("intent.understood", {"text": text, "tier": "agent", "tools": [t["name"] for t in out["tools"]],
+                                                  "steps": out["steps"], "halted": out["halted"]}, actor="agent")
+                if out["reply"]:
+                    return {"understood": {**u, "tier": "agent"}, "reply": out["reply"], "task_ids": [],
+                            "plan_task": None, "desktop_urls": [], "agent": out}
+            except Exception as e:      # model unreachable etc.: fall back to the rule-based router below
+                bus.publish("agent.error", {"error": f"{type(e).__name__}: {str(e)[:200]}"}, actor="agent")
+    else:
+        u = await intent.understand(text, device or devices.active())
     bus.publish("intent.understood", {"text": text, "clauses": [{k: c[k] for k in ("text", "intent", "confidence", "route", "device")}
                                                                  for c in u["clauses"]], "tier": u["tier"], "ms": u["ms"]},
                 actor="intent")
@@ -141,7 +169,7 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
             else:
                 plan_parts.append(c)
         except Exception as e:
-            replies.append(f"Couldn't do “{c['text']}”: {e}")
+            replies.append(_friendly(e))
     plan_task = None
     if plan_parts:
         instruction = " and ".join(c["text"] for c in plan_parts)

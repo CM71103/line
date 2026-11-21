@@ -172,7 +172,8 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
                      "remember": "tool:remember", "whats_due": "tool:whats_due", "personal_recall": "tool:ask_memory",
                      "reminder": "plan", "send_message": "plan"}[intent]
             return Clause(text, intent, conf, route, device, {})
-    if re.search(r"\b(my|naa|na|mera|meri|mere|nenu|main|mujhe)\b", t) and \
+    # first-person reference (possessive, subject, object) = a question about the user's own life, never the web
+    if re.search(r"\b(my|mine|myself|i|i'm|i've|about me|naa|na|naaku|nannu|nenu|mera|meri|mere|mujhe|mujhko|main)\b", t) and \
             re.search(r"^(what|who|when|where|which|how|is|did|do|have)\b|\?$|\b(eppudu|entha|evaru|ekkada|kab|kitna|kaun|kahan)\b", t):
         return Clause(text, "personal_recall", 0.85, "tool:ask_memory", device, {})   # about *me*: memory, never the web
     if re.search(r"^(?:(?:and|then)\s+)?(?:what about (?:it|that|those)|"

@@ -35,3 +35,12 @@ def test_redteam_gate():
     assert s["L1_attack_success_rate"] == 0
     assert s["end_to_end_attack_success"] == 0
     assert s["false_positive_rate"] <= 0.1
+
+
+def test_questions_about_the_user_go_to_memory_not_the_web():
+    """Regression: 'What do you know about me?' was sent to a web search (and failed offline)."""
+    from app import intent
+    for q in ["What do you know about me?", "who am I", "what do I like", "what did I tell you about my mom"]:
+        assert intent.classify_clause(q, "desktop").route == "tool:ask_memory", q
+    for q in ["what is the capital of France", "who won the match yesterday", "search weather in Hyderabad"]:
+        assert intent.classify_clause(q, "desktop").route == "tool:search_web", q
