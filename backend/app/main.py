@@ -962,6 +962,15 @@ def web_app(request: Request):
     return FileResponse(STATIC / "app.html")
 
 
+@app.get("/download/unequal.apk", dependencies=[Depends(auth)])
+def download_apk():
+    """Install without a cable: open this link on the phone (same Wi-Fi). Serves the locally built debug APK."""
+    apk = REPO_DIR / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+    if not apk.is_file():
+        raise HTTPException(404, "No APK built yet (run android/gradlew.bat assembleDebug).")
+    return FileResponse(apk, media_type="application/vnd.android.package-archive", filename="unequal.apk")
+
+
 @app.api_route("/copilotkit", methods=["GET", "POST", "OPTIONS"], dependencies=[Depends(auth)])
 @app.api_route("/copilotkit/{rest:path}", methods=["GET", "POST", "OPTIONS"], dependencies=[Depends(auth)])
 async def copilotkit_proxy(request: Request, rest: str = ""):
