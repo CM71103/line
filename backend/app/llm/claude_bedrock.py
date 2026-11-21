@@ -27,7 +27,9 @@ class ClaudeBedrock:
     def _get(self):
         if self._client is None:
             from anthropic import AsyncAnthropicBedrockMantle
-            self._client = AsyncAnthropicBedrockMantle(aws_region=settings.aws_region)
+            bedrock_api_key = os.getenv("AWS_BEARER_TOKEN_BEDROCK", "").strip() or None
+            # A Bedrock API key (one value from the Bedrock console) or the standard AWS credential chain.
+            self._client = AsyncAnthropicBedrockMantle(aws_region=settings.aws_region, api_key=bedrock_api_key)
         return self._client
 
     @staticmethod

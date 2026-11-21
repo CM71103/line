@@ -1,130 +1,211 @@
 package ai.equal.companion
 
-import ai.equal.companion.ui.C
-import ai.equal.companion.ui.HomeScreen
-import ai.equal.companion.ui.MemoryScreen
-import ai.equal.companion.ui.PendingInput
+import ai.equal.companion.context.ContextSync
+import ai.equal.companion.device.PhoneHands
 import ai.equal.companion.ui.SettingsScreen
-import ai.equal.companion.ui.TaskScreen
 import ai.equal.companion.ui.UnequalTheme
-import ai.equal.companion.ui.fieldColors
+import ai.equal.companion.voice.Recorder
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Base64
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.net.URLEncoder
 
-data class SharedItem(val text: String, val imageB64: String?, val mime: String?)
-
+/**
+ * The app shows the same Unequal web UI as the desktop (one design everywhere) and adds what only a native app can
+ * do through `window.UnequalNative`: the microphone (pages on a plain-HTTP laptop server can't use it), phone hands,
+ * notification access, background sync and server settings. The view model keeps the live stream for reminders.
+ */
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
-    private var shared by mutableStateOf<SharedItem?>(null)
+    private var web: WebView? = null
+    private var showSettings by mutableStateOf(false)
+    private var recorder: Recorder? = null
+    private var levelJob: Job? = null
+    private var pendingTaskId: String? = null
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) vm.startListening() else vm.toast("Microphone permission is needed to talk to Unequal")
+        if (ok) startListening() else js("window.__native.transcript({error:'Microphone permission is needed'})")
     }
     private val contextPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        vm.syncContext()
+        syncNow()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleShare(intent)
+        window.statusBarColor = Color.WHITE
+        window.navigationBarColor = Color.WHITE
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        askContextPermissions()
+        handleShare(intent)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    showSettings -> showSettings = false
+                    web?.canGoBack() == true -> web?.goBack()
+                    else -> finish()
+                }
+            }
+        })
         setContent {
             UnequalTheme {
-                val nav = rememberNavController()
                 val s by vm.ui.collectAsState()
                 LaunchedEffect(s.toast) {
                     s.toast?.let { Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show(); vm.toast(null) }
                 }
-                Box(Modifier.fillMaxSize().background(C.Bg).safeDrawingPadding()) {
-                    NavHost(nav, startDestination = "home") {
-                        composable("home") {
-                            HomeScreen(vm, onOpenTask = { nav.navigate("task/$it") }, onMemory = { nav.navigate("memory") },
-                                onSettings = { nav.navigate("settings") }, onMic = ::toggleMic)
-                        }
-                        composable("task/{id}") { back ->
-                            TaskScreen(vm, back.arguments?.getString("id")!!, onBack = { nav.popBackStack() },
-                                onOpenTask = { nav.navigate("task/$it") })
-                        }
-                        composable("memory") { MemoryScreen(vm, onBack = { nav.popBackStack() }, ::askContextPermissions) }
-                        composable("settings") { SettingsScreen(vm, onBack = { nav.popBackStack() }) }
-                    }
-                    PendingInput(vm, s.pending)
-                    shared?.let { item ->
-                        ShareDialog(item, onDismiss = { shared = null }) { runTask, instruction ->
-                            vm.share(item.text, item.imageB64, item.mime, runTask, instruction) { id -> nav.navigate("task/$id") }
-                            shared = null
-                        }
-                    }
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.White).safeDrawingPadding()) {
+                    AndroidView(factory = { ctx -> buildWebView(ctx) }, modifier = Modifier.fillMaxSize())
+                    if (showSettings) SettingsScreen(vm, onBack = { showSettings = false; reload() })
                 }
             }
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleShare(intent)
+    // ---- web view --------------------------------------------------------------------------------------
+    private fun appUrl(): String {
+        val p = vm.prefs
+        val token = if (p.token.isNotEmpty()) "&token=" + URLEncoder.encode(p.token, "UTF-8") else ""
+        return "${p.server}/app?native=1$token"
     }
 
-    private fun toggleMic() {
-        if (vm.ui.value.voice == VoiceState.LISTENING) {
-            vm.stopListening(); return
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun buildWebView(ctx: android.content.Context): WebView = WebView(ctx).apply {
+        web = this
+        setBackgroundColor(Color.WHITE)
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        addJavascriptInterface(Bridge(), "UnequalNative")
+        webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) { request.grant(request.resources) }
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            vm.startListening()
-        } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                val u = req.url
+                val sameServer = u.toString().startsWith(vm.prefs.server) && !u.path.orEmpty().startsWith("/artifacts/")
+                if (sameServer) return false
+                // files (decks), mailto:, wa.me, sms:, other sites -> the right app on the phone
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                pendingTaskId?.let { id -> js("window.__native.openTask('$id')"); pendingTaskId = null }
+            }
+        }
+        loadUrl(appUrl())
     }
 
+    private fun reload() { web?.loadUrl(appUrl()) }
+
+    private fun js(code: String) { runOnUiThread { web?.evaluateJavascript(code, null) } }
+
+    // ---- native mic -> bubble level -> Sarvam STT ------------------------------------------------------
+    private fun startListening() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO); return
+        }
+        val r = Recorder(lifecycleScope).also { recorder = it }
+        r.start()
+        levelJob = lifecycleScope.launch {
+            while (isActive) { js("window.__native.level(${r.level.value})"); delay(60) }
+        }
+    }
+
+    private fun stopListening() {
+        levelJob?.cancel()
+        val wav = recorder?.stop()
+        recorder = null
+        js("window.__native.level(0)")
+        if (wav == null) { js("window.__native.transcript({error:'I didn\\'t catch that — try again'})"); return }
+        js("window.__native.transcribing()")
+        lifecycleScope.launch {
+            val payload = try {
+                vm.api.transcribe(wav).toString()
+            } catch (e: Exception) {
+                JSONObject().put("error", "Couldn't transcribe: ${e.message}").toString()
+            }
+            js("window.__native.transcript(${JSONObject.quote(payload)})")
+        }
+    }
+
+    // ---- phone controls ----------------------------------------------------------------------------
     private fun askContextPermissions() {
         val need = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.READ_SMS, Manifest.permission.READ_CALL_LOG,
             Manifest.permission.READ_CALENDAR)
             .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (need.isNotEmpty()) contextPermissions.launch(need.toTypedArray())
+    }
+
+    private fun syncNow() {
+        lifecycleScope.launch {
+            val msg = runCatching { ContextSync(this@MainActivity, vm.api, vm.prefs).syncAll().message }
+                .getOrElse { "Sync failed: ${it.message}" }
+            vm.toast(msg)
+            js("window.__native.refresh()")
+        }
+    }
+
+    inner class Bridge {
+        @JavascriptInterface fun startListening() = runOnUiThread { this@MainActivity.startListening() }
+        @JavascriptInterface fun stopListening() = runOnUiThread { this@MainActivity.stopListening() }
+        @JavascriptInterface fun openAccessibility() = startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        @JavascriptInterface fun openNotificationAccess() = startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        @JavascriptInterface fun syncNow() = runOnUiThread { askContextPermissions(); this@MainActivity.syncNow() }
+        @JavascriptInterface fun openSettings() = runOnUiThread { showSettings = true }
+        @JavascriptInterface fun status(): String = JSONObject()
+            .put("hands", PhoneHands.isOn)
+            .put("notifications", NotificationManagerCompat.getEnabledListenerPackages(this@MainActivity).contains(packageName))
+            .toString()
+    }
+
+    // ---- share sheet: anything shared becomes context, and agents act on it ----------------------------
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShare(intent)
     }
 
     private fun handleShare(intent: Intent?) {
@@ -135,10 +216,12 @@ class MainActivity : ComponentActivity() {
         else intent.getParcelableExtra(Intent.EXTRA_STREAM)
         val img = if (uri != null && intent.type?.startsWith("image/") == true) encodeImage(uri) else null
         if (text.isBlank() && img == null) return
-        shared = SharedItem(text, img, if (img != null) "image/jpeg" else null)
+        vm.share(text, img, if (img != null) "image/jpeg" else null, runTask = true, instruction = null) { id ->
+            pendingTaskId = id
+            js("window.__native.openTask('$id')")
+        }
     }
 
-    /** Downscale to <= 1600px JPEG so bills/receipts upload fast but stay legible. */
     private fun encodeImage(uri: Uri): String? = runCatching {
         val bmp = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) } ?: return null
         val scale = minOf(1f, 1600f / maxOf(bmp.width, bmp.height))
@@ -147,31 +230,4 @@ class MainActivity : ComponentActivity() {
         sized.compress(Bitmap.CompressFormat.JPEG, 82, out)
         Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }.getOrNull()
-}
-
-@androidx.compose.runtime.Composable
-private fun ShareDialog(item: SharedItem, onDismiss: () -> Unit, onSubmit: (Boolean, String?) -> Unit) {
-    var instruction by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = C.Surface,
-        title = { Text("Shared with Unequal") },
-        text = {
-            Column {
-                Text(if (item.imageB64 != null) "Image" + (if (item.text.isNotBlank()) " + text" else "") else item.text,
-                    maxLines = 4, overflow = TextOverflow.Ellipsis, color = C.Muted, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(instruction, { instruction = it }, placeholder = { Text("What should I do with it? (optional)") },
-                    modifier = Modifier.fillMaxWidth(), colors = fieldColors())
-            }
-        },
-        confirmButton = {
-            Row {
-                TextButton(onClick = { onSubmit(false, null) }) { Text("Just remember") }
-                Spacer(Modifier.width(4.dp))
-                Button(onClick = { onSubmit(true, instruction.ifBlank { null }) }) { Text("Act on it") }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }

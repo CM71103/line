@@ -172,6 +172,17 @@ textarea.field { min-height: 120px; resize: vertical; }
     <!-- YOU -->
     <section class="view" id="v-you">
       <h1>What I know about you</h1><p class="sub">Every fact shows where it came from. Old versions are kept, never overwritten.</p>
+      <div class="card" id="deviceCard" hidden style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div><div style="font-weight:600">This phone</div><div class="small muted" id="deviceText"></div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="chip" onclick="UnequalNative.openAccessibility()">Phone hands</button>
+            <button class="chip" onclick="UnequalNative.openNotificationAccess()">Notifications</button>
+            <button class="chip" onclick="UnequalNative.syncNow()">Sync now</button>
+            <button class="chip" onclick="UnequalNative.openSettings()">Server</button>
+          </div>
+        </div>
+      </div>
       <form class="ask" id="askForm"><input id="askQ" placeholder="Ask your memory — “Rent entha Raj uncle ki?”" autocomplete="off"><button class="btn">Ask</button></form>
       <div id="askOut"></div>
       <div class="card"><div id="timeline"></div></div>
@@ -287,7 +298,21 @@ function meter(analyser, onLevel, stopWhen) {
   (function loop() { if (stopWhen()) { orb.target = 0; return; } analyser.getByteTimeDomainData(buf);
     let s = 0; for (const v of buf) { const d = (v - 128) / 128; s += d * d; } onLevel(Math.min(1, Math.sqrt(s / buf.length) * 4)); requestAnimationFrame(loop); })();
 }
+/* ---- inside the Android app: native mic (HTTP pages can't use getUserMedia), native phone controls ---- */
+const NATIVE = window.UnequalNative || null;
+window.__native = {
+  level: (l) => { orb.target = l; },
+  transcript: (json) => {
+    $("#mic").classList.remove("rec");
+    try { const j = typeof json === "string" ? JSON.parse(json) : json; if (j.error) { setMood("idle", j.error); return; }
+      showHeard(j); if (j.text) runPrompt(j.text, "voice", j.language_code); } catch (e) { setMood("idle", "Couldn't hear that"); }
+  },
+  transcribing: () => { $("#mic").classList.remove("rec"); setMood("thinking", "Understanding…"); },
+  openTask: (id) => openTask(id),
+  refresh: () => refreshAll(),
+};
 async function startListening() {
+  if (NATIVE && !DEMO) { NATIVE.startListening(); $("#mic").classList.add("rec"); setMood("listening", "Listening… tap to stop"); return; }
   if (DEMO) { setMood("listening", "Listening…"); fakeLevel(1800); setTimeout(() => runPrompt("Check the Atlas tracker and email Priya garu a status deck", "voice"), 1900); return; }
   try {
     micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -300,7 +325,7 @@ async function startListening() {
   $("#mic").classList.add("rec"); setMood("listening", "Listening… tap to stop");
   meter(micAnalyser, (l) => orb.target = l, () => !rec || rec.state !== "recording");
 }
-function stopListening() { if (rec && rec.state === "recording") rec.stop(); micStream && micStream.getTracks().forEach((t) => t.stop()); $("#mic").classList.remove("rec"); }
+function stopListening() { if (NATIVE && !DEMO) { NATIVE.stopListening(); return; } if (rec && rec.state === "recording") rec.stop(); micStream && micStream.getTracks().forEach((t) => t.stop()); $("#mic").classList.remove("rec"); }
 async function onRecorded() {
   setMood("thinking", "Understanding…");
   const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" }); rec = null;
@@ -483,7 +508,14 @@ async function refreshEvals() {
   if (r) $("#rtTable").innerHTML = `<tr><th>Language</th><th>Attacks quarantined</th></tr>` + Object.entries(r.L1_quarantined_by_language).map(([l, v]) => `<tr><td>${esc(l)}</td><td class="good">${esc(v)}</td></tr>`).join("")
     + `<tr><td>Normal messages wrongly blocked</td><td class="good">${pct(r.false_positive_rate)}</td></tr>`;
 }
-function refreshAll() { refreshToday(); refreshYou(); refreshActivity(); refreshEvals(); }
+function refreshDevice() {
+  if (!NATIVE) return;
+  $("#deviceCard").hidden = false;
+  try { const d = JSON.parse(NATIVE.status());
+    $("#deviceText").textContent = `Phone hands ${d.hands ? "on" : "off"} · background knowledge every 15 min · notifications ${d.notifications ? "on" : "off"}`;
+  } catch (e) { $("#deviceText").textContent = "Native controls available"; }
+}
+function refreshAll() { refreshToday(); refreshYou(); refreshActivity(); refreshEvals(); refreshDevice(); }
 
 /* ================= nav, composer, connection ================= */
 function show(v) {
@@ -493,7 +525,7 @@ function show(v) {
 }
 document.querySelectorAll(".nav").forEach((n) => n.onclick = () => show(n.dataset.v));
 $("#composer").onsubmit = (e) => { e.preventDefault(); const v = $("#prompt").value; $("#prompt").value = ""; runPrompt(v); };
-$("#mic").onclick = () => (rec && rec.state === "recording") ? stopListening() : startListening();
+$("#mic").onclick = () => ((rec && rec.state === "recording") || $("#mic").classList.contains("rec")) ? stopListening() : startListening();
 $("#orb").onclick = () => $("#mic").click();
 const CHIPS = ["What needs me today?", "Rent entha Raj uncle ki?", "Check the Atlas tracker and email Priya garu a status deck", "Kal dentist appointment eppudu?"];
 $("#chips").innerHTML = CHIPS.map((c) => `<button class="chip">${esc(c)}</button>`).join("");
