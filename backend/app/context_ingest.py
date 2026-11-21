@@ -31,6 +31,9 @@ class Fact(BaseModel):
                                      "'TSSPDCL electricity bill of ₹1,240 is due on 25 Nov 2026 (from SMS, 20 Nov)'")
     category: str = Field(description="bill | payment | delivery | appointment | travel | work | personal | other")
     due_date: str | None = Field(default=None, description="ISO date if there is a due/event date")
+    key: str | None = Field(default=None, description="Stable id of the THING this fact is about, so a newer SMS updates "
+                                                      "it, e.g. 'bill:tsspdcl', 'bill:airtel', 'delivery:amazon:<item>', "
+                                                      "'appt:dentist', 'emi:hdfc-car-loan'. Null for one-off facts.")
     sensitive: bool = Field(description="True for bank balances, account or card details")
 
 
@@ -52,6 +55,36 @@ def _ts(ms: int | float | None) -> float:
 
 def _fmt(ms: int | float | None) -> str:
     return datetime.fromtimestamp(_ts(ms), IST).strftime("%d %b %Y %H:%M")
+
+
+def _due(iso: str | None) -> float | None:
+    if not iso:
+        return None
+    try:
+        d = datetime.fromisoformat(iso)
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=IST, hour=d.hour or 9)
+        return d.timestamp()
+    except ValueError:
+        return None
+
+
+def ingest_calendar(items: list[dict]) -> int:
+    """Device calendar events (Android CalendarContract — already synced with Google Calendar on the phone)."""
+    n = 0
+    for ev in items:
+        title = (ev.get("title") or "").strip()
+        start = ev.get("start")
+        if not title or not start:
+            continue
+        when = datetime.fromtimestamp(start / 1000, IST)
+        where = f" at {ev['location']}" if ev.get("location") else ""
+        who = f" with {', '.join(ev['attendees'][:5])}" if ev.get("attendees") else ""
+        text = f"Calendar: {title} on {when.strftime('%a %d %b %Y, %I:%M %p')}{where}{who}"
+        memory.add_memory(text, category="calendar", source="calendar", fact_key=f"cal:{ev.get('id') or _hash(title, str(start))}",
+                          due_at=start / 1000, occurred_at=start / 1000, meta={"event_id": ev.get("id")})
+        n += 1
+    return n
 
 
 def ingest_contacts(items: list[dict]) -> int:
@@ -122,7 +155,8 @@ async def ingest_sms(items: list[dict]) -> dict:
                 listing, Facts, tier="fast", max_tokens=3000)).facts
             for f in facts:
                 memory.add_memory(f.content, category="context", source="sms", sensitive=f.sensitive,
-                                  meta={"hash": _hash("smsfact", f.content), "kind": f.category, "due_date": f.due_date})
+                                  meta={"hash": _hash("smsfact", f.content), "kind": f.category, "due_date": f.due_date},
+                                  fact_key=f.key, due_at=_due(f.due_date))
                 stored += 1
             for m in batch:  # mark raw messages as processed (not stored verbatim)
                 db.insert("memories", {"id": db.new_id("mem"), "category": "context", "content": "(processed sms)",
@@ -169,7 +203,8 @@ async def ingest_share(item: dict) -> dict:
             images=[Image(item["image_b64"], item.get("mime") or "image/jpeg")], max_tokens=2000)).facts
         for f in facts:
             m = memory.add_memory(f.content, category="context", source="share", sensitive=f.sensitive,
-                                  meta={"kind": f.category, "due_date": f.due_date})
+                                  meta={"kind": f.category, "due_date": f.due_date}, fact_key=f.key,
+                                  due_at=_due(f.due_date))
             facts_out.append(m)
     elif text:
         m = memory.add_memory(f"Shared with Equal: {text[:2000]}", category="context", source="share", confidence=0.8)

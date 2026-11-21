@@ -33,6 +33,11 @@ async def lifespan(app: FastAPI):
         db.update("tasks", "id", t["id"], {"status": "FAILED", "error": "Interrupted by backend restart"})
     db.execute("UPDATE agent_runs SET status = 'CANCELLED' WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')")
     db.execute("UPDATE approvals SET status = 'expired' WHERE status = 'pending'")
+    # pre-warm the name/number understanding and FTS index so the first voice query is instant
+    try:
+        memory.search("warm up bill rent", 1)
+    except Exception:
+        log.exception("memory warm-up failed")
     log.info("LLM providers active: %s | browser: %s | voice: %s", llm.active() or "NONE", settings.browser_mode,
              "sarvam" if settings.sarvam_api_key else "device-only")
     yield
@@ -180,7 +185,50 @@ class EntityIn(BaseModel):
 
 @app.get(f"{API}/memory/search", dependencies=[Depends(auth)])
 def memory_search(q: str, limit: int = 10):
-    return memory.search(q, limit, include_sensitive=True)
+    results, ms = memory.search(q, limit, include_sensitive=True, with_timing=True)
+    return {"results": results, "recall_ms": ms}
+
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    language: str = "en-IN"
+
+
+@app.post(f"{API}/memory/ask", dependencies=[Depends(auth)])
+async def memory_ask(body: AskIn):
+    from . import memory_ask as ma
+    return await ma.ask(body.question, body.language)
+
+
+@app.get(f"{API}/memory/attention", dependencies=[Depends(auth)])
+def memory_attention(days: int = 7):
+    return memory.attention(days)
+
+
+@app.get(f"{API}/memory/timeline", dependencies=[Depends(auth)])
+def memory_timeline(limit: int = 100):
+    return memory.timeline(limit)
+
+
+@app.get(f"{API}/memory/{{memory_id}}/history", dependencies=[Depends(auth)])
+def memory_history(memory_id: str):
+    return memory.history(memory_id)
+
+
+class UnderstandIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+@app.post(f"{API}/understand", dependencies=[Depends(auth)])
+def understand(body: UnderstandIn):
+    """The India understanding layer as an API: names -> contacts, money/dates normalised, ambiguity flagged."""
+    from . import indic_itn, names as nm
+    corrected, hits = nm.find_names(body.text)
+    itn = indic_itn.annotate(corrected)
+    people = [{"span": h.span, "candidates": h.names, "entity_ids": h.entity_ids, "ambiguous": h.ambiguous,
+               "corrected_to": h.replacement} for h in hits]
+    return {"text": body.text, "corrected": corrected, "people": people, "entities": itn["entities"],
+            "needs_clarification": [p for p in people if p["ambiguous"]] + itn["needs_clarification"]}
 
 
 @app.get(f"{API}/memory", dependencies=[Depends(auth)])
@@ -256,6 +304,7 @@ class IngestIn(BaseModel):
     sms: list[dict] = []
     calls: list[dict] = []
     notifications: list[dict] = []
+    calendar: list[dict] = []
 
 
 class ShareIn(BaseModel):
@@ -271,6 +320,7 @@ async def ingest(body: IngestIn):
     out = {"contacts": context_ingest.ingest_contacts(body.contacts),
            "calls": context_ingest.ingest_calls(body.calls),
            "notifications": context_ingest.ingest_notifications(body.notifications),
+           "calendar": context_ingest.ingest_calendar(body.calendar),
            "sms": await context_ingest.ingest_sms(body.sms) if body.sms else {"received": 0}}
     bus.publish("context.ingested", out, actor="phone")
     return out

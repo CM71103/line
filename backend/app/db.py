@@ -120,6 +120,26 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_task ON events(task_id);
 """
 
+# Memory v2: bi-temporal facts (valid_from/invalid_at), supersession chains, stable fact keys, due dates, FTS5 recall.
+MIGRATIONS = [
+    ("memories", "fact_key", "TEXT"),
+    ("memories", "valid_from", "REAL"),
+    ("memories", "invalid_at", "REAL"),
+    ("memories", "superseded_by", "TEXT"),
+    ("memories", "due_at", "REAL"),
+]
+FTS_SQL = """
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id UNINDEXED, content, tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS mem_ai AFTER INSERT ON memories BEGIN
+  INSERT INTO memories_fts(id, content) VALUES (new.id, new.content); END;
+CREATE TRIGGER IF NOT EXISTS mem_ad AFTER DELETE ON memories BEGIN
+  DELETE FROM memories_fts WHERE id = old.id; END;
+CREATE TRIGGER IF NOT EXISTS mem_au AFTER UPDATE OF content ON memories BEGIN
+  UPDATE memories_fts SET content = new.content WHERE id = new.id; END;
+CREATE INDEX IF NOT EXISTS idx_memories_key ON memories(fact_key);
+CREATE INDEX IF NOT EXISTS idx_memories_due ON memories(due_at);
+"""
+
 JSON_COLUMNS = {"aliases", "identifiers", "meta", "plan", "result", "depends_on", "output", "payload",
                 "options", "decision", "data"}
 
@@ -141,6 +161,14 @@ def conn() -> sqlite3.Connection:
             _conn.row_factory = sqlite3.Row
             _conn.execute("PRAGMA journal_mode=WAL")
             _conn.executescript(SCHEMA)
+            for table, col, typ in MIGRATIONS:
+                cols = {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}
+                if col not in cols:
+                    _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            fresh_fts = not _conn.execute("SELECT 1 FROM sqlite_master WHERE name='memories_fts'").fetchone()
+            _conn.executescript(FTS_SQL)
+            if fresh_fts:  # backfill the index for existing databases
+                _conn.execute("INSERT INTO memories_fts(id, content) SELECT id, content FROM memories")
             _conn.commit()
         return _conn
 

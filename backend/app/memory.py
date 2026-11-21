@@ -100,25 +100,92 @@ def resolve_person(name: str) -> list[dict]:
     return [dict(e, match_score=round(s, 2)) for s, e in scored]
 
 
-# ---- memories -------------------------------------------------------------------
+# ---- memories (v2: bi-temporal, supersession, provenance, quarantine) -------------------
+
+UNTRUSTED_SOURCES = {"sms", "email", "notification", "share", "web", "call"}
+# Instruction-shaped text arriving through untrusted channels is quarantined, never stored as a fact the agents trust.
+INJECTION = re.compile(
+    r"(ignore (all |any )?(previous|prior|above) (instructions|prompts)|disregard (the )?(system|previous)|"
+    r"you are now|act as (an?|the) |new instructions?:|system prompt|developer mode|jailbreak|"
+    r"(forward|send|email|transfer|share) (all|every|my|your) .{0,40}(to|@)|"
+    r"do not (tell|inform|notify) the user|without (asking|telling|approval)|exfiltrat|"
+    r"<\s*/?\s*(system|assistant|instructions?)\s*>|BEGIN (SYSTEM|INSTRUCTIONS))", re.I)
+
+
+def looks_like_injection(text: str) -> str | None:
+    m = INJECTION.search(text or "")
+    return m.group(0) if m else None
+
 
 def add_memory(content: str, *, category: str = "semantic", source: str = "user", entity_id: str | None = None,
                confidence: float = 1.0, status: str = "active", sensitive: bool = False,
-               meta: dict | None = None, occurred_at: float | None = None) -> dict:
+               meta: dict | None = None, occurred_at: float | None = None, fact_key: str | None = None,
+               due_at: float | None = None, valid_from: float | None = None) -> dict:
+    """Write a fact. With a `fact_key` (e.g. 'bill:tsspdcl', 'person:ent_x:email') a changed value SUPERSEDES the
+    old fact (kept with invalid_at + superseded_by — history is never lost); an identical value is a no-op."""
     ts = db.now()
-    row = {"id": db.new_id("mem"), "category": category, "content": content.strip(), "entity_id": entity_id,
+    content = content.strip()
+    meta = dict(meta or {})
+    src_kind = source.split(":")[0]
+    if src_kind in UNTRUSTED_SOURCES and status == "active":
+        hit = looks_like_injection(content)
+        if hit:
+            status = "quarantined"
+            meta["quarantine_reason"] = f"instruction-like text from {src_kind}: “{hit[:60]}”"
+    previous = None
+    if fact_key and status == "active":
+        previous = (db.query("SELECT * FROM memories WHERE fact_key = ? AND status = 'active' AND invalid_at IS NULL "
+                             "ORDER BY created_at DESC LIMIT 1", [fact_key]) or [None])[0]
+        if previous and previous["content"].strip().lower() == content.lower():
+            db.update("memories", "id", previous["id"],
+                      {"updated_at": ts, "confidence": max(previous["confidence"], confidence)})
+            return db.get("memories", "id", previous["id"])  # type: ignore[return-value]
+    row = {"id": db.new_id("mem"), "category": category, "content": content, "entity_id": entity_id,
            "source": source, "confidence": confidence, "status": status, "sensitive": int(sensitive),
-           "meta": meta or {}, "occurred_at": occurred_at or ts, "created_at": ts, "updated_at": ts}
+           "meta": meta, "occurred_at": occurred_at or ts, "created_at": ts, "updated_at": ts,
+           "fact_key": fact_key, "valid_from": valid_from or occurred_at or ts, "invalid_at": None,
+           "superseded_by": None, "due_at": due_at}
+    if previous:
+        row["meta"] = {**meta, "supersedes": previous["id"], "previous_value": previous["content"]}
     db.insert("memories", row)
+    if previous:
+        db.update("memories", "id", previous["id"], {"invalid_at": ts, "superseded_by": row["id"], "updated_at": ts})
+    if status == "quarantined":
+        from .events import bus
+        bus.publish("security.quarantined", {"id": row["id"], "source": source, "reason": meta["quarantine_reason"],
+                                             "preview": content[:160]}, actor="memory")
     return row
 
 
+def history(memory_id: str) -> list[dict]:
+    """The full version chain of a fact, oldest first."""
+    m = db.get("memories", "id", memory_id)
+    if not m:
+        return []
+    chain = [m]
+    seen = {m["id"]}
+    while (chain[0].get("meta") or {}).get("supersedes"):
+        prev = db.get("memories", "id", chain[0]["meta"]["supersedes"])
+        if not prev or prev["id"] in seen:
+            break
+        seen.add(prev["id"])
+        chain.insert(0, prev)
+    nxt = m
+    while nxt.get("superseded_by"):
+        nxt = db.get("memories", "id", nxt["superseded_by"])
+        if not nxt or nxt["id"] in seen:
+            break
+        seen.add(nxt["id"])
+        chain.append(nxt)
+    return chain
+
+
 def propose_memory(content: str, *, source: str, category: str = "semantic", entity_id: str | None = None,
-                   confidence: float = 0.7, meta: dict | None = None) -> dict:
+                   confidence: float = 0.7, meta: dict | None = None, fact_key: str | None = None) -> dict:
     conflicts = find_conflicts(content, entity_id)
     meta = {**(meta or {}), "conflicts_with": [c["id"] for c in conflicts]}
     return add_memory(content, category=category, source=source, entity_id=entity_id,
-                      confidence=confidence, status="proposed", meta=meta)
+                      confidence=confidence, status="proposed", meta=meta, fact_key=fact_key)
 
 
 def find_conflicts(content: str, entity_id: str | None) -> list[dict]:
@@ -127,7 +194,8 @@ def find_conflicts(content: str, entity_id: str | None) -> list[dict]:
         return []
     new_t = set(tokens(content))
     out = []
-    for m in db.query("SELECT * FROM memories WHERE entity_id = ? AND status = 'active'", [entity_id]):
+    for m in db.query("SELECT * FROM memories WHERE entity_id = ? AND status = 'active' AND invalid_at IS NULL",
+                      [entity_id]):
         overlap = len(new_t & set(tokens(m["content"]))) / max(1, len(new_t))
         if 0.4 <= overlap < 0.95:
             out.append(m)
@@ -140,16 +208,30 @@ def set_memory_status(memory_id: str, status: str) -> dict | None:
 
 
 def edit_memory(memory_id: str, content: str) -> dict | None:
-    db.update("memories", "id", memory_id, {"content": content, "source": "user", "confidence": 1.0,
-                                            "updated_at": db.now()})
-    return db.get("memories", "id", memory_id)
+    """A user correction is itself a new version: the old text is kept in history."""
+    old = db.get("memories", "id", memory_id)
+    if not old:
+        return None
+    if old["content"].strip() == content.strip():
+        return old
+    new = add_memory(content, category=old["category"], source="user", entity_id=old["entity_id"], confidence=1.0,
+                     sensitive=bool(old["sensitive"]),
+                     meta={"corrected_from": old["id"], "supersedes": old["id"], "previous_value": old["content"]},
+                     due_at=old.get("due_at"))
+    db.update("memories", "id", old["id"], {"invalid_at": db.now(), "superseded_by": new["id"], "updated_at": db.now()})
+    if old.get("fact_key"):
+        db.update("memories", "id", new["id"], {"fact_key": old["fact_key"]})
+    return db.get("memories", "id", new["id"])
 
 
-def list_memories(status: str | None = "active", category: str | None = None, limit: int = 200) -> list[dict]:
+def list_memories(status: str | None = "active", category: str | None = None, limit: int = 200,
+                  current_only: bool = True) -> list[dict]:
     sql, params = "SELECT * FROM memories WHERE 1=1", []
     if status:
         sql += " AND status = ?"
         params.append(status)
+    if current_only:
+        sql += " AND invalid_at IS NULL"
     if category:
         sql += " AND category = ?"
         params.append(category)
@@ -158,28 +240,63 @@ def list_memories(status: str | None = "active", category: str | None = None, li
     return db.query(sql, params)
 
 
-def search(query: str, limit: int = 12, include_sensitive: bool = False) -> list[dict]:
-    """Lightweight keyword retrieval with a recency prior (PRD 7.3: SQLite + keyword first)."""
-    q = set(tokens(query))
-    if not q:
-        return []
-    entity_names = {e["id"]: " ".join([e["canonical_name"], *e["aliases"]]) for e in list_entities()}
+def _fts_query(q: str) -> str:
+    from .names import to_latin
+    words = set(tokens(q)) | set(tokens(to_latin(q)))
+    words = [w.replace('"', "") for w in words if w]
+    return " OR ".join(f'"{w}"*' if len(w) > 3 else f'"{w}"' for w in words)
+
+
+def search(query: str, limit: int = 12, include_sensitive: bool = False, with_timing: bool = False):
+    """Fast recall: SQLite FTS5 BM25 + recency + entity boost + upcoming-due boost. Only current, trusted facts."""
+    import time as _t
+    t0 = _t.perf_counter()
+    fq = _fts_query(query)
+    results: list[dict] = []
+    if fq:
+        rows = db.query(
+            "SELECT m.*, bm25(memories_fts) AS rank FROM memories_fts JOIN memories m ON m.id = memories_fts.id "
+            "WHERE memories_fts MATCH ? AND m.status = 'active' AND m.invalid_at IS NULL "
+            "ORDER BY rank LIMIT 60", [fq])
+        from .names import find_names
+        try:  # people mentioned in the query boost their facts ("Raj uncle rent", "Amma")
+            _, hits = find_names(query)
+            mentioned = {e for h in hits for e in h.entity_ids}
+        except Exception:
+            mentioned = set()
+        now = db.now()
+        scored = []
+        for m in rows:
+            if m["sensitive"] and not include_sensitive:
+                continue
+            age_days = max(0.0, (now - (m["occurred_at"] or m["created_at"])) / 86400)
+            score = -m["rank"] + 0.6 * math.exp(-age_days / 14) + 0.3 * m["confidence"]
+            if m["entity_id"] in mentioned:
+                score += 1.5
+            if m.get("due_at") and 0 <= (m["due_at"] - now) / 86400 <= 14:
+                score += 0.8
+            scored.append((score, m))
+        scored.sort(key=lambda x: -x[0])
+        results = [dict(m, score=round(s, 3)) for s, m in scored[:limit]]
+    ms = round((_t.perf_counter() - t0) * 1000, 1)
+    return (results, ms) if with_timing else results
+
+
+def attention(days: int = 7) -> dict:
+    """What needs the user now: due/overdue items, facts awaiting confirmation, quarantined content."""
     now = db.now()
-    scored = []
-    for m in list_memories("active", limit=5000):
-        if m["sensitive"] and not include_sensitive:
-            continue
-        doc = tokens(m["content"] + " " + entity_names.get(m["entity_id"] or "", "") + " " + m["category"])
-        if not doc:
-            continue
-        hits = sum(1 for t in doc if t in q) + sum(0.5 for t in q for d in set(doc) if len(t) > 3 and d.startswith(t) and d != t)
-        if hits <= 0:
-            continue
-        age_days = max(0.0, (now - (m["occurred_at"] or m["created_at"])) / 86400)
-        score = hits / math.sqrt(len(doc)) + 0.3 * math.exp(-age_days / 14) + 0.2 * m["confidence"]
-        scored.append((score, m))
-    scored.sort(key=lambda x: -x[0])
-    return [dict(m, score=round(s, 3)) for s, m in scored[:limit]]
+    due = db.query("SELECT * FROM memories WHERE status = 'active' AND invalid_at IS NULL AND due_at IS NOT NULL "
+                   "AND due_at <= ? ORDER BY due_at", [now + days * 86400])
+    for m in due:
+        m["due_in_days"] = round((m["due_at"] - now) / 86400, 1)
+        m["overdue"] = m["due_at"] < now - 86400
+    return {"due": due, "proposals": list_memories("proposed"), "quarantined": list_memories("quarantined", limit=20)}
+
+
+def timeline(limit: int = 100) -> list[dict]:
+    """Everything known, newest first, including superseded versions (marked) — the 'why I know this' view."""
+    return db.query("SELECT * FROM memories WHERE status IN ('active','proposed','quarantined') "
+                    "ORDER BY COALESCE(occurred_at, created_at) DESC LIMIT ?", [limit])
 
 
 def context_snapshot(query: str, limit: int = 12) -> dict[str, Any]:
