@@ -1,0 +1,378 @@
+"""Equal Companion backend — FastAPI app (PRD 12.3 API contracts + voice, context ingestion and live streams)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel, Field
+
+from . import approvals, browser_runtime, context_ingest, db, memory, seed, voice
+from .config import settings
+from .events import bus, task_events
+from .llm import llm
+from .supervisor import supervisor
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("equal")
+STATIC = Path(__file__).resolve().parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.conn()
+    if seed.seed():
+        log.info("Seeded demo personal context")
+    # Tasks interrupted by a restart can't resume their coroutines; mark them honestly.
+    for t in db.query("SELECT id FROM tasks WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED')"):
+        db.update("tasks", "id", t["id"], {"status": "FAILED", "error": "Interrupted by backend restart"})
+    db.execute("UPDATE agent_runs SET status = 'CANCELLED' WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')")
+    db.execute("UPDATE approvals SET status = 'expired' WHERE status = 'pending'")
+    log.info("LLM providers active: %s | browser: %s | voice: %s", llm.active() or "NONE", settings.browser_mode,
+             "sarvam" if settings.sarvam_api_key else "device-only")
+    yield
+    await supervisor.shutdown()
+    await browser_runtime.shutdown()
+
+
+app = FastAPI(title="Equal Companion", version="1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+def auth(request: Request) -> None:
+    if not settings.app_token:
+        return
+    token = request.headers.get("x-equal-token") or request.query_params.get("token")
+    if token != settings.app_token:
+        raise HTTPException(401, "invalid or missing device token")
+
+
+API = "/api/v1"
+
+
+# ---- health / config ------------------------------------------------------------
+@app.get("/health")
+def health():
+    return {"ok": True, "llm": llm.active(), "browser_mode": settings.browser_mode,
+            "voice": bool(settings.sarvam_api_key), "telephony": settings.telephony_enabled}
+
+
+@app.get(f"{API}/config", dependencies=[Depends(auth)])
+def config():
+    return {"llm_providers": llm.active(), "browser_mode": settings.browser_mode, "voice_stt": bool(settings.sarvam_api_key),
+            "voice_tts": bool(settings.sarvam_api_key), "telephony": settings.telephony_enabled,
+            "profile": db.get_profile()}
+
+
+# ---- tasks -----------------------------------------------------------------------
+class TaskIn(BaseModel):
+    instruction: str = Field(min_length=1, max_length=4000)
+    source: str = "text"            # text | voice | share
+    language: str | None = None     # from STT, if known
+    attachments: list[dict] = []    # [{"kind": "text"|"url", "text": "..."}] — treated as data
+
+
+def task_detail(task_id: str) -> dict:
+    task = db.get("tasks", "id", task_id)
+    if not task:
+        raise HTTPException(404, "task not found")
+    task["agents"] = db.query("SELECT * FROM agent_runs WHERE task_id = ? ORDER BY created_at", [task_id])
+    task["approvals"] = db.query("SELECT * FROM approvals WHERE task_id = ? ORDER BY created_at", [task_id])
+    from .agents.base import artifact_url
+    task["artifacts"] = [dict(a, url=artifact_url(a)) for a in
+                         db.query("SELECT * FROM artifacts WHERE task_id = ? ORDER BY created_at", [task_id])]
+    return task
+
+
+@app.post(f"{API}/tasks", dependencies=[Depends(auth)], status_code=201)
+async def create_task(body: TaskIn):
+    task = supervisor.submit(body.instruction, source=body.source, language=body.language, attachments=body.attachments)
+    return task
+
+
+@app.get(f"{API}/tasks", dependencies=[Depends(auth)])
+def list_tasks(limit: int = 30):
+    return db.query("SELECT id, instruction, language, source, status, error, created_at, updated_at, "
+                    "json_extract(result, '$.spoken') AS spoken FROM tasks ORDER BY created_at DESC LIMIT ?", [limit])
+
+
+@app.get(f"{API}/tasks/{{task_id}}", dependencies=[Depends(auth)])
+def get_task(task_id: str):
+    return task_detail(task_id)
+
+
+@app.post(f"{API}/tasks/{{task_id}}/cancel", dependencies=[Depends(auth)])
+def cancel_task(task_id: str):
+    if not db.get("tasks", "id", task_id):
+        raise HTTPException(404, "task not found")
+    return {"cancelled": supervisor.cancel(task_id)}
+
+
+@app.get(f"{API}/tasks/{{task_id}}/events", dependencies=[Depends(auth)])
+def get_events(task_id: str, after: int = 0):
+    return task_events(task_id, after)
+
+
+# ---- agents ---------------------------------------------------------------------
+@app.get(f"{API}/agents", dependencies=[Depends(auth)])
+def list_agents(active: bool = True):
+    if active:
+        return db.query("SELECT * FROM agent_runs WHERE status IN ('QUEUED','RUNNING','WAITING') ORDER BY created_at")
+    return db.query("SELECT * FROM agent_runs ORDER BY created_at DESC LIMIT 100")
+
+
+@app.get(f"{API}/agents/{{agent_id}}", dependencies=[Depends(auth)])
+def get_agent(agent_id: str):
+    run = db.get("agent_runs", "id", agent_id)
+    if not run:
+        raise HTTPException(404, "agent not found")
+    run["events"] = db.query("SELECT * FROM events WHERE agent_id = ? ORDER BY seq", [agent_id])
+    return run
+
+
+# ---- approvals --------------------------------------------------------------------
+class DecisionIn(BaseModel):
+    approved: bool
+    choice: str | None = None       # for clarifications
+    payload: dict | None = None     # user-edited payload (e.g. message text)
+    note: str | None = None
+
+
+@app.get(f"{API}/approvals", dependencies=[Depends(auth)])
+def list_approvals(status: str = "pending"):
+    return db.query("SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC", [status])
+
+
+@app.post(f"{API}/approvals/{{approval_id}}/decision", dependencies=[Depends(auth)])
+def decide(approval_id: str, body: DecisionIn):
+    try:
+        return approvals.decide(approval_id, body.approved, body.choice, body.payload, body.note)
+    except KeyError:
+        raise HTTPException(404, "approval not found")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+# ---- memory ----------------------------------------------------------------------
+class MemoryIn(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+    category: str = "semantic"
+    entity_id: str | None = None
+
+
+class MemoryEdit(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class EntityIn(BaseModel):
+    type: str = "person"
+    canonical_name: str
+    aliases: list[str] = []
+    identifiers: dict = {}
+    relationship: str = ""
+    notes: str = ""
+
+
+@app.get(f"{API}/memory/search", dependencies=[Depends(auth)])
+def memory_search(q: str, limit: int = 10):
+    return memory.search(q, limit, include_sensitive=True)
+
+
+@app.get(f"{API}/memory", dependencies=[Depends(auth)])
+def memory_list(status: str = "active", category: str | None = None):
+    return {"profile": db.get_profile(), "memories": memory.list_memories(status, category),
+            "proposals": memory.list_memories("proposed"), "entities": memory.list_entities()}
+
+
+@app.post(f"{API}/memory", dependencies=[Depends(auth)], status_code=201)
+def memory_add(body: MemoryIn):
+    m = memory.add_memory(body.content, category=body.category, entity_id=body.entity_id, source="user")
+    bus.publish("memory.added", m, actor="user")
+    return m
+
+
+@app.post(f"{API}/memory/proposals", dependencies=[Depends(auth)], status_code=201)
+def memory_propose(body: MemoryIn):
+    m = memory.propose_memory(body.content, source="user", category=body.category, entity_id=body.entity_id)
+    bus.publish("memory.proposed", m, actor="user")
+    return m
+
+
+@app.post(f"{API}/memory/{{memory_id}}/confirm", dependencies=[Depends(auth)])
+def memory_confirm(memory_id: str):
+    m = memory.set_memory_status(memory_id, "active")
+    if not m:
+        raise HTTPException(404, "memory not found")
+    for old in (m.get("meta") or {}).get("conflicts_with", []):  # user confirmed the newer fact
+        memory.set_memory_status(old, "rejected")
+    bus.publish("memory.confirmed", {"id": memory_id}, actor="user")
+    return m
+
+
+@app.post(f"{API}/memory/{{memory_id}}/reject", dependencies=[Depends(auth)])
+def memory_reject(memory_id: str):
+    m = memory.set_memory_status(memory_id, "rejected")
+    if not m:
+        raise HTTPException(404, "memory not found")
+    return m
+
+
+@app.put(f"{API}/memory/{{memory_id}}", dependencies=[Depends(auth)])
+def memory_edit(memory_id: str, body: MemoryEdit):
+    m = memory.edit_memory(memory_id, body.content)
+    if not m:
+        raise HTTPException(404, "memory not found")
+    return m
+
+
+@app.delete(f"{API}/memory/{{memory_id}}", dependencies=[Depends(auth)])
+def memory_delete(memory_id: str):
+    return {"deleted": db.delete("memories", "id", memory_id)}
+
+
+@app.get(f"{API}/entities", dependencies=[Depends(auth)])
+def entities(type: str | None = None):
+    return memory.list_entities(type)
+
+
+@app.post(f"{API}/entities", dependencies=[Depends(auth)], status_code=201)
+def entity_add(body: EntityIn):
+    return memory.upsert_entity(source="user", **body.model_dump())
+
+
+@app.delete(f"{API}/entities/{{entity_id}}", dependencies=[Depends(auth)])
+def entity_delete(entity_id: str):
+    return {"deleted": db.delete("entities", "id", entity_id)}
+
+
+# ---- personal context ingestion (from the phone) ----------------------------------
+class IngestIn(BaseModel):
+    contacts: list[dict] = []
+    sms: list[dict] = []
+    calls: list[dict] = []
+    notifications: list[dict] = []
+
+
+class ShareIn(BaseModel):
+    text: str = ""
+    image_b64: str | None = None
+    mime: str | None = None
+    run_task: bool = False          # also start a task about the shared content
+    instruction: str | None = None
+
+
+@app.post(f"{API}/context/ingest", dependencies=[Depends(auth)])
+async def ingest(body: IngestIn):
+    out = {"contacts": context_ingest.ingest_contacts(body.contacts),
+           "calls": context_ingest.ingest_calls(body.calls),
+           "notifications": context_ingest.ingest_notifications(body.notifications),
+           "sms": await context_ingest.ingest_sms(body.sms) if body.sms else {"received": 0}}
+    bus.publish("context.ingested", out, actor="phone")
+    return out
+
+
+@app.post(f"{API}/context/share", dependencies=[Depends(auth)])
+async def share(body: ShareIn):
+    out = await context_ingest.ingest_share(body.model_dump())
+    if body.run_task:
+        text = "\n".join(out.get("facts") or [body.text])
+        task = supervisor.submit(body.instruction or "Look at what I just shared and help me act on it.", source="share",
+                                 attachments=[{"kind": "share", "text": text}])
+        out["task_id"] = task["id"]
+    return out
+
+
+# ---- voice ------------------------------------------------------------------------
+class SpeakIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2500)
+    language: str = "en-IN"
+
+
+@app.post(f"{API}/voice/transcribe", dependencies=[Depends(auth)])
+async def transcribe(audio: UploadFile = File(...), language: str | None = Form(None),
+                     keyterms: bool = Form(True)):
+    data = await audio.read()
+    if not data:
+        raise HTTPException(400, "empty audio")
+    try:
+        return await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
+                                      language, use_keyterms=keyterms)
+    except voice.VoiceUnavailable as e:
+        raise HTTPException(503, str(e))
+
+
+@app.post(f"{API}/voice/speak", dependencies=[Depends(auth)])
+async def speak(body: SpeakIn):
+    try:
+        wav = await voice.speak(body.text, body.language)
+    except voice.VoiceUnavailable as e:
+        raise HTTPException(503, str(e))
+    return Response(wav, media_type="audio/wav")
+
+
+# ---- live stream ----------------------------------------------------------------------
+@app.websocket(f"{API}/stream")
+async def stream(ws: WebSocket, token: str | None = Query(None), task_id: str | None = Query(None),
+                 after: int = Query(0)):
+    if settings.app_token and token != settings.app_token:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    channel = task_id or "*"
+    q = bus.subscribe(channel)
+    try:
+        if task_id:  # replay history so a reconnecting phone catches up
+            for e in task_events(task_id, after):
+                await ws.send_json(e)
+        while True:
+            try:
+                event = await asyncio.wait_for(q.get(), timeout=20)
+                await ws.send_json(event)
+            except asyncio.TimeoutError:
+                await ws.send_json({"type": "ping", "ts": db.now()})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        bus.unsubscribe(q, channel)
+
+
+@app.websocket(f"{API}/tasks/{{task_id}}/stream")
+async def task_stream(ws: WebSocket, task_id: str, token: str | None = Query(None), after: int = Query(0)):
+    await stream(ws, token=token, task_id=task_id, after=after)
+
+
+# ---- artifacts & demo surfaces ---------------------------------------------------------
+@app.get("/artifacts/{path:path}", dependencies=[Depends(auth)])
+def artifact(path: str):
+    root = settings.artifacts_dir.resolve()
+    f = (root / path).resolve()
+    if root not in f.parents or not f.is_file():
+        raise HTTPException(404, "not found")
+    return FileResponse(f)
+
+
+@app.get("/demo/tracker", response_class=HTMLResponse)
+def demo_tracker():
+    return FileResponse(STATIC / "tracker.html")
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return ("<h3>Equal Companion backend is running.</h3><p>API under <code>/api/v1</code>, docs at "
+            "<a href='/docs'>/docs</a>, demo tracker at <a href='/demo/tracker'>/demo/tracker</a>.</p>")
+
+
+def run() -> None:
+    import uvicorn
+    # loop="none": keep asyncio's default loop (Proactor on Windows) so Playwright can spawn the browser.
+    server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets"))
+    asyncio.run(server.serve())
+
+
+if __name__ == "__main__":
+    run()

@@ -1,0 +1,130 @@
+"""Worker contract. Each specialised agent is `async def run(ctx: WorkerContext) -> dict` and returns a
+JSON-able output with at least a human-readable `summary`. Workers only get the tools/context the
+supervisor scopes for them."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from .. import approvals, db
+from ..config import settings
+from ..events import bus
+
+
+class WorkerError(Exception):
+    """A worker failed in a way that should be reported (not retried blindly)."""
+
+
+class WorkerContext:
+    def __init__(self, task: dict, run: dict, deps: dict[str, dict], memory_context: dict) -> None:
+        self.task = task
+        self.run = run
+        self.deps = deps                    # step_id -> {"role", "title", "status", "output"|"error"}
+        self.memory_context = memory_context
+        self.language = task.get("language") or "en-IN"
+
+    # ---- identity ----------------------------------------------------------------
+    @property
+    def task_id(self) -> str:
+        return self.task["id"]
+
+    @property
+    def agent_id(self) -> str:
+        return self.run["id"]
+
+    @property
+    def instruction(self) -> str:
+        return self.run["instruction"]
+
+    # ---- observability ---------------------------------------------------------
+    def emit(self, type: str, **data: Any) -> None:
+        bus.publish(type, data, task_id=self.task_id, agent_id=self.agent_id, actor=self.run["role"])
+
+    def op(self, text: str, **data: Any) -> None:
+        """Report the current operation (shown live on the agent card)."""
+        db.update("agent_runs", "id", self.agent_id, {"current_operation": text[:300]})
+        self.emit("agent.progress", operation=text, **data)
+
+    def tool(self, name: str, input_summary: str, output_summary: str = "", status: str = "ok",
+             duration_ms: int | None = None) -> None:
+        self.emit("tool.call", tool=name, input=input_summary[:500], output=output_summary[:800],
+                  status=status, duration_ms=duration_ms)
+
+    # ---- human in the loop --------------------------------------------------
+    async def request_approval(self, *, action_type: str, title: str, target: str, payload: dict,
+                               risk: str = "high") -> dict:
+        db.update("agent_runs", "id", self.agent_id, {"status": "WAITING"})
+        self.emit("agent.status", status="WAITING", reason="approval")
+        try:
+            decision = await approvals.request(task_id=self.task_id, agent_id=self.agent_id, kind="approval",
+                                               action_type=action_type, risk=risk, title=title, target=target,
+                                               payload=payload)
+        finally:
+            db.update("agent_runs", "id", self.agent_id, {"status": "RUNNING"})
+            self.emit("agent.status", status="RUNNING")
+        return decision
+
+    async def ask_choice(self, question: str, options: list[dict]) -> str | None:
+        """Clarification (e.g. which 'Raj'?). Returns the chosen option id, or None if declined."""
+        db.update("agent_runs", "id", self.agent_id, {"status": "WAITING"})
+        self.emit("agent.status", status="WAITING", reason="clarification")
+        try:
+            decision = await approvals.request(task_id=self.task_id, agent_id=self.agent_id, kind="clarification",
+                                               action_type="clarify", risk="low", title=question, options=options)
+        except approvals.ApprovalRejected:
+            return None
+        finally:
+            db.update("agent_runs", "id", self.agent_id, {"status": "RUNNING"})
+            self.emit("agent.status", status="RUNNING")
+        return decision.get("choice") if decision.get("approved") else None
+
+    # ---- artifacts -------------------------------------------------------------
+    def artifact_dir(self) -> Path:
+        d = settings.artifacts_dir / self.task_id
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def add_artifact(self, kind: str, path: Path, name: str | None = None, announce: bool = True) -> dict:
+        row = {"id": db.new_id("art"), "task_id": self.task_id, "agent_id": self.agent_id, "kind": kind,
+               "name": name or path.name, "path": str(path), "created_at": db.now()}
+        db.insert("artifacts", row)
+        row["url"] = artifact_url(row)
+        if announce:
+            self.emit("artifact.created", **{k: row[k] for k in ("id", "kind", "name", "url")})
+        return row
+
+    # ---- dependency helpers ------------------------------------------------
+    def dep_outputs(self) -> list[dict]:
+        return [d for d in self.deps.values() if d.get("status") == "COMPLETED"]
+
+    def dep_digest(self, limit: int = 6000) -> str:
+        parts = []
+        for sid, d in self.deps.items():
+            if d.get("status") == "COMPLETED":
+                out = d.get("output") or {}
+                parts.append(f"### {d['title']} ({d['role']}) — completed\n{_compact(out)}")
+            else:
+                parts.append(f"### {d['title']} ({d['role']}) — {d.get('status')}: {d.get('error') or 'no result'}")
+        text = "\n\n".join(parts)
+        return text[:limit]
+
+
+def artifact_url(row: dict) -> str:
+    rel = Path(row["path"]).resolve().relative_to(settings.artifacts_dir.resolve()).as_posix()
+    base = settings.public_base_url.rstrip("/")
+    return f"{base}/artifacts/{rel}" if base else f"/artifacts/{rel}"
+
+
+def _compact(out: dict) -> str:
+    import json
+    clean = {k: v for k, v in out.items() if k not in ("screenshots", "raw")}
+    return json.dumps(clean, ensure_ascii=False, indent=1)[:2500]
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "file"
+
+
+Runner = Callable[[WorkerContext], Awaitable[dict]]

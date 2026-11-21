@@ -1,0 +1,89 @@
+"""Runtime configuration. Everything is read from environment variables (.env at repo root)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = BACKEND_DIR.parent
+load_dotenv(REPO_DIR / ".env")
+load_dotenv(BACKEND_DIR / ".env")
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
+
+def _int(name: str, default: int) -> int:
+    try:
+        return int(_env(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _bool(name: str, default: bool) -> bool:
+    v = _env(name, "1" if default else "0").lower()
+    return v in ("1", "true", "yes", "on")
+
+
+class Settings:
+    app_env = _env("APP_ENV", "development")
+    host = _env("HOST", "0.0.0.0")
+    port = _int("PORT", 8080)
+    # Shared secret the Android app sends as `X-Equal-Token` (device pairing). Empty = open (dev only).
+    app_token = _env("APP_TOKEN")
+    public_base_url = _env("PUBLIC_BASE_URL")  # e.g. https://equal.example.com, used in artifact links
+
+    data_dir = Path(_env("DATA_DIR", str(BACKEND_DIR / "data")))
+    db_path = Path(_env("DATABASE_PATH", str(data_dir / "equal_companion.db")))
+    artifacts_dir = data_dir / "artifacts"
+
+    # ---- LLM routing -------------------------------------------------------
+    # Ordered provider chain; the first one that is configured and succeeds wins.
+    llm_providers = [p.strip() for p in _env("LLM_PROVIDERS", "bedrock,openai,compat").split(",") if p.strip()]
+
+    aws_region = _env("AWS_REGION", _env("AWS_DEFAULT_REGION", "us-east-1"))
+    bedrock_smart_model = _env("BEDROCK_SMART_MODEL", "anthropic.claude-opus-5-5")
+    bedrock_fast_model = _env("BEDROCK_FAST_MODEL", "anthropic.claude-haiku-5-5")
+
+    openai_api_key = _env("OPENAI_API_KEY")
+    openai_smart_model = _env("OPENAI_SMART_MODEL", "gpt-5")
+    openai_fast_model = _env("OPENAI_FAST_MODEL", "gpt-5-mini")
+
+    # Any OpenAI-compatible endpoint (OpenRouter, Gemini's OpenAI endpoint, Sarvam, ...)
+    compat_base_url = _env("COMPAT_BASE_URL")
+    compat_api_key = _env("COMPAT_API_KEY")
+    compat_smart_model = _env("COMPAT_SMART_MODEL")
+    compat_fast_model = _env("COMPAT_FAST_MODEL")
+
+    # ---- Indic voice (Sarvam) ---------------------------------------------
+    sarvam_api_key = _env("SARVAM_API_KEY")
+    sarvam_stt_model = _env("SARVAM_STT_MODEL", "saaras:v4")
+    sarvam_stt_mode = _env("SARVAM_STT_MODE", "transcribe")   # transcribe | codemix | translit | translate
+    sarvam_tts_model = _env("SARVAM_TTS_MODEL", "bulbul:v3")
+    sarvam_tts_speaker = _env("SARVAM_TTS_SPEAKER", "")         # empty = model default
+
+    # ---- Tools -------------------------------------------------------------
+    tavily_api_key = _env("TAVILY_API_KEY")
+    # local = headed Chromium on this machine; agentcore = AWS Bedrock AgentCore managed browser
+    browser_mode = _env("BROWSER_MODE", "local")
+    browser_headless = _bool("BROWSER_HEADLESS", False)
+    agentcore_browser_id = _env("AGENTCORE_BROWSER_ID", "aws.browser.v1")
+    browser_max_steps = _int("BROWSER_MAX_STEPS", 12)
+
+    # ---- Concurrency / lifecycle (PRD 3.5) --------------------------------
+    max_active_agents = _int("AGENT_MAX_CONCURRENCY", 6)
+    max_browser_workers = _int("BROWSER_MAX_CONCURRENCY", 2)
+    task_timeout_s = _int("TASK_TIMEOUT_SECONDS", 600)
+    worker_retries = _int("WORKER_RETRIES", 2)
+    approval_timeout_s = _int("APPROVAL_TIMEOUT_SECONDS", 300)
+
+    telephony_enabled = _bool("TELEPHONY_ENABLED", False)
+
+
+settings = Settings()
+settings.data_dir.mkdir(parents=True, exist_ok=True)
+settings.artifacts_dir.mkdir(parents=True, exist_ok=True)
