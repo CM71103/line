@@ -30,16 +30,22 @@ def seed(force: bool = False) -> bool:
                  "communication_style": "Short, friendly messages; WhatsApp for team, email for clients"}.items():
         db.set_profile(k, v, source="seed")
 
+    # Demo addresses use the reserved example.com domain — replace with real test inboxes before live sends.
+    # Ankit deliberately has no email so the "what's Ankit's email?" placeholder can be shown.
     people = [
-        ("ent_raj_kumar", "Raj Kumar", ["Raj", "RK"], "+91 90000 00001", "Teammate — backend engineer on Project Atlas"),
-        ("ent_raj_malhotra", "Raj Malhotra", ["Raj", "Raj uncle"], "+91 90000 00002", "Landlord (flat in Gachibowli)"),
-        ("ent_ankit", "Ankit Sharma", ["Ankit"], "+91 90000 00003", "Teammate — mobile engineer on Project Atlas"),
-        ("ent_priya", "Priya Reddy", ["Priya", "Priya garu"], "+91 90000 00004", "Product manager, Project Atlas"),
-        ("ent_amma", "Lakshmi", ["Amma", "Mom"], "+91 90000 00005", "Mother"),
+        ("ent_raj_kumar", "Raj Kumar", ["Raj", "RK"], "+91 90000 00001", "raj.kumar@example.com",
+         "Teammate — backend engineer on Project Atlas"),
+        ("ent_raj_malhotra", "Raj Malhotra", ["Raj", "Raj uncle"], "+91 90000 00002", "raj.malhotra@example.com",
+         "Landlord (flat in Gachibowli)"),
+        ("ent_ankit", "Ankit Sharma", ["Ankit"], "+91 90000 00003", None, "Teammate — mobile engineer on Project Atlas"),
+        ("ent_priya", "Priya Reddy", ["Priya", "Priya garu"], "+91 90000 00004", "priya.reddy@example.com",
+         "Product manager, Project Atlas"),
+        ("ent_amma", "Lakshmi", ["Amma", "Mom"], "+91 90000 00005", None, "Mother"),
     ]
-    for eid, name, aliases, phone, rel in people:
+    for eid, name, aliases, phone, mail, rel in people:
+        ids = {"phone": phone, **({"email": mail} if mail else {})}
         memory.upsert_entity(entity_id=eid, type="person", canonical_name=name, aliases=aliases,
-                             identifiers={"phone": phone}, relationship=rel, source="seed")
+                             identifiers=ids, relationship=rel, source="seed")
     memory.upsert_entity(entity_id="ent_atlas", type="project", canonical_name="Project Atlas", aliases=["Atlas"],
                          notes=f"UPI payments app. Sprint tracker: {tracker_url()} . Launch target {d(12)}.", source="seed")
 

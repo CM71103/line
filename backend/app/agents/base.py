@@ -66,19 +66,38 @@ class WorkerContext:
             self.emit("agent.status", status="RUNNING")
         return decision
 
-    async def ask_choice(self, question: str, options: list[dict]) -> str | None:
-        """Clarification (e.g. which 'Raj'?). Returns the chosen option id, or None if declined."""
+    async def ask(self, question: str, *, slot: str, options: list[dict] | None = None, allow_custom: bool = False,
+                  input_type: str = "choice", placeholder: str = "", context: str = "") -> dict | None:
+        """A placeholder the agent can't fill on its own (which Raj? what's Ankit's email? what time?).
+
+        The phone renders `options` as tappable chips and, if `allow_custom`, an input of `input_type`
+        (text | email | phone | datetime). Returns {"choice": option_id} or {"value": typed_text}, or None if skipped."""
         db.update("agent_runs", "id", self.agent_id, {"status": "WAITING"})
-        self.emit("agent.status", status="WAITING", reason="clarification")
+        self.emit("agent.status", status="WAITING", reason="needs_input", slot=slot)
         try:
-            decision = await approvals.request(task_id=self.task_id, agent_id=self.agent_id, kind="clarification",
-                                               action_type="clarify", risk="low", title=question, options=options)
+            decision = await approvals.request(
+                task_id=self.task_id, agent_id=self.agent_id, kind="clarification", action_type=f"fill.{slot}",
+                risk="low", title=question, target=context,
+                payload={"slot": slot, "allow_custom": allow_custom, "input_type": input_type, "placeholder": placeholder},
+                options=options or [])
         except approvals.ApprovalRejected:
             return None
         finally:
             db.update("agent_runs", "id", self.agent_id, {"status": "RUNNING"})
             self.emit("agent.status", status="RUNNING")
-        return decision.get("choice") if decision.get("approved") else None
+        if not decision.get("approved"):
+            return None
+        value = ((decision.get("payload") or {}).get("value") or "").strip()
+        if value:
+            return {"value": value}
+        if decision.get("choice"):
+            return {"choice": decision["choice"]}
+        return None
+
+    async def ask_choice(self, question: str, options: list[dict], slot: str = "entity") -> str | None:
+        """Pick one of several candidates (e.g. which 'Raj'?). Returns the chosen option id, or None."""
+        ans = await self.ask(question, slot=slot, options=options)
+        return (ans or {}).get("choice")
 
     # ---- artifacts -------------------------------------------------------------
     def artifact_dir(self) -> Path:

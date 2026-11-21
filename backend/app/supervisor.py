@@ -27,7 +27,7 @@ from .llm import LLMUnavailable, llm
 
 log = logging.getLogger("equal.supervisor")
 
-Role = Literal["memory", "research", "browser", "document", "comms", "reminder"]
+Role = Literal["memory", "research", "browser", "document", "email", "comms", "reminder"]
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "SKIPPED"}
 
 
@@ -69,10 +69,13 @@ Planning rules:
 - Maximise parallelism: steps that don't need each other's results must NOT depend on each other.
 - A step that needs facts from another step must list it in depends_on (e.g. document depends on research/browser).
 - Use `memory` first whenever the request mentions people, "my" things, bills, past conversations or personal context.
-- Any sending/sharing/messaging MUST go through a `comms` step (it handles approval) — never through `browser`.
-- Use `browser` when the user wants something done or read on a specific website/dashboard/tracker, or when a
-  personal resource URL in the context is relevant. Use `research` for open web questions.
-- Real phone calls are not available yet; if asked to call someone, plan a `comms` message instead and say so.
+- Any sending/sharing/messaging MUST go through a `comms` step (email by default; it handles approval and asks the
+  user when a recipient is ambiguous or an address is missing) — never through `browser`.
+- Use `email` to read the inbox (deadlines, asks, bills, "what did X say"). Use `browser` when the user wants something
+  done or read on a specific website/dashboard/tracker, or when a personal resource URL in the context is relevant.
+  Use `research` for open web questions.
+- Never guess between people with the same name — the memory/comms agents ask the user; just pass the name through.
+- Real phone calls are not available; if asked to call someone, plan a `comms` email instead and say so.
 - 1-7 steps. Keep instructions concrete and include any URLs/names from the context.
 - If the request is small talk or fully answerable from the provided personal context, set direct_answer
   (in the user's language) and return no steps.

@@ -83,6 +83,14 @@ class Settings:
 
     telephony_enabled = _bool("TELEPHONY_ENABLED", False)
 
+    # ---- Email (SMTP send + IMAP read; Gmail + App Password by default) -------
+    email_address = _env("EMAIL_ADDRESS")
+    email_password = _env("EMAIL_APP_PASSWORD")
+    email_from_name = _env("EMAIL_FROM_NAME", "Unequal AI")
+    smtp_host = _env("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = _int("SMTP_PORT", 465)
+    imap_host = _env("IMAP_HOST", "imap.gmail.com")
+
 
 settings = Settings()
 settings.data_dir.mkdir(parents=True, exist_ok=True)

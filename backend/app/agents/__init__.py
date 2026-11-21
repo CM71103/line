@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from . import browser_agent, comms_agent, document_agent, memory_agent, reminder_agent, research_agent
+from . import browser_agent, comms_agent, document_agent, email_agent, memory_agent, reminder_agent, research_agent
 from .base import Runner
 
 # role -> (runner, description shown to the planner, safe to retry automatically)
@@ -15,9 +15,13 @@ REGISTRY: dict[str, tuple[Runner, str, bool]] = {
                 "navigates, reads and extracts information. Can fill forms; risky clicks need user approval.", False),
     "document": (document_agent.run,
                  "Creates a presentation (.pptx) and written report from other agents' results. Depends on them.", True),
+    "email": (email_agent.run,
+              "Searches and summarises the user's email inbox: who asked what, deadlines, bills, replies needed. Read-only.",
+              True),
     "comms": (comms_agent.run,
-              "Drafts a WhatsApp/SMS/email message in the right language, resolves recipients, gets explicit approval "
-              "and hands it off to the phone. Use for any 'send/share/tell X' request.", False),
+              "Sends a message for the user — EMAIL by default (real send after approval, attachments supported); "
+              "WhatsApp/SMS only if explicitly asked. Resolves recipients and asks the user when ambiguous/missing. "
+              "Use for any 'send/share/mail/tell X' request.", False),
     "reminder": (reminder_agent.run,
                  "Schedules reminders on the user's phone from due dates/times found by other agents.", False),
 }

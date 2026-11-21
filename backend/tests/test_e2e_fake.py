@@ -74,8 +74,9 @@ class FakeProvider:
                                        slides=[document_agent.Slide(title="Blockers", bullets=["ATL-141 NPCI creds"])],
                                        report_markdown="# Atlas\n- ATL-141 blocked\n\n## Sources\n- tracker")
         if n == "Draft":
-            return comms_agent.Draft(recipient_names=["Raj"], channel="whatsapp", language="te-IN",
-                                     message="Raj garu, sprint deck attached.", attach_files=True)
+            return comms_agent.Draft(recipient_names=["Raj", "Ankit"], channel="email", language="en-IN",
+                                     subject="Atlas sprint 14 status", message="Hi both, sprint deck attached.",
+                                     attach_files=True)
         if n == "Synthesis":
             return Synthesis(spoken="రాజ్ కుమార్ కి డెక్ పంపడానికి సిద్ధంగా ఉంది.", details_markdown="done",
                              memory_proposals=[MemoryProposal(content="Raj Kumar is blocked on NPCI sandbox credentials",
@@ -117,7 +118,10 @@ async def _flow():
                 running_roles.discard(run["role"])
         if ev["type"] == "approval.requested":
             a = ev["data"]
-            if a["kind"] == "clarification":
+            if a["kind"] == "clarification" and a["payload"].get("slot") == "email":
+                # placeholder: Ankit has no email on file -> user types it
+                approvals.decide(a["id"], True, payload={"value": "ankit.sharma@example.com"})
+            elif a["kind"] == "clarification":
                 assert {o["label"] for o in a["options"]} >= {"Raj Kumar", "Raj Malhotra"}, a["options"]
                 choice = next(o["id"] for o in a["options"] if o["label"] == "Raj Kumar")
                 approvals.decide(a["id"], True, choice=choice)
@@ -137,8 +141,12 @@ async def _flow():
     assert {"memory", "browser", "research"} & seen_parallel, "independent workers should overlap"
     assert decisions.count("clarification") >= 1 and "approval" in decisions
     assert runs["memory"]["output"]["people"][0]["name"] == "Raj Kumar"
+    # email not configured in tests -> honest hand-off as a mailto draft, never "sent"
     assert runs["comms"]["output"]["status"] == "handed_off"
-    assert runs["comms"]["output"]["handoffs"][0]["link"].startswith("https://wa.me/919000000001")
+    link = runs["comms"]["output"]["handoffs"][0]["link"]
+    assert link.startswith("mailto:raj.kumar@example.com,ankit.sharma@example.com"), link
+    ankit = db.get("entities", "id", "ent_ankit")
+    assert ankit["identifiers"].get("email") == "ankit.sharma@example.com", "typed email should be remembered"
     files = runs["document"]["output"]["files"]
     assert any(f["kind"] == "pptx" for f in files)
     assert Path(next(a["path"] for a in db.query("SELECT * FROM artifacts WHERE kind='pptx'"))).stat().st_size > 10_000
