@@ -19,3 +19,5 @@ pillow>=10.0
 browser-use==1.0.7
 mcp==2.3.0
 livekit-api>=1.0
+numpy>=1.26
+fastembed==0.9.1

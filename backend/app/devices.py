@@ -74,6 +74,9 @@ def queue(instruction: str, device_id: str, *, session_id: str, origin_device: s
             "session_id": session_id, "origin_device": origin_device, "target_device": device_id}
     db.insert("tasks", task)
     db.update("tasks", "id", task["id"], {"result": {"queued_context": context[-4000:]}})
+    from . import knowledge
+    knowledge.add_commitment(instruction, detail=context[-1500:], device=device_id, session_id=session_id,
+                             task_id=task["id"], source=f"asked on {origin_device or 'a device'}")
     bus.publish("task.queued", {"instruction": instruction, "target_device": device_id, "origin_device": origin_device},
                 task_id=task["id"], actor=origin_device or "user")
     if is_online(device_id):
@@ -81,37 +84,64 @@ def queue(instruction: str, device_id: str, *, session_id: str, origin_device: s
     return task
 
 
+WAKE_DEFAULT_S = 90       # if the user says nothing, run the pending work in the normal order after this
+_offering: set[str] = set()
+
+
 def _offer_pending(device_id: str) -> None:
-    """Device just came online with queued work: ask the user once, then run or cancel."""
-    pending = pending_for(device_id)
-    if not pending:
+    """The device just woke up (or work was queued while it's on): greet the user with the pending work, ranked by
+    their personal priorities, and ask if they want to change the order. Silence = do it in the normal order."""
+    from . import knowledge
+    if device_id in _offering or not knowledge.prioritized(device_id):
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    loop.create_task(_ask_and_run(device_id, pending))
+    _offering.add(device_id)
+    loop.create_task(_welcome_back(device_id))
 
 
-async def _ask_and_run(device_id: str, pending: list[dict]) -> None:
-    from .supervisor import supervisor
-    titles = [t["instruction"] for t in pending]
-    first = pending[0]
+async def _welcome_back(device_id: str) -> None:
+    from . import knowledge, router, sessions
     try:
-        decision = await approvals.request(
-            task_id=first["id"], agent_id=None, kind="approval", action_type="device.run_pending", risk="medium",
-            title=f"{len(pending)} task(s) waiting for your {device_id} — run them now?",
-            target=device_id, payload={"tasks": titles, "message": "\n".join(f"• {t}" for t in titles)},
-            timeout=6 * 3600)
-    except approvals.ApprovalRejected:
-        return
-    for t in pending:
-        if decision.get("approved"):
-            db.update("tasks", "id", t["id"], {"status": "CANCELLED", "error": "Started as a new run on " + device_id})
-            ctx = (t.get("result") or {}).get("queued_context", "")
-            instr = t["instruction"] + (f"\n\n(Conversation this was asked in:\n{ctx})" if ctx else "")
-            supervisor.submit(instr, source="queued", session_id=t.get("session_id"), origin_device=t.get("origin_device"),
-                              target_device=device_id)
-        else:
-            db.update("tasks", "id", t["id"], {"status": "CANCELLED", "error": "You declined running it on " + device_id})
-        bus.publish("task.status", {"status": "CANCELLED"}, task_id=t["id"])
+        ranked = knowledge.prioritized(device_id)
+        if not ranked:
+            return
+        anchor = ranked[0].get("task_id") or _anchor_task(device_id, sessions.current_id())
+        lines = [f"{i + 1}. {x['title']}" + (f" ({x['why'][0]})" if x["why"] else "") for i, x in enumerate(ranked[:6])]
+        options = [{"id": "all", "label": "Do all, in this order", "detail": "Recommended for you"}]
+        options += [{"id": x["id"], "label": f"Start with: {x['title'][:60]}", "detail": ", ".join(x["why"][:2])}
+                    for x in ranked[:3]]
+        options.append({"id": "later", "label": "Not now", "detail": "Keep them pending"})
+        title = (f"Welcome back — {len(ranked)} task(s) waiting for your {device_id}. Any priorities? "
+                 f"If you don't choose, I'll start in this order in {WAKE_DEFAULT_S} s.")
+        try:
+            decision = await approvals.request(task_id=anchor, agent_id=None, kind="clarification",
+                                               action_type="device.welcome_back", risk="low", title=title,
+                                               target=device_id, payload={"message": "\n".join(lines), "slot": "priority"},
+                                               options=options, timeout=WAKE_DEFAULT_S)
+            choice = decision.get("choice") if decision.get("approved") else "later"
+        except approvals.ApprovalRejected:      # no answer -> normal order
+            choice = "all"
+            bus.publish("pending.default_order", {"device": device_id, "after_s": WAKE_DEFAULT_S}, actor="router")
+        if choice == "later":
+            return
+        if choice and choice != "all":            # user moved one task to the front
+            first = next((x for x in ranked if x["id"] == choice), None)
+            if first:
+                knowledge.log_choice(first["id"], [x["id"] for x in ranked if x["id"] != first["id"]])
+                knowledge.set_commitment(first["id"], importance=5)
+        router.run_pending(device_id)
+    finally:
+        _offering.discard(device_id)
+
+
+def _anchor_task(device_id: str, session_id: str) -> str:
+    """Approvals hang off a task; create a small holder task for the welcome-back question."""
+    ts = db.now()
+    t = {"id": db.new_id("task"), "instruction": f"Pending work for {device_id}", "language": "en-IN", "source": "system",
+         "status": "COMPLETED", "plan": None, "result": None, "error": None, "created_at": ts, "updated_at": ts,
+         "session_id": session_id, "origin_device": None, "target_device": device_id}
+    db.insert("tasks", t)
+    return t["id"]

@@ -1,7 +1,7 @@
 """The Line: Unequal as a thin floating bar at the top of the screen, over every app and the desktop.
 
-Drag it sideways, click for the drop-down (updates, approvals), double-click to open the full app,
-Ctrl+Space anywhere to start/stop a live voice call. Uses Windows' built-in Edge WebView2 (via pywebview) —
+Drag it to move, use the keyboard button to type, or press Ctrl+Space to mute and unmute.
+Uses Windows' built-in Edge WebView2 (via pywebview) —
 no Electron.
 
 Run:  desktop/.venv/Scripts/python desktop/the_line.py      (backend must be running on :8080)
@@ -10,14 +10,19 @@ Run:  desktop/.venv/Scripts/python desktop/the_line.py      (backend must be run
 from __future__ import annotations
 
 import os
+import json
 import threading
+import time
+import urllib.request
 import webbrowser
+from urllib.parse import urlsplit
 
 import webview
 
-BACKEND = os.getenv("UNEQUAL_URL", "http://127.0.0.1:8080").rstrip("/")
+BACKEND = os.getenv("UNEQUAL_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')}").rstrip("/")
 TOKEN = os.getenv("APP_TOKEN", "")
-W, PILL_H, GAP, PANEL_H = 440, 46, 8, 330
+HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
+W, PILL_H, GAP, PANEL_H = 440, 46, 8, 46
 H_COLLAPSED, H_OPEN = PILL_H, PILL_H + GAP + PANEL_H
 
 
@@ -37,7 +42,9 @@ def _shape(win: "webview.Window", expanded: bool) -> None:
             top = int((PILL_H + GAP) * s)
             panel = gdi32.CreateRoundRectRgn(0, top, w + 1, top + int(PANEL_H * s) + 1, int(36 * s), int(36 * s))
             gdi32.CombineRgn(pill, pill, panel, 2)  # RGN_OR
-        user32.SetWindowRgn(hwnd, pill, True)
+            gdi32.DeleteObject(panel)
+        if not user32.SetWindowRgn(hwnd, pill, True):
+            gdi32.DeleteObject(pill)
     except Exception as e:
         print("shape:", e)
 
@@ -48,6 +55,7 @@ class LineApi:
         self.screen_w = 1920
         self.screen_h = 1080
         self.open = False
+        self.visible = True
 
     def move_by(self, dx: float, dy: float = 0) -> None:
         """Free drag anywhere on screen, kept fully visible."""
@@ -67,52 +75,93 @@ class LineApi:
             self.win.resize(W, H_OPEN if on else H_COLLAPSED)
             _shape(self.win, on)
 
-    def open_app(self) -> None:
-        webbrowser.open(f"{BACKEND}/app" + (f"?token={TOKEN}" if TOKEN else ""))
+    def open_link(self, url: str) -> bool:
+        link = urlsplit(url)
+        if link.scheme not in {"http", "https"} or not link.hostname or link.username or link.password:
+            return False
+        return webbrowser.open(url, new=2)
+
+    def _sync_visibility(self, visible: bool) -> None:
+        if not self.win or self.visible == visible:
+            return
+        if visible:
+            self.win.show()
+            _shape(self.win, self.open)
+            self.win.run_js("void window.resumeLine?.()")
+        else:
+            self.win.run_js("void window.pauseLine?.()")
+            self.win.hide()
+        self.visible = visible
+
+
+def _follow_visibility(api: LineApi) -> None:
+    while True:
+        try:
+            request = urllib.request.Request(f"{BACKEND}/api/v1/line/heartbeat", method="POST", headers=HEADERS)
+            with urllib.request.urlopen(request, timeout=3) as response:
+                visible = json.load(response)["visible"]
+            api._sync_visibility(visible)
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(1)
 
 
 def _presence() -> None:
     """Tell Unequal the laptop is online (queued tasks for it get offered the moment this starts)."""
-    import json
     import platform
-    import time
-    import urllib.request
     body = json.dumps({"device": "desktop", "name": platform.node() or "Laptop"}).encode()
     while True:
         try:
             req = urllib.request.Request(f"{BACKEND}/api/v1/devices/hello", data=body, method="POST",
-                                         headers={"content-type": "application/json", **({"X-Equal-Token": TOKEN} if TOKEN else {})})
+                                         headers={"content-type": "application/json", **HEADERS})
             urllib.request.urlopen(req, timeout=5).read()
         except Exception:
             pass
         time.sleep(20)
 
 
-def _hotkey(win: webview.Window) -> None:
+def _hotkey(api: LineApi) -> None:
     try:
         import keyboard
-        keyboard.add_hotkey("ctrl+space", lambda: win.evaluate_js("toggleCall()"))
+        def toggle() -> None:
+            if api.win and api.visible:
+                api.win.run_js("void window.toggleCall?.()")
+        keyboard.add_hotkey("ctrl+space", toggle)
     except Exception as e:  # global hotkeys may need extra rights on some systems; the mic button still works
         print("Ctrl+Space unavailable:", e)
 
 
+def _single_instance() -> bool:
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    handle = kernel.CreateMutexW(None, False, "Local\\UnequalTheLine")
+    return bool(handle) and ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
 def main() -> None:
+    if not _single_instance():
+        return
     api = LineApi()
     try:
         api.screen_w, api.screen_h = webview.screens[0].width, webview.screens[0].height
     except Exception:
         pass
     url = f"{BACKEND}/overlay" + (f"?token={TOKEN}" if TOKEN else "")
-    win = webview.create_window("Unequal", url, js_api=api, width=W, height=H_COLLAPSED,
+    win = webview.create_window("Unequal", url, width=W, height=H_COLLAPSED,
                                 x=(api.screen_w - W) // 2, y=4, frameless=True, on_top=True, transparent=True,
-                                easy_drag=False, resizable=False, shadow=False, focus=False)
+                                easy_drag=False, resizable=False, shadow=False, focus=True, min_size=(W, H_COLLAPSED))
     api.win = win
-    win.events.shown += lambda: _shape(win, False)
+    win.expose(api.move_by, api.expand, api.open_link)
+    win.events.shown += lambda: _shape(win, api.open)
 
     def started() -> None:
         _shape(win, False)
-        threading.Thread(target=_hotkey, args=(win,), daemon=True).start()
+        threading.Thread(target=_hotkey, args=(api,), daemon=True).start()
         threading.Thread(target=_presence, daemon=True).start()
+        threading.Thread(target=_follow_visibility, args=(api,), daemon=True).start()
 
     webview.start(started, gui="edgechromium")
 

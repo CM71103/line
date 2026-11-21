@@ -38,6 +38,9 @@ async def ask(question: str, language: str = "en-IN") -> dict:
     understood = indic_itn.annotate(question)["entities"]
     facts, recall_ms = memory.search(question, limit=6, include_sensitive=True, with_timing=True)
     relevant = [f for f in facts if f["score"] >= MIN_SCORE]
+    if not relevant:
+        from . import mem0_bridge
+        relevant = await mem0_bridge.recall(question)
     base = {"question": question, "people": people, "understood": understood, "recall_ms": recall_ms,
             "profile": db.get_profile()}
 

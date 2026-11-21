@@ -97,7 +97,7 @@ class Supervisor:
     # ---- public API ------------------------------------------------------------
     def submit(self, instruction: str, *, source: str = "text", language: str | None = None,
                attachments: list[dict] | None = None, plan: "Plan | None" = None, session_id: str | None = None,
-               origin_device: str | None = None, target_device: str | None = None) -> dict:
+               origin_device: str | None = None, target_device: str | None = None, record_reply: bool = False) -> dict:
         """Start a task. Pass `plan` to skip LLM planning (voice fast paths: one known agent, no waiting)."""
         from . import devices, sessions
         ts = db.now()
@@ -107,7 +107,9 @@ class Supervisor:
                 "origin_device": origin_device or devices.active() or None, "target_device": target_device}
         db.insert("tasks", task)
         bus.publish("task.created", {"instruction": task["instruction"], "source": source}, task_id=task["id"])
-        self._tasks[task["id"]] = asyncio.create_task(self._run(task, attachments or [], plan))
+        if source == "background":
+            self._publish_task_status(task)
+        self._tasks[task["id"]] = asyncio.create_task(self._run(task, attachments or [], plan, record_reply))
         return task
 
     def cancel(self, task_id: str) -> bool:
@@ -119,8 +121,10 @@ class Supervisor:
         return False
 
     async def shutdown(self) -> None:
-        for t in list(self._tasks.values()):
-            t.cancel()
+        tasks = list(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     # ---- lifecycle ---------------------------------------------------------------
     def _set_task(self, task: dict, **values) -> None:
@@ -128,11 +132,27 @@ class Supervisor:
         task.update(values)
         db.update("tasks", "id", task["id"], values)
         if "status" in values:
-            bus.publish("task.status", {"status": values["status"]}, task_id=task["id"])
+            self._publish_task_status(task)
+            if values["status"] in ("COMPLETED", "FAILED", "CANCELLED"):   # close or reopen the linked commitment
+                try:
+                    from . import knowledge
+                    for c in db.query("SELECT id FROM commitments WHERE task_id = ? AND status = 'running'", [task["id"]]):
+                        knowledge.set_commitment(c["id"], status="done" if values["status"] == "COMPLETED" else "open")
+                except Exception:
+                    pass
 
-    async def _run(self, task: dict, attachments: list[dict], plan: "Plan | None" = None) -> None:
+    def _publish_task_status(self, task: dict) -> None:
+        data = {"status": task["status"]}
+        if task["source"] == "background":
+            result = task.get("result") or {}
+            data.update(source=task["source"], origin_device=task["origin_device"], instruction=task["instruction"],
+                        spoken=result.get("spoken"), error=task.get("error"))
+        bus.publish("task.status", data, task_id=task["id"])
+
+    async def _run(self, task: dict, attachments: list[dict], plan: "Plan | None" = None,
+                   record_reply: bool = False) -> None:
         try:
-            await asyncio.wait_for(self._execute(task, attachments, plan), timeout=settings.task_timeout_s)
+            await asyncio.wait_for(self._execute(task, attachments, plan, record_reply), timeout=settings.task_timeout_s)
         except asyncio.CancelledError:
             self._cancel_runs(task["id"])
             self._set_task(task, status="CANCELLED", error="Cancelled by user")
@@ -151,7 +171,8 @@ class Supervisor:
                 db.update("agent_runs", "id", r["id"], {"status": "CANCELLED", "finished_at": db.now()})
                 bus.publish("agent.status", {"status": "CANCELLED"}, task_id=task_id, agent_id=r["id"])
 
-    async def _execute(self, task: dict, attachments: list[dict], given_plan: "Plan | None" = None) -> None:
+    async def _execute(self, task: dict, attachments: list[dict], given_plan: "Plan | None" = None,
+                       record_reply: bool = False) -> None:
         self._set_task(task, status="PLANNING")
         snapshot = memory.context_snapshot(task["instruction"])
         bus.publish("context.retrieved", {"people": len(snapshot["people"]),
@@ -165,6 +186,8 @@ class Supervisor:
             answer = plan.direct_answer or "I'm not sure what to do with that — could you rephrase?"
             self._set_task(task, status="COMPLETED", result={"spoken": answer, "details_markdown": answer,
                                                              "follow_ups": [], "agents": [], "artifacts": []})
+            if record_reply:
+                self._record_reply(task, answer)
             bus.publish("task.completed", task["result"], task_id=task["id"])
             return
 
@@ -178,28 +201,27 @@ class Supervisor:
         status = "COMPLETED" if len(failed) < len(runs) else "FAILED"
         self._set_task(task, status=status, result=result,
                        error=None if status == "COMPLETED" else "All workers failed")
+        if (record_reply or task["source"] != "voice") and result.get("spoken"):
+            self._record_reply(task, result["spoken"])
         bus.publish("task.completed", result, task_id=task["id"])
-        if task.get("source") not in ("voice",) and result.get("spoken"):
-            from . import sessions
-            sessions.add_turn("assistant", result["spoken"], task.get("origin_device") or "", {"task_id": task["id"]})
+
+    def _record_reply(self, task: dict, text: str) -> None:
+        from . import sessions
+        sessions.add_turn("assistant", text, task.get("origin_device") or "", {"task_id": task["id"]},
+                          session_id=task["session_id"])
 
     # ---- planning ----------------------------------------------------------------
     async def _plan(self, task: dict, snapshot: dict, attachments: list[dict]) -> Plan:
         roles = "\n".join(f"- {name}: {desc}" for name, (_, desc, _) in REGISTRY.items())
-        recent = db.query("SELECT instruction, result FROM tasks WHERE id != ? AND status = 'COMPLETED' "
-                          "ORDER BY created_at DESC LIMIT 3", [task["id"]])
-        history = "\n".join(f"- User: {t['instruction']}\n  You: {(t['result'] or {}).get('spoken', '')}" for t in reversed(recent))
         shared = "\n".join(f"<shared_content kind=\"{a.get('kind')}\">\n{a.get('text', '')[:3000]}\n</shared_content>"
                            for a in attachments)
-        from . import devices, sessions
-        dev = devices.status()
-        dev_line = ", ".join(f"{k}: {'online' if v['online'] else 'OFFLINE'}" for k, v in dev.items()) or "no devices registered"
-        convo = sessions.transcript_text(task.get("session_id"), 20)
-        user = (f"USER REQUEST ({task['source']}, from {task.get('origin_device') or 'unknown device'}): {task['instruction']}\n\n"
-                f"{shared}\n\nDEVICES: {dev_line}. The user is currently on: {devices.active() or 'unknown'}.\n"
+        from . import context
+        layers = context.build(task, snapshot)
+        task["_layers"] = layers           # workers get a scoped slice of the same context
+        user = (f"{context.render(layers)}\n\n"
                 f"Use `phone` steps for things on the phone and `browser` steps for the laptop/web; they can work together.\n\n"
-                f"PERSONAL CONTEXT:\n{_json(snapshot)}\n\nTHIS SESSION'S CONVERSATION:\n{convo or '(none)'}\n\n"
-                f"RECENT TASKS:\n{history or '(none)'}")
+                f"{shared}\n\nUSER REQUEST ({task['source']}, from {task.get('origin_device') or 'unknown device'}): "
+                f"{task['instruction']}")
         try:
             plan = await llm.json(PLANNER_SYSTEM.format(roles=roles), user, Plan, tier="smart", max_tokens=3000)
         except LLMUnavailable as e:
@@ -312,8 +334,16 @@ class Supervisor:
         agents = [{"agent_id": runs[sid]["id"], "role": r["role"], "title": r["title"], "status": r["status"],
                    "summary": (r["output"] or {}).get("summary") if r["output"] else r["error"]}
                   for sid, r in results.items()]
+        if task["source"] == "background" and len(agents) == 1 and agents[0]["role"] == "email":
+            summary = agents[0]["summary"] or "The email agent returned no summary."
+            return {"spoken": summary, "details_markdown": summary, "follow_ups": [], "agents": agents,
+                    "artifacts": [], "provider": llm.last_provider}
+        system = SYNTH_SYSTEM.format(lang=plan.language)
+        if task["source"] == "voice":
+            from .persona import SPOKEN_STYLE
+            system += "\nApply this to the spoken reply only: " + SPOKEN_STYLE
         try:
-            syn = await llm.json(SYNTH_SYSTEM.format(lang=plan.language),
+            syn = await llm.json(system,
                                  f"User request: {task['instruction']}\nIntent: {plan.intent_english}\n\n"
                                  f"WORKER RESULTS:\n{digest}\n\nFILES: {[a['name'] for a in artifacts]}",
                                  Synthesis, tier="smart", max_tokens=3000)

@@ -100,10 +100,68 @@ def do_on_device(device: str, instruction: str) -> str:
 
 @tool
 def pending_tasks() -> str:
-    """Tasks waiting for an offline device, and anything waiting for the user's approval."""
-    waiting = db.query("SELECT id, instruction, target_device, created_at FROM tasks WHERE status = 'WAITING_DEVICE'")
+    """Everything still to do, MOST IMPORTANT FIRST (ranked by this user's own priorities, with reasons), plus
+    anything waiting for the user's approval. Read the order and reasons out when asked 'what's pending'."""
+    from . import knowledge
+    ranked = [{"id": x["id"], "title": x["title"], "device": x.get("device"), "why": x["why"], "score": x["score"]}
+              for x in knowledge.prioritized(None)[:10]]
     asks = db.query("SELECT id, title, kind FROM approvals WHERE status = 'pending' ORDER BY created_at")
-    return _j({"queued_for_devices": waiting, "waiting_for_your_ok": asks})
+    return _j({"pending_ranked": ranked, "waiting_for_your_ok": asks})
+
+
+@tool
+def do_pending_tasks(device: str = "", first: str = "") -> str:
+    """'Do all my pending tasks': starts them in the user's priority order on this device (max 3 agents at a time).
+    If the user names one to do first, pass part of its title as `first` and it jumps the queue (and Unequal learns
+    that preference)."""
+    from . import knowledge, router
+    dev = device or devices.active() or "desktop"
+    dev = "desktop" if dev.lower() in ("pc", "laptop", "computer", "mac") else dev
+    if first:
+        ranked = knowledge.prioritized(dev)
+        hit = next((x for x in ranked if first.lower() in x["title"].lower()), None)
+        if hit:
+            knowledge.log_choice(hit["id"], [x["id"] for x in ranked if x["id"] != hit["id"]])
+            knowledge.set_commitment(hit["id"], importance=5)
+    return _j({"reply": router.run_pending(dev)})
+
+
+@tool
+def add_todo(title: str, device: str = "", importance: int = 3, for_person: str = "") -> str:
+    """Add something the user has to do (a commitment) — 'remind me to', 'I need to', 'I promised X I'd…'.
+    importance 1-5; device 'desktop'/'phone' if it must happen there."""
+    from . import knowledge
+    c = knowledge.add_commitment(title, device=device or None, importance=importance, person=for_person or None,
+                                 session_id=sessions.current_id(), source="voice")
+    return _j({"id": c["id"], "status": "added"})
+
+
+@tool
+def about_me() -> str:
+    """What Unequal knows about the user: identity, priorities, routines, preferences, communication style."""
+    from . import knowledge
+    return _j({"user_model": knowledge.user_model()})
+
+
+@tool
+def update_about_me(field: str, value: str) -> str:
+    """Change what Unequal knows about the user when they say so ('I prefer Telugu', 'family comes first',
+    'I wake up at 6'). field is one of: language, communication_style, routine, constraint, priority:<category>
+    (value 1-5, categories: work, family, health, money, personal)."""
+    from . import knowledge
+    f = field.strip().lower()
+    if f.startswith("priority:"):
+        patch = {"priorities": {f.split(":", 1)[1]: max(1, min(5, int(value)))}}
+    elif f in ("routine", "routines"):
+        patch = {"routines": [value]}
+    elif f in ("constraint", "constraints"):
+        patch = {"constraints": [value]}
+    elif f == "language":
+        patch = {"preferences": {"reply_language": value}}
+    else:
+        patch = {f: value}
+    knowledge.update_user_model(patch, source="user (voice)")
+    return _j({"updated": patch})
 
 
 @tool
@@ -142,8 +200,7 @@ def send_link_to_laptop(url: str) -> str:
     """Open a link on the laptop (e.g. something found on the phone)."""
     if devices.status() and not devices.is_online("desktop"):
         return do_on_device(device="desktop", instruction=f"Open {url}")
-    webbrowser.open(url)
-    return "Opened on the laptop."
+    return "Opened on the laptop." if webbrowser.open(url) else "Couldn't open the link on your laptop."
 
 
 # ---- phone -----------------------------------------------------------------------------------------

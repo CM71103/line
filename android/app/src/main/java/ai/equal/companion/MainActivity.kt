@@ -2,6 +2,7 @@ package ai.equal.companion
 
 import ai.equal.companion.context.ContextSync
 import ai.equal.companion.device.PhoneHands
+import ai.equal.companion.device.TaskNotifications
 import ai.equal.companion.ui.SettingsScreen
 import ai.equal.companion.ui.UnequalTheme
 import ai.equal.companion.voice.Recorder
@@ -43,10 +44,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
@@ -63,12 +66,27 @@ class MainActivity : ComponentActivity() {
     private var recorder: Recorder? = null
     private var levelJob: Job? = null
     private var pendingTaskId: String? = null
+    private var webReady = false
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) startListening() else js("window.__native.transcript({error:'Microphone permission is needed'})")
     }
     private val contextPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         syncNow()
+    }
+    private val memoryExport = registerForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val saved = runCatching {
+                    val bytes = vm.api.download("/api/v1/knowledge/export.md")
+                    withContext(Dispatchers.IO) {
+                        val output = checkNotNull(contentResolver.openOutputStream(uri))
+                        output.use { it.write(bytes) }
+                    }
+                }
+                vm.toast(if (saved.isSuccess) "Memory exported" else "Couldn’t export your memory")
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,6 +98,7 @@ class MainActivity : ComponentActivity() {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         askContextPermissions()
+        handleTaskNotification(intent)
         handleShare(intent)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -133,13 +152,14 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                pendingTaskId?.let { id -> js("window.__native.openTask('$id')"); pendingTaskId = null }
+                webReady = true
+                openPendingTask()
             }
         }
         loadUrl(appUrl())
     }
 
-    private fun reload() { web?.loadUrl(appUrl()) }
+    private fun reload() { webReady = false; web?.loadUrl(appUrl()) }
 
     private fun js(code: String) { runOnUiThread { web?.evaluateJavascript(code, null) } }
 
@@ -212,6 +232,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun openNotificationAccess() = startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         @JavascriptInterface fun syncNow() = runOnUiThread { askContextPermissions(); this@MainActivity.syncNow() }
         @JavascriptInterface fun openSettings() = runOnUiThread { showSettings = true }
+        @JavascriptInterface fun exportMemory() = runOnUiThread { memoryExport.launch("MEMORY.md") }
         @JavascriptInterface fun status(): String = JSONObject()
             .put("hands", PhoneHands.isOn)
             .put("notifications", NotificationManagerCompat.getEnabledListenerPackages(this@MainActivity).contains(packageName))
@@ -221,7 +242,21 @@ class MainActivity : ComponentActivity() {
     // ---- share sheet: anything shared becomes context, and agents act on it ----------------------------
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleTaskNotification(intent)
         handleShare(intent)
+    }
+
+    private fun handleTaskNotification(intent: Intent?) {
+        if (intent?.action != TaskNotifications.OPEN_TASK) return
+        pendingTaskId = intent.getStringExtra(TaskNotifications.TASK_ID)
+        openPendingTask()
+    }
+
+    private fun openPendingTask() {
+        if (!webReady) return
+        val id = pendingTaskId ?: return
+        pendingTaskId = null
+        js("window.__native.openTask(${JSONObject.quote(id)})")
     }
 
     private fun handleShare(intent: Intent?) {
@@ -234,7 +269,7 @@ class MainActivity : ComponentActivity() {
         if (text.isBlank() && img == null) return
         vm.share(text, img, if (img != null) "image/jpeg" else null, runTask = true, instruction = null) { id ->
             pendingTaskId = id
-            js("window.__native.openTask('$id')")
+            openPendingTask()
         }
     }
 

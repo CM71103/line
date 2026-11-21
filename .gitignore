@@ -17,3 +17,4 @@ tools/livekit/*.zip
 .venv-voice/
 desktop/.venv/
 tools/aws/
+deploy/stack.env

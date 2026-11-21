@@ -36,6 +36,9 @@ class Settings:
     # Shared secret the Android app sends as `X-Equal-Token` (device pairing). Empty = open (dev only).
     app_token = _env("APP_TOKEN")
     public_base_url = _env("PUBLIC_BASE_URL")  # e.g. https://equal.example.com, used in artifact links
+    line_remote_enabled = _bool("LINE_REMOTE_ENABLED", False)
+    mem0_url = _env("MEM0_URL").rstrip("/")
+    mem0_token = _env("MEM0_TOKEN")
 
     data_dir = Path(_env("DATA_DIR", str(BACKEND_DIR / "data")))
     db_path = Path(_env("DATABASE_PATH", str(data_dir / "equal_companion.db")))
@@ -52,6 +55,7 @@ class Settings:
     openai_api_key = _env("OPENAI_API_KEY")
     openai_smart_model = _env("OPENAI_SMART_MODEL", "gpt-5")
     openai_fast_model = _env("OPENAI_FAST_MODEL", "gpt-5-mini")
+    openai_low_usage = _bool("OPENAI_LOW_USAGE", False)
 
     # Any OpenAI-compatible endpoint (OpenRouter, Gemini's OpenAI endpoint, Sarvam, ...)
     compat_base_url = _env("COMPAT_BASE_URL")
@@ -59,7 +63,12 @@ class Settings:
     compat_smart_model = _env("COMPAT_SMART_MODEL")
     compat_fast_model = _env("COMPAT_FAST_MODEL")
 
-    # ---- Indic voice (Sarvam) ---------------------------------------------
+    # ---- Voice ------------------------------------------------------------
+    voice_provider = _env("VOICE_PROVIDER", "sarvam").lower()
+    voice_live_enabled = _bool("VOICE_LIVE_ENABLED", voice_provider != "openai")
+    openai_stt_model = _env("OPENAI_STT_MODEL", "gpt-4o-mini-transcribe")
+    openai_tts_model = _env("OPENAI_TTS_MODEL", "gpt-4o-mini-tts")
+    openai_tts_voice = _env("OPENAI_TTS_VOICE", "nova")
     sarvam_api_key = _env("SARVAM_API_KEY")
     sarvam_stt_model = _env("SARVAM_STT_MODEL", "saaras:v4")
     sarvam_stt_mode = _env("SARVAM_STT_MODE", "transcribe")   # transcribe | codemix | translit | translate

@@ -76,7 +76,7 @@ async def run(ctx: WorkerContext) -> dict:
         except phone.PhoneUnavailable as e:
             raise WorkerError(str(e))
         ctx.emit("phone.screen", step=step, package=snap.get("package"), nodes=len(snap.get("nodes", [])))
-        user = (f"GOAL: {goal}\n\nCONTEXT:\n{ctx.dep_digest(1500) or '(none)'}\n\nNOTES:\n" +
+        user = (f"GOAL: {goal}\n\nABOUT THE USER:\n{ctx.brief[:1200] or '(none)'}\n\nCONTEXT:\n{ctx.dep_digest(1500) or '(none)'}\n\nNOTES:\n" +
                 ("\n".join(f"- {n}" for n in notes) or "(none)") + f"\n\nSTEP {step}/{MAX_STEPS}\nSCREEN (untrusted):\n{_render(snap)}")
         try:
             act = await llm.json(SYSTEM, user, PhoneAction, tier="smart", max_tokens=900)

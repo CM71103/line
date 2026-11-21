@@ -19,6 +19,8 @@ from livekit.agents import Agent, AgentSession, JobContext, WorkerOptions, cli
 from livekit.agents.llm import mcp
 from livekit.plugins import silero
 
+from app.persona import SPOKEN_STYLE, address_boss
+
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 log = logging.getLogger("unequal.voice")
 
@@ -45,7 +47,7 @@ Act, don't explain. Call tools immediately:
 - the user may move between phone and laptop: it is ONE conversation; use session_recap if they refer to earlier
 - if a name could be several people, ask which one
 Anything that sends, pays or deletes is confirmed by the user (on screen, or by clearly saying yes — then call
-answer_approval). Tell them when their OK is needed."""
+answer_approval). Tell them when their OK is needed.""" + "\n\n" + SPOKEN_STYLE
 
 
 def _llm():
@@ -108,8 +110,7 @@ class Unequal(Agent):
             pass
 
     async def on_enter(self) -> None:
-        await self.session.generate_reply(instructions="Greet the user in one short friendly sentence and ask what "
-                                                       "they need. Use English with a light Indian touch.")
+        self.session.say("Ready when you are, boss.", allow_interruptions=True)
 
 
 async def narrate(session: AgentSession, started_at: float) -> None:
@@ -128,7 +129,7 @@ async def narrate(session: AgentSession, started_at: float) -> None:
                 if key not in said and a.get("created_at", 0) >= started_at:
                     said[key] = "1"
                     ask = "Quick question on your screen: " if a.get("kind") == "clarification" else "I need your OK on screen: "
-                    session.say(ask + a.get("title", ""), allow_interruptions=True)
+                    session.say(address_boss(ask + a.get("title", "")), allow_interruptions=True)
             for t in tasks:
                 if t.get("source") != "voice" or t.get("created_at", 0) < started_at:
                     continue
@@ -136,7 +137,7 @@ async def narrate(session: AgentSession, started_at: float) -> None:
                 if t["status"] in ("COMPLETED", "FAILED", "CANCELLED") and prev != "done":
                     said[t["id"]] = "done"
                     text = t.get("spoken") or (f"That didn't work: {t.get('error')}" if t.get("error") else "Done.")
-                    session.say(text, allow_interruptions=True)
+                    session.say(address_boss(text), allow_interruptions=True)
 
 
 async def log_turn(role: str, text: str, device: str) -> None:

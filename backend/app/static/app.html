@@ -86,7 +86,19 @@ h1 { font-family: var(--serif); font-size: 38px; letter-spacing: -.015em; margin
 .result .files a:hover { border-color: var(--ink); }
 .empty { text-align: center; padding: 30px 16px; color: var(--muted); font-size: 14px; }
 /* lists */
-.grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; }
+.knowledge-card { margin-bottom: 14px; }
+.knowledge-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.knowledge-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.knowledge-copy { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.knowledge-copy .small { margin-top: 4px; }
+.knowledge-rows { margin: 8px 0 0; padding: 0; list-style: none; }
+.knowledge-rows dd { margin: 0; }
+.knowledge-rows dt { min-width: 100px; }
+#lineToggle { grid-column: 1 / -1; justify-self: start; margin-bottom: -14px; display: flex; align-items: center; gap: 8px; background: var(--surface); }
+#lineToggle[hidden] { display: none; }
+#lineToggle::before { content: ""; width: 22px; height: 1px; border-radius: 100%; background: currentColor; }
+#lineToggle[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 .row { display: flex; gap: 12px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .row:last-child { border-bottom: 0; }
 .when { min-width: 74px; font-size: 12px; font-weight: 600; color: var(--ink); padding-top: 2px; }
@@ -165,6 +177,7 @@ textarea.field { min-height: 120px; resize: vertical; }
     <div class="demo" id="demoTag">Demo data</div>
     <!-- TALK -->
     <section class="view on talk" id="v-talk" style="display:grid">
+      <button class="chip" id="lineToggle" type="button" aria-pressed="false" title="Show The Line on the desktop" hidden>The Line</button>
       <div class="stage">
         <canvas id="orb" width="900" height="300" aria-label="Unequal — tap to talk"></canvas>
         <div class="state" id="state">Tap the line to talk</div>
@@ -178,6 +191,10 @@ textarea.field { min-height: 120px; resize: vertical; }
     <!-- TODAY -->
     <section class="view" id="v-today">
       <h1>Today</h1><p class="sub">What needs you — from your SMS, calendar, calls and mail.</p>
+      <div class="card knowledge-card" aria-labelledby="pendingTitle">
+        <div class="knowledge-head"><h2 id="pendingTitle">Pending work</h2></div>
+        <ol class="knowledge-rows" id="pendingWork"><li class="empty">Loading pending work…</li></ol>
+      </div>
       <div class="grid2">
         <div class="card"><h3 class="tiny muted" style="margin:0 0 4px;letter-spacing:.06em;text-transform:uppercase">Coming up</h3><div id="due"></div></div>
         <div><div class="card" style="margin-bottom:14px"><h3 class="tiny muted" style="margin:0 0 4px;letter-spacing:.06em;text-transform:uppercase">Should I remember?</h3><div id="props"></div></div>
@@ -197,6 +214,13 @@ textarea.field { min-height: 120px; resize: vertical; }
             <button class="chip" onclick="UnequalNative.openSettings()">Server</button>
           </div>
         </div>
+      </div>
+      <div class="card knowledge-card" aria-labelledby="profileTitle">
+        <div class="knowledge-head">
+          <h2 id="profileTitle">Your profile</h2>
+          <button class="chip" id="exportMemory" type="button" disabled>Export memory</button>
+        </div>
+        <dl class="knowledge-rows" id="userModel"><dd class="empty">Loading your profile…</dd></dl>
       </div>
       <form class="ask" id="askForm"><input id="askQ" placeholder="Ask your memory — “Rent entha Raj uncle ki?”" autocomplete="off"><button class="btn">Ask</button></form>
       <div id="askOut"></div>
@@ -333,7 +357,9 @@ window.__native = {
   },
 };
 let nativeCall = false;
+let liveVoice = true;
 async function startListening() {
+  audioCtx().resume().catch(() => {});
   if (NATIVE && !DEMO) { NATIVE.startListening(); $("#mic").classList.add("rec"); setMood("listening", "Listening… tap to stop"); return; }
   if (DEMO) { setMood("listening", "Listening…"); fakeLevel(1800); setTimeout(() => runPrompt("Check the Atlas tracker and email Priya garu a status deck", "voice"), 1900); return; }
   try {
@@ -399,25 +425,58 @@ const ICON = {
 const ROLE = { memory: "Memory", research: "Research", browser: "Computer", document: "Document", comms: "Messaging", email: "Inbox", reminder: "Reminder" };
 async function runPrompt(text, source = "text", language) {
   if (!text.trim()) return;
+  if (lineInput) { toast("Use The Line to type or talk."); return; }
+  submittingTask = true;
   $("#said").textContent = ""; setMood("thinking", "On it…");
   try {
     const t = await api("/api/v1/tasks", { method: "POST", body: JSON.stringify({ instruction: text, source, language }) });
-    currentTask = t.id; mine.add(t.id); renderLive(); pollTask(t.id);
+    currentTask = t.id;
+    if (liveVoice || source === "voice") mine.add(t.id);
+    renderLive(); pollTask(t.id);
   } catch (e) { setMood("idle", "Couldn't reach your agents — " + e.message); }
+  finally { submittingTask = false; }
 }
 const frames = {};
+const activeTaskStatuses = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
+let submittingTask = false, taskPollTimer;
+
+async function syncSharedTask() {
+  if (DEMO || submittingTask) return;
+  try {
+    const tasks = await api("/api/v1/tasks?limit=4&current_session=true");
+    if (submittingTask || !Array.isArray(tasks)) return;
+    const shared = tasks.find((task) => activeTaskStatuses.has(task.status)) || tasks[0];
+    if (shared && shared.id !== currentTask) {
+      currentTask = shared.id;
+      $("#said").textContent = "";
+      if (activeTaskStatuses.has(shared.status) && !$("#mic").classList.contains("rec")) setMood("thinking", "Working…");
+      await pollTask(shared.id);
+    }
+  } catch (e) {}
+}
+
 async function pollTask(id) {
+  if (id !== currentTask) return;
+  clearTimeout(taskPollTimer);
   let t;
   try { t = await api("/api/v1/tasks/" + id); } catch (e) { return; }
+  if (id !== currentTask) return;
   renderLive(t);
-  const active = ["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"].includes(t.status);
+  const active = activeTaskStatuses.has(t.status);
   if (!active && lastStatus[id] !== t.status) {
     lastStatus[id] = t.status;
-    if (t.result && t.result.spoken) { $("#said").textContent = t.result.spoken; if (mine.has(id)) speak(t.result.spoken, t.language); }
+    if (t.result && t.result.spoken) {
+      $("#said").textContent = t.result.spoken;
+      if (mine.has(id) && t.source !== "background") speak(t.result.spoken, t.language);
+      else if (!$("#mic").classList.contains("rec")) setMood("done", "Done");
+    }
     else if (t.error) setMood("idle", t.error);
     refreshAll();
   }
-  if (active) setTimeout(() => pollTask(id), DEMO ? 500 : 900);
+  if (active) {
+    clearTimeout(taskPollTimer);
+    taskPollTimer = setTimeout(() => pollTask(id), DEMO ? 500 : 900);
+  }
 }
 function renderLive(t) {
   const el = $("#live");
@@ -491,6 +550,70 @@ async function refreshToday() {
     <div class="tiny muted" style="margin-top:4px">${esc((m.meta || {}).quarantine_reason || "quarantined")}</div></div></div>`).join("") || `<div class="empty">No threats caught.</div>`;
 }
 async function decideMem(id, yes) { try { await api(`/api/v1/memory/${id}/${yes ? "confirm" : "reject"}`, { method: "POST" }); } catch (e) {} refreshToday(); }
+async function refreshPendingWork() {
+  const list = $("#pendingWork");
+  try {
+    const { pending = [] } = await api("/api/v1/knowledge/pending");
+    list.innerHTML = pending.map((item) => {
+      const device = item.device === "phone" ? "Phone" : item.device === "desktop" ? "Laptop" : item.device;
+      const summary = [device, ...(item.why || [])].filter(Boolean).join(" · ");
+      return `<li class="row"><div class="knowledge-copy">${esc(item.title)}${summary ? `<div class="small muted">${esc(summary)}</div>` : ""}</div></li>`;
+    }).join("") || '<li class="empty">No pending work.</li>';
+  } catch (e) {
+    list.innerHTML = '<li class="empty">Couldn’t load pending work.</li>';
+  }
+}
+
+const profileLabel = (key) => key.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
+async function refreshUserModel() {
+  const container = $("#userModel");
+  const exportButton = $("#exportMemory");
+  try {
+    const { model = {} } = await api("/api/v1/knowledge/user-model");
+    const { identity = {}, priorities = {}, preferences = {} } = model;
+    const rows = [
+      ...Object.entries(identity).map(([key, value]) => [profileLabel(key), value]),
+      ["Priorities", Object.entries(priorities).map(([key, value]) => `${profileLabel(key)} ${value}/5`)],
+      ["Routines", model.routines],
+      ["Communication style", model.communication_style],
+      ["Preferences", Object.entries(preferences).map(([key, value]) =>
+        `${profileLabel(key)} — ${typeof value === "boolean" ? (value ? "On" : "Off") : value}`)],
+      ["Constraints", model.constraints],
+    ];
+    container.innerHTML = rows.map(([label, value]) => {
+      const values = (Array.isArray(value) ? value : [value]).filter(Boolean);
+      return values.length ? `<div class="row small"><dt class="muted">${esc(label)}</dt><dd class="knowledge-copy">${values.map(esc).join(" · ")}</dd></div>` : "";
+    }).join("") || '<dd class="empty">No profile details yet.</dd>';
+    exportButton.disabled = DEMO;
+  } catch (e) {
+    container.innerHTML = '<dd class="empty">Couldn’t load your profile.</dd>';
+    exportButton.disabled = true;
+  }
+}
+
+$("#exportMemory").onclick = async () => {
+  if (NATIVE && NATIVE.exportMemory) {
+    NATIVE.exportMemory();
+    return;
+  }
+  const button = $("#exportMemory");
+  button.disabled = true;
+  try {
+    const response = await fetch(BASE + "/api/v1/knowledge/export.md", { headers: H() });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "MEMORY.md";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    toast("Couldn’t export your memory.");
+  } finally {
+    button.disabled = false;
+  }
+};
+
 async function refreshYou() {
   let rows; try { rows = await api("/api/v1/memory/timeline?limit=80"); } catch (e) { return; }
   $("#timeline").innerHTML = rows.filter((m) => m.status !== "quarantined").map((m) => `<div class="row">
@@ -589,11 +712,11 @@ async function refreshTrace() {
       ${r.args || r.result ? `<details class="args"><summary>details</summary><pre>${esc(JSON.stringify({ args: r.args, result: r.result }, null, 1))}</pre></details>` : ""}</div></div>`).join("")
     || `<div class="empty">Nothing in this filter yet.</div>`;
 }
-function refreshAll() { refreshTrace(); refreshToday(); refreshYou(); refreshActivity(); refreshEvals(); refreshDevice(); }
+function refreshAll() { refreshTrace(); refreshToday(); refreshPendingWork(); refreshYou(); refreshUserModel(); refreshActivity(); refreshEvals(); refreshDevice(); }
 
 /* ================= live call (LiveKit, self-hosted) ================= */
 const call = { room: null, timer: null, agentLevel: 0 };
-function canCall() { return !DEMO && !NATIVE && window.LivekitClient && navigator.mediaDevices && window.isSecureContext; }
+function canCall() { return liveVoice && !DEMO && !NATIVE && window.LivekitClient && navigator.mediaDevices && window.isSecureContext; }
 async function startCall() {
   setMood("thinking", "Connecting…");
   let tk;
@@ -637,20 +760,66 @@ function endCall(silent) {
 }
 
 /* ================= nav, composer, connection ================= */
+const lineToggle = $("#lineToggle");
+let lineInput = false, lineAvailable = false;
+lineToggle.hidden = Boolean(NATIVE);
+function setLineButton(visible) {
+  lineToggle.setAttribute("aria-pressed", String(visible));
+  lineToggle.title = (visible ? "Hide" : "Show") + " The Line on the desktop";
+  lineInput = !lineToggle.hidden && visible;
+  $("#prompt").disabled = lineInput;
+  $("#prompt").placeholder = lineInput ? "Type or talk in The Line…" : "Ask Unequal anything…";
+  $("#composer button[type='submit']").disabled = lineInput;
+  $("#mic").disabled = lineInput;
+  if (lineInput && rec?.state === "recording") {
+    rec.onstop = null;
+    stopListening();
+    rec = null;
+    setMood("idle", "The Line is active");
+  }
+}
+async function refreshLineButton() {
+  if (NATIVE || DEMO || document.hidden || lineToggle.disabled) return;
+  try {
+    const state = await api("/api/v1/line");
+    if (lineToggle.disabled) return;
+    lineAvailable = state.available;
+    lineToggle.hidden = false;
+    setLineButton(state.visible);
+    if (!lineAvailable) lineToggle.title = "The Line needs the Windows desktop companion";
+  } catch (e) {}
+}
+lineToggle.onclick = async () => {
+  if (!lineAvailable) { toast("Connect The Line on your Windows desktop first."); return; }
+  lineToggle.disabled = true;
+  try {
+    const state = await api("/api/v1/line", { method: "PUT",
+      body: JSON.stringify({ visible: lineToggle.getAttribute("aria-pressed") !== "true" }) });
+    setLineButton(state.visible);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    lineToggle.disabled = false;
+  }
+};
+
 function show(v) {
   document.querySelectorAll(".nav").forEach((n) => n.classList.toggle("on", n.dataset.v === v));
   document.querySelectorAll(".view").forEach((s) => { s.classList.toggle("on", s.id === "v-" + v); s.style.display = s.id === "v-" + v ? (v === "talk" ? "grid" : "block") : "none"; });
   $("#composer").style.display = v === "talk" ? "flex" : "none";
+  if (v === "today") refreshPendingWork();
+  if (v === "you") refreshUserModel();
 }
 document.querySelectorAll(".nav").forEach((n) => n.onclick = () => show(n.dataset.v));
 $("#composer").onsubmit = (e) => { e.preventDefault(); const v = $("#prompt").value; $("#prompt").value = ""; runPrompt(v); };
 $("#mic").onclick = () => {
+  if (lineInput) return;
   if (call.room) return endCall();
-  if (NATIVE && NATIVE.hasCall && !DEMO) return nativeCall ? NATIVE.endCall() : NATIVE.startCall();
+  if (liveVoice && NATIVE && NATIVE.hasCall && !DEMO) return nativeCall ? NATIVE.endCall() : NATIVE.startCall();
   if (canCall()) return startCall();
   ((rec && rec.state === "recording") || $("#mic").classList.contains("rec")) ? stopListening() : startListening();
 };
-$("#orb").onclick = () => $("#mic").click();
+$("#orb").onclick = () => lineInput ? toast("Use The Line to talk.") : $("#mic").click();
 const CHIPS = ALLOW_DEMO ? ["What needs me today?", "Rent entha Raj uncle ki?", "Check the Atlas tracker and email Priya garu a status deck", "Kal dentist appointment eppudu?"]
   : ["What do I have this week?", "Open YouTube on my laptop", "What do you know about me?", "Search today's Hyderabad weather"];
 $("#chips").innerHTML = CHIPS.map((c) => `<button class="chip">${esc(c)}</button>`).join("");
@@ -658,7 +827,8 @@ $("#chips").onclick = (e) => { const b = e.target.closest(".chip"); if (b) runPr
 
 async function connect() {
   try {
-    await (await fetch(BASE + "/api/v1/config", { headers: H() })).json();
+    const config = await api("/api/v1/config");
+    liveVoice = config.voice_live !== false;
     $("#conn").className = "dot on"; $("#connText").textContent = "Agents online";
     stream();
   } catch (e) {
@@ -667,14 +837,25 @@ async function connect() {
       setMood("idle", "Can't reach your Unequal server. Start the backend, then reload."); }
   }
   renderLive(); refreshAll();
+  refreshLineButton();
+  setInterval(refreshLineButton, 5000);
   setInterval(checkApprovals, DEMO ? 600 : 1500);
 }
 function stream() {
   const ws = new WebSocket(withTok((BASE || location.origin).replace(/^http/, "ws") + "/api/v1/stream"));
+  ws.onopen = () => { syncSharedTask(); refreshLineButton(); };
   ws.onmessage = (m) => { const e = JSON.parse(m.data);
+    if (e.type === "line.visibility" && !lineToggle.hidden) setLineButton(e.data.visible);
+    if (e.task_id && e.task_id !== currentTask && ["task.created", "task.queued", "task.completed"].includes(e.type)) {
+      clearTimeout(stream._shared);
+      stream._shared = setTimeout(syncSharedTask, 150);
+    }
     if (e.type === "browser.screenshot") frames[e.agent_id] = e.data.url;
     if (e.type === "approval.requested") checkApprovals();
     if (e.type === "security.quarantined" || e.type === "memory.proposed") refreshToday();
+    if (["memory.extracted", "pending.started", "task.queued", "task.status"].includes(e.type)
+        && $("#v-today").classList.contains("on")) refreshPendingWork();
+    if (e.type === "memory.extracted" && $("#v-you").classList.contains("on")) refreshUserModel();
     if (e.type !== "ping" && $("#v-trace").classList.contains("on")) { clearTimeout(stream._tr); stream._tr = setTimeout(refreshTrace, 300); }
     if (e.task_id && e.task_id === currentTask && e.type !== "ping") { clearTimeout(stream._t); stream._t = setTimeout(() => pollTask(currentTask), 120); } };
   ws.onclose = () => setTimeout(stream, 2500);

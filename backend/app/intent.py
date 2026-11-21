@@ -20,10 +20,12 @@ from . import indic_itn, names
 from .names import to_latin
 
 Intent = Literal["open_app", "web_search", "background_web", "personal_recall", "whats_due", "remember",
-                 "send_message", "reminder", "device_task", "approve", "decline", "cancel", "smalltalk", "task"]
+                 "send_message", "reminder", "device_task", "approve", "decline", "cancel", "smalltalk", "task",
+                 "run_pending", "list_pending"]
 
 APPS = {
-    "youtube": "youtube", "yt": "youtube", "whatsapp": "whatsapp", "insta": "instagram", "instagram": "instagram",
+    "youtube": "youtube", "you tube": "youtube", "yt": "youtube", "y t": "youtube",
+    "whatsapp": "whatsapp", "insta": "instagram", "instagram": "instagram",
     "spotify": "spotify", "maps": "maps", "google maps": "maps", "gmail": "gmail", "chrome": "chrome",
     "phonepe": "phonepe", "gpay": "gpay", "google pay": "gpay", "paytm": "paytm", "swiggy": "swiggy",
     "zomato": "zomato", "uber": "uber", "ola": "ola", "settings": "settings", "camera": "camera", "calendar": "calendar",
@@ -37,8 +39,16 @@ ACTION_VERBS = r"\b(check|make|create|prepare|build|research|compare|find|email|
 DESKTOP_WORDS = r"(on|in) (my )?(pc|laptop|computer|desktop|mac|system)|pc lo|laptop lo|laptop me|laptop pe|pc pe|pc me|computer me|system lo"
 PHONE_WORDS = r"(on|in) (my )?(phone|mobile)|phone lo|mobile lo|phone me|phone pe|mobile me|mobile pe"
 BACKGROUND = r"\b(in the background|background lo|background me|while i|meanwhile|find out and tell me|and get back|report back|check and tell|kanukkoni cheppu|pata karke batao)\b"
+SIMULTANEOUS = r"\b(?:mean\s*while|at the same time|while you(?:'re| are) at it)\b"
+INBOX_SUMMARY = r"\b(?:summari[sz]e|recap|digest|read|review)\s*(?:my\s+)?(?:[\w’-]+\s+){0,4}(?:(?:e-?)?mails?|inbox)\b"
+RECALL_TURN = r"\bwhat (?:did|have) (i|you) (?:just )?(?:said|say|asked|ask|tell (?:me|you))(?: just now| before)?[?!.]*$"
 PLAY = r"\b(play|pettu|pet|chalao|chala do|lagao|laga do|start|vey|veyyi|open cheyyi|open chey|kholo|open)\b"
 SEARCH = r"\b(search|find|look up|dhundo|vetuku|vethuku|search cheyyi|google)\b"
+
+RUN_PENDING = (r"\b(do|run|finish|complete|start|handle|clear)\b.{0,20}\b(all|the|my)?\b.{0,10}\bpending\b|"
+               r"\bpending\b.{0,25}\b(tasks?|things|work|kaam|panulu|pani)\b.{0,25}\b(do|cheyyi|chey|karo|kar do|finish|complete|start|run)\b|"
+               r"\b(sab|saare|anni|motham)\b.{0,15}\b(pending|baaki|migilina)\b")
+LIST_PENDING = r"\b(what('?s| is| are)|show|list|any)\b.{0,15}\bpending\b|\bpending (tasks?|things|work)\??$|\bemi pending\b|\bkya pending\b"
 
 RULES: list[tuple[str, str, float]] = [
     # (intent, pattern, confidence) — first strong match wins per clause; order = priority
@@ -83,7 +93,8 @@ class LLMIntents(BaseModel):
     clauses: list[LLMClause]
 
 
-SPLIT = re.compile(r"\s*(?:,\s*)?\b(?:and then|and also|and in the background|then|also|after that|tarvata|taruvata|"
+SPLIT = re.compile(r"\s*(?:,\s*)?(?:\band\s+)?"+ SIMULTANEOUS +
+                   r"\s*|\s*(?:,\s*)?\b(?:and then|and also|and in the background|then|also|after that|tarvata|taruvata|"
                    r"aur phir|phir|uske baad|inka|alage)\b\s*|\s*;\s*", re.I)
 
 
@@ -113,10 +124,11 @@ def _app_and_query(t: str) -> tuple[str | None, str | None]:
     query = None
     if app:
         rest = re.sub(rf"\b({'|'.join(map(re.escape, [k for k, v in APPS.items() if v == app]))})\b", " ", low)
-        rest = re.sub(PLAY + r"|\b(lo|me|pe|on|in|my|the|a|songs?|video|please|can you|could you|for me|ki|ko)\b|"
-                      + DESKTOP_WORDS + "|" + PHONE_WORDS, " ", rest, flags=re.I)
-        rest = re.sub(r"\s+", " ", rest).strip(" ,.?")
-        if rest:
+        rest = re.sub(DESKTOP_WORDS + "|" + PHONE_WORDS, " ", rest, flags=re.I)
+        rest = re.sub(PLAY + r"|\b(lo|me|pe|on|in|my|the|a|songs?|video|please|can you|could you|for me|ki|ko)\b",
+                      " ", rest, flags=re.I)
+        rest = re.sub(r"\s+", " ", rest).strip(" ,.!?")
+        if rest and rest not in {"some", "something", "anything"}:
             query = rest + (" songs" if re.search(r"\bsongs?\b", low) else "")
     return app, query
 
@@ -127,6 +139,16 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
     bg = bool(re.search(BACKGROUND, t, re.I))
     app, query = _app_and_query(t)
 
+    if re.search(RUN_PENDING, t, re.I):
+        return Clause(text, "run_pending", 0.92, "tool:run_pending", device or active_device, {})
+    if re.search(LIST_PENDING, t, re.I):
+        return Clause(text, "list_pending", 0.9, "tool:list_pending", device or active_device, {})
+    recall = re.search(RECALL_TURN, t, re.I)
+    if recall:
+        role = "user" if recall.group(1) == "i" else "assistant"
+        return Clause(text, "recall_turn", 0.98, "tool:recall_turn", device, {"role": role})
+    if re.search(INBOX_SUMMARY, t, re.I) and not re.search(r"\b(?:send|forward|reply|delete)\b", t):
+        return Clause(text, "email_summary", 0.95, "plan", device, {})
     if bg:
         return Clause(text, "background_web", 0.9, "tool:browse_in_background", device or "desktop",
                       {"task": re.sub(BACKGROUND, "", text, flags=re.I).strip(" ,.")})
@@ -148,9 +170,12 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
     if re.search(r"\b(my|naa|na|mera|meri|mere|nenu|main|mujhe)\b", t) and \
             re.search(r"^(what|who|when|where|which|how|is|did|do|have)\b|\?$|\b(eppudu|entha|evaru|ekkada|kab|kitna|kaun|kahan)\b", t):
         return Clause(text, "personal_recall", 0.85, "tool:ask_memory", device, {})   # about *me*: memory, never the web
+    if re.search(r"^(?:(?:and|then)\s+)?(?:what about (?:it|that|those)|"
+                 r"(?:what|when|where|who) (?:was|is|did) (?:that|it|the (?:first|second|last) one))\b", t):
+        return Clause(text, "task", 0.9, "plan", device, {})
     if re.search(SEARCH, t) or re.search(r"^(what|who|when|where|why|how|which)\b.{6,}", t):
         return Clause(text, "web_search", 0.7, "tool:search_web", device, {"query": text})
-    if re.search(r"^(hi|hello|hey|namaste|namaskaram|thanks|thank you|good (morning|night|evening))\b", t):
+    if re.fullmatch(r"(?:(?:hi|hello|hey|namaste|namaskaram|thanks|thank you|good (?:morning|night|evening))[\s,.!?]*)+", t):
         return Clause(text, "smalltalk", 0.9, "reply", device, {})
     return Clause(text, "task", 0.5, "plan", device, {})
 
@@ -179,7 +204,7 @@ async def understand(text: str, active_device: str = "", use_llm: bool = True) -
                          "web_search": "tool:search_web", "background_web": "tool:browse_in_background",
                          "personal_recall": "tool:ask_memory", "whats_due": "tool:whats_due", "remember": "tool:remember",
                          "device_task": "tool:do_on_device", "approve": "tool:answer_approval",
-                         "decline": "tool:answer_approval", "cancel": "tool:cancel", "smalltalk": "reply"}.get(lc.intent, "plan")
+                         "decline": "tool:answer_approval", "cancel": "tool:cancel"}.get(lc.intent, "plan")
                 merged.append(Clause(lc.text, lc.intent, lc.confidence, route, lc.device or rule.device,
                                      {"app": lc.app, "query": lc.query} if lc.app else rule.slots, "model"))
             clauses, tier = merged or clauses, "rules+model"

@@ -172,6 +172,12 @@ def add_memory(content: str, *, category: str = "semantic", source: str = "user"
     if previous:
         row["meta"] = {**meta, "supersedes": previous["id"], "previous_value": previous["content"]}
     db.insert("memories", row)
+    if status == "active":
+        try:
+            from . import embeddings
+            embeddings.index(row["id"], content)
+        except Exception:
+            pass
     if previous:
         db.update("memories", "id", previous["id"], {"invalid_at": ts, "superseded_by": row["id"], "updated_at": ts})
     if status == "quarantined":
@@ -309,10 +315,43 @@ def search(query: str, limit: int = 12, include_sensitive: bool = False, with_ti
             if not relevant:
                 score -= 5.0
             scored.append((score, m))
+        scored = _fuse_semantic(query, scored, include_sensitive)
         scored.sort(key=lambda x: -x[0])
         results = [dict(m, score=round(s, 3)) for s, m in scored[:limit]]
     ms = round((_t.perf_counter() - t0) * 1000, 1)
     return (results, ms) if with_timing else results
+
+
+SEM_MIN = 0.52     # cosine below this is "not about the same thing"
+
+
+def _fuse_semantic(query: str, scored: list, include_sensitive: bool) -> list:
+    """Hybrid recall: reciprocal-rank fusion of BM25 order with multilingual vector order. Catches paraphrases
+    ("power bill" ~ "electricity due", "amma" ~ "mother") that keywords miss. No-op until the model has loaded."""
+    try:
+        from . import embeddings
+        near = embeddings.nearest(query, 30) if embeddings.ready() else []
+    except Exception:
+        near = []
+    if not near:
+        return scored
+    by_id = {m["id"]: [s, m] for s, m in scored}
+    bm_rank = {m["id"]: i for i, (s, m) in enumerate(sorted(scored, key=lambda x: -x[0]))}
+    for rank, (mid, cos) in enumerate(near):
+        if cos < SEM_MIN:
+            continue
+        bonus = 1.0 / (60 + rank) * 60 * (cos - SEM_MIN) * 4      # RRF weighted by how close the meaning is
+        if mid in by_id:
+            entry = by_id[mid]
+            if entry[0] < 0 and cos >= 0.62:     # keyword gate said irrelevant but meaning clearly matches
+                entry[0] += 5.0
+            entry[0] += bonus
+        else:
+            m = db.get("memories", "id", mid)
+            if not m or (m["sensitive"] and not include_sensitive):
+                continue
+            by_id[mid] = [0.4 + bonus + (1.0 / (60 + bm_rank.get(mid, 60))), m]
+    return [(s, m) for s, m in by_id.values()]
 
 
 def _specific_terms(q: str) -> set[str]:

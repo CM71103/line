@@ -29,13 +29,20 @@ class AnswerLLM:
         return ""
 
     async def json(self, prompt, model, tier):
-        assert "Conversation this was asked in" in prompt.user or model is not Plan  # queued context reaches the planner
+        if model is not Plan:
+            return model()          # memory extraction etc.: nothing durable
+        assert "Context from when you asked" in prompt.user   # the queued conversation reaches the planner
+        assert "travelling" in prompt.user
         return model(language="en-IN", intent_english="report", direct_answer="Report saved on your laptop.", steps=[])
 
 
 def test_queue_for_offline_laptop_then_approve_when_it_wakes():
     async def go():
         db.conn()
+        from app import knowledge
+        knowledge.init()
+        db.execute("DELETE FROM commitments")      # other test files share this process's DB
+        db.execute("UPDATE tasks SET status = 'CANCELLED' WHERE status = 'WAITING_DEVICE'")
         llm_pkg.llm.providers = [AnswerLLM()]
         from app import mcp_tools
         devices.hello("phone", {"model": "Pixel"})
@@ -53,10 +60,11 @@ def test_queue_for_offline_laptop_then_approve_when_it_wakes():
         ask = None
         while ask is None:
             ev = await asyncio.wait_for(q.get(), 5)
-            if ev["type"] == "approval.requested" and ev["data"]["action_type"] == "device.run_pending":
+            if ev["type"] == "approval.requested" and ev["data"]["action_type"] == "device.welcome_back":
                 ask = ev["data"]
         assert "desktop" in ask["title"] and "Atlas" in ask["payload"]["message"]
-        approvals.decide(ask["id"], True)
+        assert ask["options"][0]["id"] == "all" and any(o["label"].startswith("Start with") for o in ask["options"])
+        approvals.decide(ask["id"], True, choice="all")
 
         new = None
         for _ in range(100):

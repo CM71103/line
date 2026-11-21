@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import java.net.URLEncoder
 
@@ -48,8 +49,12 @@ class PhoneHands : AccessibilityService() {
         streamJob = scope.launch {
             while (isActive) {
                 try {
-                    EqualApp.instance.api.events().collect { ev ->
+                    val api = EqualApp.instance.api
+                    val tasks = runCatching { api.get("/api/v1/tasks?limit=30") as JsonArray }.getOrNull()
+                    if (tasks != null) TaskNotifications.reconcile(this@PhoneHands, tasks.filterIsInstance<JsonObject>())
+                    api.events().collect { ev ->
                         if (ev.str("type") == "phone.command") handle(ev.obj("data") ?: return@collect)
+                        TaskNotifications.onEvent(this@PhoneHands, ev)
                     }
                 } catch (_: Exception) { }
                 delay(3000)

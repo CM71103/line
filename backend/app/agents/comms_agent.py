@@ -85,7 +85,7 @@ async def run(ctx: WorkerContext) -> dict:
     profile = db.get_profile()
     draft = await llm.json(SYSTEM.format(lang=ctx.language, name=profile.get("name", "me")),
                            f"User request: {ctx.task['instruction']}\nThis step: {ctx.instruction}\n\n"
-                           f"Context:\n{ctx.dep_digest(5000)}", Draft, tier="smart", max_tokens=1800)
+                           f"About the user:\n{ctx.brief[:2500]}\n\nContext:\n{ctx.dep_digest(5000)}", Draft, tier="smart", max_tokens=1800)
     channel = draft.channel
 
     already: dict[str, dict] = {}

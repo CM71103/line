@@ -6,34 +6,84 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 from . import approvals, db, devices, intent, sessions
+from .config import settings
 from .events import bus
 
+DESKTOP_SITES = {
+    "youtube": "https://www.youtube.com/",
+    "gmail": "https://mail.google.com/",
+    "maps": "https://maps.google.com/",
+    "spotify": "https://open.spotify.com/",
+    "whatsapp": "https://web.whatsapp.com/",
+    "instagram": "https://www.instagram.com/",
+    "netflix": "https://www.netflix.com/",
+    "linkedin": "https://www.linkedin.com/",
+}
 
-async def handle(text: str, *, device: str = "", source: str = "text", language: str | None = None) -> dict:
+
+async def handle(text: str, *, device: str = "", source: str = "text", language: str | None = None,
+                 session_id: str | None = None, desktop_links_on_client: bool = False) -> dict:
     from . import mcp_tools
-    from .supervisor import supervisor
+    from .supervisor import Plan, PlanStep, supervisor
     u = await intent.understand(text, device or devices.active())
     bus.publish("intent.understood", {"text": text, "clauses": [{k: c[k] for k in ("text", "intent", "confidence", "route", "device")}
                                                                  for c in u["clauses"]], "tier": u["tier"], "ms": u["ms"]},
                 actor="intent")
     replies, task_ids, background = [], [], []
+    desktop_urls = []
     plan_parts = []
-    for c in u["clauses"]:
+    clauses = u["clauses"]
+    app_routes = {"tool:open_on_phone", "tool:open_on_laptop"}
+    concurrent = bool(re.search(intent.SIMULTANEOUS + r"|\band in the background\b", text, re.I))
+    mixed = concurrent and any(c["route"] in app_routes for c in clauses) and any(c["route"] == "plan" for c in clauses)
+    if mixed:
+        clauses = sorted(clauses, key=lambda c: c["route"] not in app_routes)
+    for c in clauses:
         route, slots = c["route"], c["slots"] or {}
         try:
             if route == "plan":
-                plan_parts.append(c["text"])
+                plan_parts.append(c)
             elif route == "tool:open_on_phone":
                 if devices.status() and not devices.is_online("phone"):
                     replies.append(json.loads(mcp_tools.do_on_device(device="phone", instruction=c["text"])).get("note", "Queued for your phone."))
                 else:
-                    replies.append(await mcp_tools.open_on_phone(app=slots.get("app") or "", search=slots.get("query") or ""))
+                    app = slots.get("app") or ""
+                    play = mixed and app == "youtube" and re.search(r"\bplay\b", c["text"], re.I)
+                    opened = await mcp_tools.open_on_phone(app=app, search="" if play else slots.get("query") or "")
+                    replies.append(opened)
+                    if play and opened.startswith("Opened "):
+                        media_instruction = (c["text"] + "\nYouTube is already open. If no topic or title was given, "
+                                             "choose a playable video from recommendations visible on the screen.")
+                        media_plan = Plan(language=language or "en-IN", intent_english=c["text"],
+                                          steps=[PlanStep(id="s1", agent="phone", title="Play on YouTube",
+                                                          instruction=media_instruction)])
+                        media = supervisor.submit(c["text"], source="media", language=language, origin_device=device or None,
+                                                  target_device="phone", plan=media_plan, session_id=session_id)
+                        task_ids.append(media["id"])
+                    if not mixed:
+                        replies.append(engage("phone"))
             elif route == "tool:open_on_laptop":
-                goal = f"Open {slots.get('app') or ''}" + (f" and play/search {slots['query']}" if slots.get("query") else "")
-                background.append(asyncio.create_task(mcp_tools.open_on_laptop(task=goal.strip())))
-                replies.append(f"Opening {slots.get('app') or 'it'} on your laptop.")
+                app = slots.get("app")
+                url = DESKTOP_SITES.get(app)
+                simple_open = url and not slots.get("query") and not re.search(r"\b(?:play|search)\b", c["text"], re.I)
+                if simple_open and desktop_links_on_client:
+                    desktop_urls.append(url)
+                    replies.append(f"Opening {'YouTube' if app == 'youtube' else app} on your laptop.")
+                elif simple_open and settings.app_env != "production":
+                    replies.append(mcp_tools.send_link_to_laptop(url))
+                elif mixed and app == "youtube" and devices.is_online("desktop"):
+                    replies.append(mcp_tools.send_link_to_laptop(url))
+                    if re.search(r"\bplay\b", c["text"], re.I) or slots.get("query"):
+                        background.append(asyncio.create_task(mcp_tools.open_on_laptop(task=c["text"])))
+                else:
+                    goal = f"Open {app or ''}" + (f" and play/search {slots['query']}" if slots.get("query") else "")
+                    background.append(asyncio.create_task(mcp_tools.open_on_laptop(task=goal.strip())))
+                    replies.append(f"Opening {slots.get('app') or 'it'} on your laptop.")
+                if not mixed:
+                    replies.append(engage("desktop"))
             elif route == "tool:browse_in_background":
                 r = json.loads(mcp_tools.browse_in_background(task=slots.get("task") or c["text"]))
                 task_ids.append(r["task_id"])
@@ -48,6 +98,14 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
             elif route == "tool:ask_memory":
                 from . import memory_ask
                 replies.append((await memory_ask.ask(c["text"], language or "en-IN"))["answer"])
+            elif route == "tool:recall_turn":
+                role = slots["role"]
+                turns = sessions.transcript(session_id)
+                if turns and turns[-1]["role"] == "user" and turns[-1]["text"] == text:
+                    turns = turns[:-1]
+                previous = next((turn["text"] for turn in reversed(turns) if turn["role"] == role), "")
+                replies.append(previous and (("You said: " if role == "user" else "I said: ") + previous)
+                               or "I don't have an earlier turn from that speaker in this conversation.")
             elif route == "tool:remember":
                 import re as _re
                 fact = _re.sub(r"^\s*(please\s+)?(remember( that| this)?|note( that| this)?|save this|gurthu pettuko|"
@@ -69,29 +127,81 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
                 if act:
                     supervisor.cancel(act[0]["id"])
                 replies.append("Stopped." if act else "Nothing is running.")
+            elif route == "tool:run_pending":
+                replies.append(run_pending(c["device"] or device or devices.active() or "desktop"))
+            elif route == "tool:list_pending":
+                from . import knowledge
+                items = knowledge.prioritized(c["device"] or device or None)
+                replies.append("Nothing pending." if not items else "Pending, most important first: " + "; ".join(
+                    f"{i + 1}. {x['title']}" + (f" ({', '.join(x['why'][:2])})" if x["why"] else "") for i, x in enumerate(items[:5])))
             elif route == "reply":
-                replies.append("Hi! What can I do for you?")
+                replies.append("Hi, boss. What can I do for you?" if source == "voice" else "Hi! What can I do for you?")
             else:
-                plan_parts.append(c["text"])
+                plan_parts.append(c)
         except Exception as e:
             replies.append(f"Couldn't do “{c['text']}”: {e}")
     plan_task = None
     if plan_parts:
-        plan_task = supervisor.submit(" and ".join(plan_parts), source=source, language=language, origin_device=device or None)
+        instruction = " and ".join(c["text"] for c in plan_parts)
+        plan = None
+        if len(plan_parts) == 1 and plan_parts[0]["intent"] == "email_summary":
+            plan = Plan(language=language or "en-IN", intent_english=instruction,
+                        steps=[PlanStep(id="s1", agent="email", title="Summarize email", instruction=instruction)])
+        plan_task = supervisor.submit(instruction, source="background" if mixed else source, language=language,
+                                      origin_device=device or None, plan=plan, session_id=session_id,
+                                      record_reply=session_id is not None)
         task_ids.append(plan_task["id"])
         replies.append("On it — my agents are working on that.")
     return {"understood": u, "reply": " ".join(r for r in replies if r).strip(), "task_ids": task_ids,
-            "plan_task": plan_task}
+            "plan_task": plan_task, "desktop_urls": desktop_urls}
 
 
-def record_quick_task(text: str, reply: str, u: dict, device: str) -> dict:
+def run_pending(device: str, limit: int = 6) -> str:
+    """'Do all the pending tasks': rank the user's open commitments with their personal weights, say the plan,
+    start them (the supervisor runs at most 3 agents at once, the rest wait their turn)."""
+    from . import knowledge
+    from .supervisor import supervisor
+    items = knowledge.prioritized(device)[:limit]
+    if not items:
+        return "You have nothing pending."
+    for x in items:
+        ctx, origin = "", None
+        if x.get("task_id"):
+            old = db.get("tasks", "id", x["task_id"])
+            if old and old["status"] == "WAITING_DEVICE":
+                ctx, origin = (old.get("result") or {}).get("queued_context", ""), old.get("origin_device")
+                db.update("tasks", "id", old["id"], {"status": "CANCELLED", "error": "Started via pending run"})
+        instr = x["title"] + (f"\n\n(Context from when you asked:\n{ctx or x.get('detail', '')})" if (ctx or x.get("detail")) else "")
+        t = supervisor.submit(instr, source="pending", session_id=x.get("session_id"), target_device=device,
+                              origin_device=origin)
+        knowledge.set_commitment(x["id"], status="running", task_id=t["id"])
+    bus.publish("pending.started", {"device": device, "order": [{"title": x["title"], "score": x["score"], "why": x["why"]}
+                                                                  for x in items]}, actor="router")
+    plan = "; ".join(f"{i + 1}. {x['title']}" + (f" ({x['why'][0]})" if x["why"] else "") for i, x in enumerate(items))
+    return f"Doing your {len(items)} pending task(s) in this order: {plan}. I'll ask before anything is sent or paid."
+
+
+def engage(device: str) -> str:
+    """While the user does something (e.g. opened YouTube), quietly start pending work for this device in the
+    background — only if the user model allows it."""
+    from . import knowledge
+    if not (knowledge.user_model().get("preferences") or {}).get("auto_background", True):
+        return ""
+    items = knowledge.prioritized(device)
+    if not items:
+        return ""
+    msg = run_pending(device, limit=3)
+    return "Meanwhile, " + msg[0].lower() + msg[1:]
+
+
+def record_quick_task(text: str, reply: str, u: dict, device: str, *, session_id: str | None = None) -> dict:
     """Fast-path requests still appear in Activity/trace as a completed task."""
     ts = db.now()
     t = {"id": db.new_id("task"), "instruction": text, "language": "en-IN", "source": "quick", "status": "COMPLETED",
          "plan": {"intent": [c["intent"] for c in u["clauses"]]}, "error": None, "created_at": ts, "updated_at": ts,
          "result": {"spoken": reply, "details_markdown": reply, "agents": [], "artifacts": [], "follow_ups": [],
                     "routed": [{k: c[k] for k in ("intent", "route", "device")} for c in u["clauses"]]},
-         "session_id": sessions.current_id(), "origin_device": device or None, "target_device": None}
+         "session_id": session_id or sessions.current_id(), "origin_device": device or None, "target_device": None}
     db.insert("tasks", t)
     bus.publish("task.completed", t["result"], task_id=t["id"])
     return t

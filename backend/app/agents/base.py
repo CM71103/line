@@ -39,6 +39,15 @@ class WorkerContext:
     def instruction(self) -> str:
         return self.run["instruction"]
 
+    @property
+    def brief(self) -> str:
+        """The slice of the planner's context this agent's role needs (see context.for_agent)."""
+        layers = self.task.get("_layers")
+        if not layers:
+            return ""
+        from ..context import for_agent
+        return for_agent(self.run.get("role", ""), layers)
+
     # ---- observability ---------------------------------------------------------
     def emit(self, type: str, **data: Any) -> None:
         bus.publish(type, data, task_id=self.task_id, agent_id=self.agent_id, actor=self.run["role"])

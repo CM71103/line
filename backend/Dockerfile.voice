@@ -1,0 +1,10 @@
+FROM python:3.11-slim-bookworm
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1
+COPY requirements-voice.txt .
+RUN pip install --no-cache-dir -r requirements-voice.txt \
+    && useradd --create-home --uid 10001 unequal
+COPY voice_agent.py .
+COPY app/persona.py ./app/persona.py
+USER unequal
+CMD ["python", "voice_agent.py", "start"]

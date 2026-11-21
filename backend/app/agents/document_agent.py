@@ -99,7 +99,7 @@ async def run(ctx: WorkerContext) -> dict:
         raise WorkerError("No completed agent results to build a document from.")
     ctx.op("Drafting the deliverable from verified results")
     deck = await llm.json(SYSTEM, f"User request: {ctx.task['instruction']}\nDocument brief: {ctx.instruction}\n\n"
-                                  f"AGENT RESULTS:\n{digest}", Deck, tier="smart", max_tokens=6000)
+                                  f"ABOUT THE USER:\n{ctx.brief[:2000]}\n\nAGENT RESULTS:\n{digest}", Deck, tier="smart", max_tokens=6000)
     ctx.op(f"Building deck: {len(deck.slides) + 1} slides")
     name = slug(deck.title)
     pptx_path = ctx.artifact_dir() / f"{name}.pptx"

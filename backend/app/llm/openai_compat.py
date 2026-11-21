@@ -21,13 +21,15 @@ class OpenAICompatible:
         self._base_url = base_url or None
         self._client: AsyncOpenAI | None = None
         self._json_mode = True
+        self._low_usage = name == "openai" and settings.openai_low_usage
 
     def configured(self) -> bool:
         return bool(self._api_key and self._smart)
 
     def _get(self) -> AsyncOpenAI:
         if self._client is None:
-            self._client = AsyncOpenAI(api_key=self._api_key, base_url=self._base_url, timeout=120)
+            self._client = AsyncOpenAI(api_key=self._api_key, base_url=self._base_url, timeout=120,
+                                       max_retries=0 if self._low_usage else 2)
         return self._client
 
     def _messages(self, prompt: Prompt, system_extra: str = "") -> list[dict]:
@@ -53,10 +55,14 @@ class OpenAICompatible:
         return (resp.choices[0].message.content or "").strip()
 
     async def text(self, prompt: Prompt, tier: Tier) -> str:
-        return await self._complete(self._messages(prompt), tier, max(prompt.max_tokens, 2000), False)
+        budget = prompt.max_tokens if self._low_usage else max(prompt.max_tokens, 2000)
+        return await self._complete(self._messages(prompt), tier, budget, False)
 
     async def json(self, prompt: Prompt, model: type[M], tier: Tier) -> M:
         messages = self._messages(prompt, schema_instruction(model))
+        if self._low_usage:
+            raw = await self._complete(messages, tier, prompt.max_tokens, True)
+            return parse_json_model(raw, model)
         budget = max(prompt.max_tokens, 6000)
         try:
             raw = await self._complete(messages, tier, budget, self._json_mode)

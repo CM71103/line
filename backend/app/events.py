@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
+from threading import Lock
 from typing import Any
 
 from . import db
@@ -15,15 +16,21 @@ log = logging.getLogger("equal.events")
 
 class EventBus:
     def __init__(self) -> None:
-        self._subs: dict[str, set[asyncio.Queue]] = defaultdict(set)
+        self._subs: dict[str, dict[asyncio.Queue, asyncio.AbstractEventLoop]] = defaultdict(dict)
+        self._lock = Lock()
 
     def subscribe(self, channel: str = "*") -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=1000)
-        self._subs[channel].add(q)
+        with self._lock:
+            self._subs[channel][q] = asyncio.get_running_loop()
         return q
 
     def unsubscribe(self, q: asyncio.Queue, channel: str = "*") -> None:
-        self._subs[channel].discard(q)
+        with self._lock:
+            if subscriptions := self._subs.get(channel):
+                subscriptions.pop(q, None)
+                if not subscriptions:
+                    del self._subs[channel]
 
     def publish(self, type: str, data: dict[str, Any] | None = None, *, task_id: str | None = None,
                 agent_id: str | None = None, actor: str = "supervisor", session_id: str | None = None) -> dict:
@@ -43,16 +50,31 @@ class EventBus:
             db.insert("events", dict(event))
         except Exception:  # never let auditing take down execution
             log.exception("failed to persist event %s", type)
-        targets = set(self._subs.get("*", set()))
-        if task_id:
-            targets |= self._subs.get(task_id, set())
-        for q in targets:
-            try:
-                q.put_nowait(event)
-            except asyncio.QueueFull:
-                pass  # slow client; it can re-sync from /events
+        with self._lock:
+            targets = self._subs.get("*", {}) | self._subs.get(task_id, {})
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        for queue, loop in targets.items():
+            if loop is running_loop:
+                self._deliver(queue, event)
+            else:
+                try:
+                    loop.call_soon_threadsafe(self._deliver, queue, event)
+                except RuntimeError:
+                    self.unsubscribe(queue)
+                    if task_id:
+                        self.unsubscribe(queue, task_id)
         log.info("[%s] %s %s", task_id or "-", type, agent_id or "")
         return event
+
+    @staticmethod
+    def _deliver(queue: asyncio.Queue, event: dict) -> None:
+        try:
+            queue.put_nowait(event)
+        except asyncio.QueueFull:
+            pass  # slow clients can re-sync from the persisted events
 
 
 _task_session: dict[str, str] = {}

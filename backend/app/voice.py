@@ -1,4 +1,4 @@
-"""Indic voice I/O via Sarvam: Saaras STT (auto language detection, code-mixed Telugu/Hindi/English) and Bulbul TTS.
+"""Push-to-talk voice I/O with OpenAI or Sarvam and local contact-name correction.
 
 Harness improvement for Indian names: the user's contact names and aliases are passed to STT as `keyterms`,
 so "Raj", "Priya garu", "Ankit" are transcribed as the actual people in their life."""
@@ -10,17 +10,42 @@ import json
 import logging
 
 import httpx
+from openai import AsyncOpenAI, OpenAIError
 
 from . import memory, names
 from .config import settings
+from .persona import TTS_STYLE, address_boss
 
 log = logging.getLogger("equal.voice")
 BASE = "https://api.sarvam.ai"
 TTS_LANGS = {"bn-IN", "en-IN", "gu-IN", "hi-IN", "kn-IN", "ml-IN", "mr-IN", "od-IN", "pa-IN", "ta-IN", "te-IN"}
 
 
+_openai_client: AsyncOpenAI | None = None
+
+
 class VoiceUnavailable(RuntimeError):
     pass
+
+
+def _openai(timeout: float) -> AsyncOpenAI:
+    global _openai_client
+    if _openai_client is None:
+        _openai_client = AsyncOpenAI(api_key=settings.openai_api_key, max_retries=0)
+    return _openai_client.with_options(timeout=timeout)
+
+
+async def close() -> None:
+    global _openai_client
+    if _openai_client is not None:
+        await _openai_client.close()
+        _openai_client = None
+
+
+def configured() -> bool:
+    if settings.voice_provider == "openai":
+        return bool(settings.openai_api_key)
+    return settings.voice_provider == "sarvam" and bool(settings.sarvam_api_key)
 
 
 def keyterms(limit: int = 50) -> list[str]:
@@ -34,11 +59,25 @@ def keyterms(limit: int = 50) -> list[str]:
 
 
 async def transcribe(audio: bytes, filename: str, content_type: str, language: str | None = None,
-                     use_keyterms: bool = True, correct: bool | None = None) -> dict:
-    """use_keyterms: bias Saaras with contact names. correct: snap names to contacts afterwards (defaults to use_keyterms)."""
+                     use_keyterms: bool = True, correct: bool | None = None, timeout: float = 45) -> dict:
+    """Optionally use contact names as hints and correct recognized names locally."""
     correct = use_keyterms if correct is None else correct
-    if not settings.sarvam_api_key:
-        raise VoiceUnavailable("SARVAM_API_KEY not configured")
+    if not configured():
+        raise VoiceUnavailable(f"Voice provider {settings.voice_provider} is not configured")
+    if settings.voice_provider == "openai":
+        terms = keyterms() if use_keyterms else []
+        options = {"prompt": ", ".join(terms)} if terms else {}
+        if language and language.lower() not in {"auto", "unknown"}:
+            options["language"] = language.split("-")[0].lower()
+        try:
+            transcript = await _openai(timeout).audio.transcriptions.create(
+                model=settings.openai_stt_model, file=(filename, audio, content_type), **options)
+        except OpenAIError as exc:
+            raise VoiceUnavailable(_openai_failure(exc)) from exc
+        raw = transcript.text.strip()
+        detected = language if language and language.lower() not in {"auto", "unknown"} else _script_language(raw)
+        return _transcript(raw, detected, None, len(terms), settings.openai_stt_model, correct)
+
     data = {"model": settings.sarvam_stt_model, "mode": settings.sarvam_stt_mode,
             "language_code": language or "unknown"}
     terms = keyterms() if use_keyterms and settings.sarvam_stt_model.endswith("v4") else []
@@ -55,10 +94,26 @@ async def transcribe(audio: bytes, filename: str, content_type: str, language: s
         if r.status_code >= 400:
             raise VoiceUnavailable(f"Sarvam STT {r.status_code}: {r.text[:300]}")
         body = r.json()
-    raw = body.get("transcript", "").strip()
-    out = {"raw_text": raw, "text": raw, "language_code": body.get("language_code") or language or "en-IN",
-           "language_probability": body.get("language_probability"), "keyterms_used": len(terms),
-           "model": settings.sarvam_stt_model, "names": []}
+    return _transcript(body.get("transcript", "").strip(), body.get("language_code") or language or "en-IN",
+                       body.get("language_probability"), len(terms), settings.sarvam_stt_model, correct)
+
+
+def _script_language(text: str) -> str:
+    if any("\u0c00" <= char <= "\u0c7f" for char in text):
+        return "te-IN"
+    if any("\u0900" <= char <= "\u097f" for char in text):
+        return "hi-IN"
+    return "en-IN"
+
+
+def _openai_failure(exc: OpenAIError) -> str:
+    status = getattr(exc, "status_code", None)
+    return f"OpenAI audio request failed (HTTP {status})" if status else "OpenAI audio service could not be reached"
+
+
+def _transcript(raw: str, language: str, probability: float | None, terms: int, model: str, correct: bool) -> dict:
+    out = {"raw_text": raw, "text": raw, "language_code": language,
+           "language_probability": probability, "keyterms_used": terms, "model": model, "names": []}
     if correct:  # the full harness: also snap misheard names to real contacts
         corrected, hits = names.find_names(raw)
         out["text"] = corrected
@@ -67,12 +122,22 @@ async def transcribe(audio: bytes, filename: str, content_type: str, language: s
     return out
 
 
-async def speak(text: str, language: str) -> bytes:
-    """Return WAV bytes for `text` in `language` (falls back to en-IN if the language has no TTS voice)."""
-    if not settings.sarvam_api_key:
-        raise VoiceUnavailable("SARVAM_API_KEY not configured")
+async def speak(text: str, language: str, *, timeout: float = 45) -> bytes:
+    """Return WAV audio in the language of the supplied text."""
+    if not configured():
+        raise VoiceUnavailable(f"Voice provider {settings.voice_provider} is not configured")
+    text = address_boss(text)[:2400]
+    if settings.voice_provider == "openai":
+        style = {"instructions": TTS_STYLE} if settings.openai_tts_model not in {"tts-1", "tts-1-hd"} else {}
+        try:
+            audio = await _openai(timeout).audio.speech.create(
+                model=settings.openai_tts_model, voice=settings.openai_tts_voice,
+                input=text, response_format="wav", **style)
+            return audio.content
+        except OpenAIError as exc:
+            raise VoiceUnavailable(_openai_failure(exc)) from exc
     lang = language if language in TTS_LANGS else "en-IN"
-    payload = {"text": text[:2400], "language_code": lang, "model": settings.sarvam_tts_model, "pace": 1.05,
+    payload = {"text": text, "language_code": lang, "model": settings.sarvam_tts_model, "pace": 1.05,
                "speech_sample_rate": 24000}
     if settings.sarvam_tts_speaker:
         payload["speaker"] = settings.sarvam_tts_speaker

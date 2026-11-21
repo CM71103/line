@@ -7,6 +7,8 @@ import ai.equal.companion.data.num
 import ai.equal.companion.data.obj
 import ai.equal.companion.data.str
 import ai.equal.companion.device.Reminders
+import ai.equal.companion.device.PhoneHands
+import ai.equal.companion.device.TaskNotifications
 import ai.equal.companion.voice.Recorder
 import ai.equal.companion.voice.Speaker
 import android.app.Application
@@ -99,6 +101,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val cfg = api.get("/api/v1/config") as JsonObject
                     _ui.update { it.copy(config = cfg) }
                     refreshTasks(); refreshPending()
+                    if (!PhoneHands.isOn) TaskNotifications.reconcile(equal, _ui.value.tasks)
                     _ui.update { it.copy(conn = Conn.ONLINE) }
                     api.events().collect { onEvent(it) }
                 } catch (e: Exception) {
@@ -115,6 +118,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun onEvent(e: JsonObject) {
         val type = e.str("type") ?: return
         if (type == "ping") return
+        if (!PhoneHands.isOn) TaskNotifications.onEvent(equal, e)
         val taskId = e.str("task_id")
         val data = e.obj("data")
         val agentId = e.str("agent_id")

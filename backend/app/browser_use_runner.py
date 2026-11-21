@@ -1,21 +1,22 @@
-"""browser-use on the user's laptop: one persistent, VISIBLE browser that the voice agent drives ("open YouTube and
-play Arijit"). The model behind it follows the same provider order as the rest of Unequal (OpenAI -> compatible ->
-Bedrock). browser-use acts autonomously, so the task is wrapped with hard rules: never pay, send, buy, delete or
-submit forms — stop and report instead (those actions go through Unequal's approval flow)."""
+"""Run Browser Use with a reusable Chromium process on the backend's machine."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import os
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 from .config import settings
 
+if TYPE_CHECKING:
+    from browser_use import Browser
+
 log = logging.getLogger("equal.browser_use")
-_browsers: dict[bool, object] = {}   # headless? -> Browser (one visible, one headless for background jobs)
-_llm = None
-_lock = asyncio.Lock()
-_headless_sem = asyncio.Semaphore(2)  # background jobs in parallel, bounded
+_browsers: dict[bool, Browser] = {}
+_browser_locks = {False: asyncio.Lock(), True: asyncio.Lock()}
+FAILURE = "The browser ran into a problem"
 
 GUARD = ("\n\nRules: never enter passwords, OTPs or card/UPI details; never pay, buy, send messages, delete anything "
          "or submit forms. If the goal needs one of those, stop and say what is needed. Stop as soon as the goal is "
@@ -25,6 +26,8 @@ GUARD = ("\n\nRules: never enter passwords, OTPs or card/UPI details; never pay,
 def _make_llm():
     from browser_use import ChatOpenAI
     if settings.openai_api_key:
+        if settings.openai_low_usage:
+            return ChatOpenAI(model=settings.openai_fast_model, api_key=settings.openai_api_key)
         return ChatOpenAI(model=os.getenv("BROWSER_USE_MODEL", "gpt-4.1-mini"), api_key=settings.openai_api_key)
     if settings.compat_api_key and settings.compat_base_url:
         return ChatOpenAI(model=settings.compat_fast_model or settings.compat_smart_model,
@@ -36,46 +39,61 @@ def _make_llm():
         return None
 
 
-async def _get(headless: bool):
-    global _llm
-    async with _lock:
-        if headless not in _browsers:
-            from browser_use import Browser
-            _browsers[headless] = Browser(headless=headless, keep_alive=True)
-        if _llm is None:
-            _llm = _make_llm()
-    return _browsers[headless], _llm
+async def _browser(headless: bool) -> Browser:
+    if headless not in _browsers:
+        from browser_use import Browser
+
+        executable_path = None
+        if os.getenv("PLAYWRIGHT_BROWSERS_PATH"):
+            from playwright.async_api import async_playwright
+
+            async with async_playwright() as playwright:
+                executable_path = playwright.chromium.executable_path
+        _browsers[headless] = Browser("chromium", headless=headless, keep_alive=True,
+                                      executable_path=executable_path,
+                                      block_ip_addresses=settings.app_env == "production")
+    return _browsers[headless]
 
 
-async def run(task: str, max_steps: int = 15, headless: bool = False, on_step=None) -> str:
-    """Visible (default): the user watches it on the laptop. Headless: a background job that reports back."""
+async def run(task: str, max_steps: int = 15, headless: bool = False) -> str:
     try:
         from browser_use import Agent
-    except ImportError as e:
-        return f"browser-use isn't installed on this machine ({e})."
-    browser, llm = await _get(headless or settings.browser_headless)
-    if llm is None:
-        return "No model is configured for the browser yet — add OPENAI_API_KEY (or another provider) to .env."
-    log.info("browser-use (%s) task: %s", "headless" if headless else "visible", task)
-
-    async def _step_hook(agent):  # report each step to the trace
-        if on_step:
-            try:
-                st = agent.state
-                on_step(getattr(st, "n_steps", None), str(getattr(getattr(st, "last_model_output", None), "next_goal", ""))[:200])
-            except Exception:
-                pass
+    except ImportError:
+        return f"{FAILURE}: Browser Use is unavailable."
+    headless = headless or settings.browser_headless
     try:
-        agent = Agent(task=task + GUARD, llm=llm, browser=browser)
-        if headless:
-            async with _headless_sem:
-                history = await agent.run(max_steps=max_steps, on_step_end=_step_hook)
-        else:
-            history = await agent.run(max_steps=max_steps, on_step_end=_step_hook)
-        return history.final_result() or f"Done: {task}"
-    except TypeError:  # older browser-use without on_step_end
-        history = await Agent(task=task + GUARD, llm=llm, browser=browser).run(max_steps=max_steps)
-        return history.final_result() or f"Done: {task}"
-    except Exception as e:
+        llm = _make_llm()
+        if llm is None:
+            return f"{FAILURE}: no model is configured."
+        # The SDK permits one Agent at a time on each warm browser.
+        async with _browser_locks[headless]:
+            browser = await _browser(headless)
+            with TemporaryDirectory(prefix="unequal-browser-") as workspace:
+                async with Agent(task=task + GUARD, llm=llm, browser=browser, workspace=workspace,
+                                 judge=not settings.openai_low_usage) as agent:
+                    result = await agent.run(max_steps=max_steps, timeout=120)
+        if result.is_done() and result.success is not False and result.final_result():
+            return result.final_result()
+        return f"{FAILURE}: {result.error or result.final_result() or result.status}."
+    except Exception:
         log.exception("browser-use failed")
-        return f"The browser ran into a problem: {e}"
+        return f"{FAILURE}. See the backend logs for details."
+
+
+async def warmup() -> None:
+    try:
+        async with _browser_locks[True]:
+            await (await _browser(True)).start()
+    except Exception:
+        log.exception("browser-use warm-up failed")
+
+
+async def shutdown() -> None:
+    for headless, lock in _browser_locks.items():
+        async with lock:
+            browser = _browsers.pop(headless, None)
+            if browser is not None:
+                try:
+                    await browser.stop()
+                except Exception:
+                    log.exception("browser-use failed to stop Chromium")

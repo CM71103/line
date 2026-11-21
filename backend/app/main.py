@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -12,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import approvals, browser_runtime, context_ingest, db, memory, seed, voice
+from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, line, memory, seed, voice
 from .config import settings
 from .events import bus, task_events
 from .llm import llm
@@ -25,11 +26,13 @@ STATIC = Path(__file__).resolve().parent / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.app_env == "production" and (len(settings.app_token) < 24 or settings.app_token.startswith("replace-with-")):
+        raise RuntimeError("A random APP_TOKEN of at least 24 characters is required in production")
     db.conn()
     if settings.seed_demo and seed.seed():
         log.info("Seeded demo personal context (SEED_DEMO=1)")
     # Tasks interrupted by a restart can't resume their coroutines; mark them honestly.
-    for t in db.query("SELECT id FROM tasks WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED')"):
+    for t in db.query("SELECT id FROM tasks WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED','WAITING_DEVICE')"):
         db.update("tasks", "id", t["id"], {"status": "FAILED", "error": "Interrupted by backend restart"})
     db.execute("UPDATE agent_runs SET status = 'CANCELLED' WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')")
     db.execute("UPDATE approvals SET status = 'expired' WHERE status = 'pending'")
@@ -38,11 +41,26 @@ async def lifespan(app: FastAPI):
         memory.search("warm up bill rent", 1)
     except Exception:
         log.exception("memory warm-up failed")
+    from . import embeddings
+    embeddings.load_async()     # multilingual vectors load in the background; recall is BM25 until ready
     log.info("LLM providers active: %s | browser: %s | voice: %s", llm.active() or "NONE", settings.browser_mode,
-             "sarvam" if settings.sarvam_api_key else "device-only")
-    yield
-    await supervisor.shutdown()
-    await browser_runtime.shutdown()
+             settings.voice_provider if voice.configured() else "device-only")
+    from . import mem0_bridge
+    maintenance = []
+    if mem0_bridge.configured():
+        maintenance.append(asyncio.create_task(mem0_bridge.sync()))
+    if settings.app_env == "production" and settings.browser_headless:
+        maintenance.append(asyncio.create_task(browser_use_runner.warmup()))
+    try:
+        yield
+    finally:
+        for task in maintenance:
+            task.cancel()
+        await asyncio.gather(*maintenance, return_exceptions=True)
+        await supervisor.shutdown()
+        await voice.close()
+        await browser_use_runner.shutdown()
+        await browser_runtime.shutdown()
 
 
 app = FastAPI(title="Unequal AI", version="1.0", lifespan=lifespan)
@@ -53,6 +71,14 @@ try:  # MCP tools (FastMCP) in-process, so they share memory, the supervisor and
     app.mount("/mcp", _mcp.sse_app())
 except Exception as _e:  # backend still works without MCP
     logging.getLogger("equal").warning("MCP tools not mounted: %s", _e)
+
+
+@app.middleware("http")
+async def require_mcp_token(request: Request, call_next):
+    if request.url.path == "/mcp" or request.url.path.startswith("/mcp/"):
+        if settings.app_token and request.headers.get("x-equal-token") != settings.app_token:
+            return Response(status_code=401)
+    return await call_next(request)
 
 
 def auth(request: Request) -> None:
@@ -70,14 +96,58 @@ API = "/api/v1"
 @app.get("/health")
 def health():
     return {"ok": True, "llm": llm.active(), "browser_mode": settings.browser_mode,
-            "voice": bool(settings.sarvam_api_key), "telephony": settings.telephony_enabled}
+            "voice": voice.configured(), "telephony": settings.telephony_enabled}
 
 
 @app.get(f"{API}/config", dependencies=[Depends(auth)])
 def config():
-    return {"llm_providers": llm.active(), "browser_mode": settings.browser_mode, "voice_stt": bool(settings.sarvam_api_key),
-            "voice_tts": bool(settings.sarvam_api_key), "telephony": settings.telephony_enabled,
+    return {"llm_providers": llm.active(), "browser_mode": settings.browser_mode, "voice_stt": voice.configured(),
+            "voice_tts": voice.configured(), "voice_live": settings.voice_live_enabled,
+            "voice_provider": settings.voice_provider, "telephony": settings.telephony_enabled,
             "profile": db.get_profile()}
+
+
+def line_local(request: Request) -> bool:
+    loopback = {"localhost", "127.0.0.1", "::1"}
+    return bool(request.client and request.client.host in loopback and request.url.hostname in loopback)
+
+
+def line_remote() -> bool:
+    return settings.line_remote_enabled and bool(settings.app_token)
+
+
+class LineVisibility(BaseModel):
+    visible: bool
+
+
+@app.get(f"{API}/line", dependencies=[Depends(auth)])
+def line_state(request: Request):
+    available = (line_local(request) and line.available()) or line_remote()
+    return {"available": available, "visible": available and line.running() and line.visible()}
+
+
+@app.post(f"{API}/line/heartbeat", dependencies=[Depends(auth)])
+async def line_heartbeat(request: Request):
+    if not (line_local(request) or line_remote()):
+        raise HTTPException(403, "The Line runs on this computer.")
+    return {"visible": line.heartbeat()}
+
+
+@app.put(f"{API}/line", dependencies=[Depends(auth)])
+async def line_visibility(request: Request, body: LineVisibility):
+    origin = request.headers.get("origin")
+    local = line_local(request) and line.available()
+    allowed_origins = {str(request.base_url).rstrip("/"), settings.public_base_url.rstrip("/")} - {""}
+    if not (local or line_remote()) or (origin and origin not in allowed_origins):
+        raise HTTPException(403, "The Line must be controlled from your Unequal app.")
+    if body.visible and not local and not line.running():
+        raise HTTPException(409, "Start The Line on your Windows desktop and connect it to this server.")
+    try:
+        line.set_visible(body.visible, launch_local=local)
+    except OSError as exc:
+        raise HTTPException(503, "The Line couldn't start.") from exc
+    bus.publish("line.visibility", {"visible": body.visible}, actor="desktop")
+    return {"available": True, "visible": body.visible}
 
 
 # ---- tasks -----------------------------------------------------------------------
@@ -106,17 +176,22 @@ async def create_task(body: TaskIn, request: Request):
     device = request.headers.get("x-equal-device") or ("phone" if "native=1" in (request.headers.get("referer") or "") else "")
     if device:
         devices.set_active(device)
-    sessions.add_turn("user", body.instruction, device)
+    user_turn = sessions.add_turn("user", body.instruction, device)
+    session_id = user_turn["session_id"]
     if body.attachments:   # shared content always goes through the planner
         return supervisor.submit(body.instruction, source=body.source, language=body.language,
-                                 attachments=body.attachments, origin_device=device or None)
+                                 attachments=body.attachments, origin_device=device or None,
+                                 session_id=session_id, record_reply=True)
     from . import router
-    out = await router.handle(body.instruction, device=device, source=body.source, language=body.language)
+    out = await router.handle(body.instruction, device=device, source=body.source, language=body.language,
+                              session_id=session_id,
+                              desktop_links_on_client=device == "desktop" and request.headers.get("x-equal-surface") == "line")
+    links = {"desktop_urls": out["desktop_urls"]} if out["desktop_urls"] else {}
     if out["plan_task"]:
-        return out["plan_task"]
-    task = router.record_quick_task(body.instruction, out["reply"], out["understood"], device)
-    sessions.add_turn("assistant", out["reply"], device, {"task_id": task["id"]})
-    return task
+        return {**out["plan_task"], **links}
+    task = router.record_quick_task(body.instruction, out["reply"], out["understood"], device, session_id=session_id)
+    sessions.add_turn("assistant", out["reply"], device, {"task_id": task["id"]}, session_id=session_id)
+    return {**task, **links}
 
 
 class IntentIn(BaseModel):
@@ -132,9 +207,18 @@ async def detect_intent(body: IntentIn):
 
 
 @app.get(f"{API}/tasks", dependencies=[Depends(auth)])
-def list_tasks(limit: int = 30):
-    return db.query("SELECT id, instruction, language, source, status, error, created_at, updated_at, "
-                    "json_extract(result, '$.spoken') AS spoken FROM tasks ORDER BY created_at DESC LIMIT ?", [limit])
+def list_tasks(limit: int = 30, current_session: bool = False):
+    conditions, args = "", []
+    if current_session:
+        from . import sessions
+        session = sessions.current(create=False)
+        if not session or db.now() - session["last_active"] >= sessions.IDLE_ROLLOVER_S:
+            return []
+        conditions = "WHERE session_id = ? AND source != 'system' "
+        args = [session["id"]]
+    return db.query("SELECT id, instruction, language, source, origin_device, status, error, created_at, updated_at, "
+                    f"json_extract(result, '$.spoken') AS spoken FROM tasks {conditions}ORDER BY created_at DESC LIMIT ?",
+                    [*args, limit])
 
 
 @app.get(f"{API}/tasks/{{task_id}}", dependencies=[Depends(auth)])
@@ -375,22 +459,24 @@ class SpeakIn(BaseModel):
 
 
 @app.post(f"{API}/voice/transcribe", dependencies=[Depends(auth)])
-async def transcribe(audio: UploadFile = File(...), language: str | None = Form(None),
+async def transcribe(request: Request, audio: UploadFile = File(...), language: str | None = Form(None),
                      keyterms: bool = Form(True)):
     data = await audio.read()
     if not data:
         raise HTTPException(400, "empty audio")
     try:
+        timeout = 10 if request.headers.get("x-equal-surface") == "line" else 45
         return await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
-                                      language, use_keyterms=keyterms)
+                                      language, use_keyterms=keyterms, timeout=timeout)
     except voice.VoiceUnavailable as e:
         raise HTTPException(503, str(e))
 
 
 @app.post(f"{API}/voice/speak", dependencies=[Depends(auth)])
-async def speak(body: SpeakIn):
+async def speak(body: SpeakIn, request: Request):
     try:
-        wav = await voice.speak(body.text, body.language)
+        timeout = 6 if request.headers.get("x-equal-surface") == "line" else 45
+        wav = await voice.speak(body.text, body.language, timeout=timeout)
     except voice.VoiceUnavailable as e:
         raise HTTPException(503, str(e))
     return Response(wav, media_type="audio/wav")
@@ -400,6 +486,8 @@ async def speak(body: SpeakIn):
 def voice_token(request: Request, device: str = "desktop"):
     """A fresh LiveKit room + token per call; the voice agent worker joins new rooms automatically. The caller's
     device (phone / desktop) travels as a participant attribute so the agent knows where the user is."""
+    if not settings.voice_live_enabled:
+        raise HTTPException(503, "Live calls are disabled. Use push-to-talk.")
     from livekit import api as lk_api
     from . import devices
     devices.hello(device, {"name": device})
@@ -462,7 +550,7 @@ class PhoneResult(BaseModel):
 
 
 @app.post(f"{API}/phone/hello", dependencies=[Depends(auth)])
-def phone_hello(body: PhoneHello):
+async def phone_hello(body: PhoneHello):
     from . import devices, phone
     devices.hello("phone", body.model_dump())
     return phone.hello(body.model_dump())
@@ -488,6 +576,94 @@ def device_hello(body: DeviceHello):
     if body.active:
         devices.set_active(body.device)
     return st
+
+
+# ---- knowledge: commitments, user model, relations, context preview --------------------------------------------
+class CommitmentIn(BaseModel):
+    title: str
+    detail: str = ""
+    device: str | None = None
+    importance: int = 3
+    effort: int = 2
+    person: str | None = None
+    due_at: float | None = None
+
+
+@app.get(f"{API}/knowledge/pending", dependencies=[Depends(auth)])
+def knowledge_pending(device: str | None = None):
+    """Open commitments ranked by the user's own priorities, with the reasons for each rank."""
+    from . import knowledge
+    return {"pending": knowledge.prioritized(device), "weights": knowledge.WEIGHTS}
+
+
+@app.post(f"{API}/knowledge/pending", dependencies=[Depends(auth)], status_code=201)
+def knowledge_add(body: CommitmentIn):
+    from . import knowledge
+    return knowledge.add_commitment(body.title, detail=body.detail, device=body.device, importance=body.importance,
+                                    effort=body.effort, person=body.person, due_at=body.due_at, source="user")
+
+
+@app.patch(f"{API}/knowledge/pending/{{cid}}", dependencies=[Depends(auth)])
+def knowledge_edit(cid: str, body: dict):
+    from . import knowledge
+    allowed = {k: v for k, v in body.items() if k in ("title", "detail", "importance", "effort", "device", "status", "due_at")}
+    knowledge.set_commitment(cid, **allowed)
+    return db.get("commitments", "id", cid)
+
+
+@app.post(f"{API}/knowledge/run-pending", dependencies=[Depends(auth)])
+async def knowledge_run(device: str = "desktop"):
+    from . import router
+    return {"reply": router.run_pending(device)}
+
+
+@app.get(f"{API}/knowledge/user-model", dependencies=[Depends(auth)])
+def user_model_get():
+    from . import knowledge
+    return {"model": knowledge.user_model(), "prompt": knowledge.user_model_prompt()}
+
+
+@app.patch(f"{API}/knowledge/user-model", dependencies=[Depends(auth)])
+def user_model_patch(body: dict):
+    from . import knowledge
+    return {"model": knowledge.update_user_model(body, source="user")}
+
+
+@app.get(f"{API}/knowledge/relations", dependencies=[Depends(auth)])
+def relations_list(entity: str | None = None, limit: int = 100):
+    from . import knowledge
+    knowledge.init()
+    rows = knowledge.neighbors(entity, 2, limit) if entity else db.query(
+        "SELECT * FROM relations WHERE invalid_at IS NULL ORDER BY created_at DESC LIMIT ?", [limit])
+    return {"relations": rows, "readable": knowledge.describe(rows)}
+
+
+@app.get(f"{API}/context/preview", dependencies=[Depends(auth)])
+def context_preview(q: str, device: str = ""):
+    """Exactly what the planner would see for this request (no LLM call) — for debugging context engineering."""
+    from . import context, sessions
+    layers = context.build({"id": "", "instruction": q, "origin_device": device or None,
+                            "session_id": sessions.current_id()}, publish=False)
+    return {"layers": layers, "chars": {k: len(v) for k, v in layers.items()}, "rendered": context.render(layers)}
+
+
+@app.get(f"{API}/knowledge/export.md", dependencies=[Depends(auth)])
+def knowledge_export():
+    """Everything Unequal knows about you, as one readable Markdown file (yours to keep or edit)."""
+    from fastapi.responses import PlainTextResponse
+
+    from . import knowledge
+    knowledge.init()
+    m = knowledge.user_model()
+    out = ["# What Unequal knows about you", "", "## You", "", "```json", json.dumps(m, ensure_ascii=False, indent=1), "```", ""]
+    out += ["## Pending, most important first", ""] + [f"- {x['title']} — {', '.join(x['why']) or 'normal'}"
+                                                     for x in knowledge.prioritized(None)] + [""]
+    rel = db.query("SELECT * FROM relations WHERE invalid_at IS NULL ORDER BY created_at")
+    out += ["## Connections", ""] + [f"- {s}" for s in knowledge.describe(rel)] + [""]
+    mems = db.query("SELECT category, content FROM memories WHERE status = 'active' AND invalid_at IS NULL "
+                    "AND sensitive = 0 ORDER BY category, created_at")
+    out += ["## Facts", ""] + [f"- [{r['category']}] {r['content']}" for r in mems]
+    return PlainTextResponse("\n".join(out), media_type="text/markdown; charset=utf-8")
 
 
 @app.get(f"{API}/devices", dependencies=[Depends(auth)])
@@ -536,7 +712,7 @@ def phone_status():
 
 
 @app.post(f"{API}/phone/result", dependencies=[Depends(auth)])
-def phone_result(body: PhoneResult):
+async def phone_result(body: PhoneResult):
     from . import phone
     return {"accepted": phone.result(body.cmd_id, body.model_dump())}
 
@@ -610,6 +786,11 @@ def evals():
 def overlay():
     """The Line: the floating desktop bar (shown by desktop/the_line.py)."""
     return FileResponse(STATIC / "overlay.html")
+
+
+@app.get("/overlay/greeting.wav", include_in_schema=False)
+def overlay_greeting():
+    return FileResponse(STATIC / "overlay-greeting.wav", media_type="audio/wav")
 
 
 @app.get("/app", response_class=HTMLResponse)

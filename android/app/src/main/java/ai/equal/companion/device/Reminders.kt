@@ -17,7 +17,7 @@ object Reminders {
     fun createChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel("agents", "Agent updates", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(TaskNotifications.CHANNEL, "Agent updates", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     fun schedule(context: Context, title: String, note: String, atMillis: Long) {
