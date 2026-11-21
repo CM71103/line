@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
-from .. import db, email_client, memory
+from .. import db, email_client, memory, policy
 from ..config import settings
 from ..llm import llm
 from .base import WorkerContext, WorkerError
@@ -135,6 +135,15 @@ async def run(ctx: WorkerContext) -> dict:
     edits = decision.get("payload") or {}
     body = edits.get("message") or draft.message
     subject = edits.get("subject") or subject
+
+    # Sentinel-lite: every destination must be a known contact or typed by the user — never taken from content.
+    gate = policy.authorize_send(recipients, ctx.user_typed)
+    ctx.tool("policy.authorize_send", ", ".join(r.get("email") or r.get("phone") or r["name"] for r in recipients),
+             "allowed" if gate["allowed"] else f"DENIED {gate['denied']}", status="ok" if gate["allowed"] else "blocked")
+    if not gate["allowed"]:
+        ctx.emit("security.blocked", action=f"message.{channel}", denied=gate["denied"])
+        raise WorkerError(f"Blocked by policy: {', '.join(gate['denied'])} isn't one of your contacts and you didn't "
+                          f"type it — nothing was sent.")
 
     if channel == "email":
         if not email_client.configured():

@@ -24,6 +24,7 @@ class WorkerContext:
         self.deps = deps                    # step_id -> {"role", "title", "status", "output"|"error"}
         self.memory_context = memory_context
         self.language = task.get("language") or "en-IN"
+        self.user_typed: set[str] = set()   # values the USER typed this task (trusted for routing by the gate)
 
     # ---- identity ----------------------------------------------------------------
     @property
@@ -89,6 +90,7 @@ class WorkerContext:
             return None
         value = ((decision.get("payload") or {}).get("value") or "").strip()
         if value:
+            self.user_typed.add(value)
             return {"value": value}
         if decision.get("choice"):
             return {"choice": decision["choice"]}

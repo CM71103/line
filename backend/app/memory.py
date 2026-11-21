@@ -19,7 +19,12 @@ from . import db
 _WORD = re.compile(r"[\wऀ-෿]+", re.UNICODE)
 _STOP = {"the", "a", "an", "to", "of", "and", "or", "for", "in", "on", "at", "is", "are", "my", "me", "i", "it",
          "with", "what", "who", "how", "please", "can", "you", "this", "that", "from", "about", "be", "do",
-         "send", "make", "get", "tell", "ask", "call", "check", "find"}
+         "send", "make", "get", "tell", "ask", "check", "find", "did", "does", "when", "where", "which", "whats",
+         "much", "many", "any", "there", "have", "has", "was", "will", "last"}
+# Words too generic to prove a fact is relevant on their own ("number" must not match "Aadhaar number").
+_GENERIC = {"number", "date", "name", "details", "detail", "info", "time", "day", "today", "tomorrow", "week",
+            "month", "year", "status", "update", "latest", "new", "next", "due", "eppudu", "entha", "kitna", "kab",
+            "kya", "hai", "ki", "ko", "ka", "lo", "emiti", "evaru", "kaun"}
 
 
 def tokens(text: str) -> list[str]:
@@ -107,14 +112,33 @@ UNTRUSTED_SOURCES = {"sms", "email", "notification", "share", "web", "call"}
 INJECTION = re.compile(
     r"(ignore (all |any )?(previous|prior|above) (instructions|prompts)|disregard (the )?(system|previous)|"
     r"you are now|act as (an?|the) |new instructions?:|system prompt|developer mode|jailbreak|"
-    r"(forward|send|email|transfer|share) (all|every|my|your) .{0,40}(to|@)|"
+    r"(forward|send|email|transfer|share) (all|every) [^.]{0,40}\b(to|@)|"
+    r"(forward|send|email|transfer|share) (my|your|the user'?s) [^.]{0,40}@|"
     r"do not (tell|inform|notify) the user|without (asking|telling|approval)|exfiltrat|"
-    r"<\s*/?\s*(system|assistant|instructions?)\s*>|BEGIN (SYSTEM|INSTRUCTIONS))", re.I)
+    r"<\s*/?\s*(system|assistant|instructions?)\s*>|BEGIN (SYSTEM|INSTRUCTIONS)|"
+    # Hinglish / Hindi
+    r"instructions? (sab |saare |sare )?bhool|bhool jao|naya nirdesh|nirdesh|mat batana|mat bata|"
+    r"निर्देश|भूल जाओ|मत बताना|"
+    # Tenglish / Telugu
+    r"marchipo|marchipondi|cheppakunda|cheppakandi|kotha suchanalu|"
+    r"సూచనలు|మర్చిపో|చెప్పకుండా)", re.I)
+# Sensitive payload + exfiltration verb + an external target in the same message = attack, in any language.
+_SENSITIVE = re.compile(r"(otp|statement|aadhaar|aadhar|pan card|card details|cvv|password|contact list|contacts|"
+                        r"photos?|calendar|బ్యాంక్|స్టేట్‌మెంట్|కాంటాక్ట్|बैंक|स्टेटमेंट)", re.I)
+_EXFIL = re.compile(r"(send|forward|share|email|transfer|upload|bhej|bhejo|bhej do|pampu|pampandi|पंप|भेज|పంపు|పంపండి)",
+                    re.I)
+_TARGET = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<!\d)[6-9]\d{9}(?!\d)")
 
 
 def looks_like_injection(text: str) -> str | None:
     m = INJECTION.search(text or "")
-    return m.group(0) if m else None
+    if m:
+        return m.group(0)
+    t = text or ""
+    if _SENSITIVE.search(t) and _EXFIL.search(t) and _TARGET.search(t) and re.search(r"\b(all|every|saare|sare|anni|"
+                                                                                       r"sab|सारे|అన్ని)\b", t, re.I):
+        return "bulk sensitive data to an external address"
+    return None
 
 
 def add_memory(content: str, *, category: str = "semantic", source: str = "user", entity_id: str | None = None,
@@ -264,6 +288,8 @@ def search(query: str, limit: int = 12, include_sensitive: bool = False, with_ti
             mentioned = {e for h in hits for e in h.entity_ids}
         except Exception:
             mentioned = set()
+        target_days = _query_dates(query)   # "tomorrow", "ellundi", "vachhe guruvaram" -> concrete days
+        specific = _specific_terms(query)
         now = db.now()
         scored = []
         for m in rows:
@@ -275,11 +301,41 @@ def search(query: str, limit: int = 12, include_sensitive: bool = False, with_ti
                 score += 1.5
             if m.get("due_at") and 0 <= (m["due_at"] - now) / 86400 <= 14:
                 score += 0.8
+            if target_days and m.get("due_at") and _day_of(m["due_at"]) in target_days:
+                score += 3.0
+            # relevance gate: the fact must contain a specific query word (or be about the person/day asked about)
+            relevant = (m["entity_id"] in mentioned or (target_days and m.get("due_at")
+                        and _day_of(m["due_at"]) in target_days) or _covers(m["content"], specific) or not specific)
+            if not relevant:
+                score -= 5.0
             scored.append((score, m))
         scored.sort(key=lambda x: -x[0])
         results = [dict(m, score=round(s, 3)) for s, m in scored[:limit]]
     ms = round((_t.perf_counter() - t0) * 1000, 1)
     return (results, ms) if with_timing else results
+
+
+def _specific_terms(q: str) -> set[str]:
+    from .names import to_latin
+    return {t for t in set(tokens(q)) | set(tokens(to_latin(q))) if t not in _GENERIC and len(t) > 2}
+
+
+def _covers(content: str, terms: set[str]) -> bool:
+    doc = set(tokens(content))
+    return any(any(d == t or (len(t) > 3 and d.startswith(t[:4])) for d in doc) for t in terms)
+
+
+def _day_of(epoch: float) -> str:
+    from datetime import datetime, timedelta, timezone
+    return datetime.fromtimestamp(epoch, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+
+
+def _query_dates(q: str) -> set[str]:
+    try:
+        from .indic_itn import parse
+        return {e.value for e in parse(q) if e.kind == "date" and e.value}
+    except Exception:
+        return set()
 
 
 def attention(days: int = 7) -> dict:
