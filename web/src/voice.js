@@ -61,7 +61,16 @@ export async function transcribe(blob) {
   return r.json();
 }
 
+let playing = null, generation = 0;
+export function stopSpeaking() {                 // a new request or the mic cuts the answer off
+  generation++;
+  try { playing?.stop(); } catch { /* already finished */ }
+  playing = null;
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+}
+
 export async function speak(text, onLevel, onEnd, lang = "en-IN") {
+  const mine = ++generation;
   try {
     const r = await fetch(BASE + "/api/v1/voice/speak", {
       method: "POST",
@@ -71,7 +80,9 @@ export async function speak(text, onLevel, onEnd, lang = "en-IN") {
     });
     if (!r.ok) throw new Error("no tts");
     const audio = await ctx().decodeAudioData(await r.arrayBuffer());
+    if (mine !== generation) { onEnd(); return; }          // stopped while the audio was being made
     const src = ctx().createBufferSource();
+    playing = src;
     const an = ctx().createAnalyser();
     an.fftSize = 1024;
     src.buffer = audio;

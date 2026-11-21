@@ -39,7 +39,8 @@ def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
         w = rect.right - rect.left
         pill = gdi32.CreateRoundRectRgn(0, 0, w + 1, int(PILL_H * s) + 1, int(PILL_H * s), int(PILL_H * s))
         for top, bottom in sections:
-            panel = gdi32.CreateRoundRectRgn(0, int(top * s), w + 1, int(bottom * s) + 1, int(32 * s), int(32 * s))
+            r = min(23, (bottom - top) / 2) if bottom - top <= PILL_H + 2 else 16      # same radius as the page's CSS
+            panel = gdi32.CreateRoundRectRgn(0, int(top * s), w + 1, int(bottom * s) + 1, int(2 * r * s), int(2 * r * s))
             gdi32.CombineRgn(pill, pill, panel, 2)  # RGN_OR
             gdi32.DeleteObject(panel)
         if not user32.SetWindowRgn(hwnd, pill, True):
@@ -153,7 +154,8 @@ def main() -> None:
         pass
     url = f"{BACKEND}/overlay" + (f"?token={TOKEN}" if TOKEN else "")
     win = webview.create_window("Unequal", url, width=W, height=H_COLLAPSED,
-                                x=(api.screen_w - W) // 2, y=4, frameless=True, on_top=True, transparent=True,
+                                x=(api.screen_w - W) // 2, y=4, frameless=True, on_top=True, transparent=False, background_color="#FFFFFF",   # shape = SetWindowRgn, never a black backdrop
+
                                 easy_drag=False, resizable=False, shadow=False, focus=True, min_size=(W, H_COLLAPSED))
     api.win = win
     win.expose(api.move_by, api.resize_sections, api.open_link)

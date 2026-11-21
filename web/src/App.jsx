@@ -8,7 +8,7 @@ import You from "./pages/You.jsx";
 import Activity from "./pages/Activity.jsx";
 import Trace from "./pages/Trace.jsx";
 import Evals from "./pages/Evals.jsx";
-import { speak, startRecording, transcribe } from "./voice.js";
+import { speak, startRecording, stopSpeaking, transcribe } from "./voice.js";
 
 const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["Trace", "trace"], ["Evals", "evals"]];
 const DEV_ONLY = new Set(["trace", "evals"]);       // developer pages: shown on the PC, hidden in the phone app / on small screens
@@ -111,6 +111,7 @@ export default function App() {
   const send = async (t, byVoice = false, language) => {
     const v = (t ?? text).trim();
     if (!v) return;
+    stopSpeaking();                              // a new request cuts off the old answer
     const id = ++reqId.current;                  // a new request is always accepted; the screen follows the newest one
     busy.current = true;
     setWorking(true);
@@ -163,6 +164,7 @@ export default function App() {
 
   const toggleMic = async () => {
     if (micOpening.current) return;              // the mic works while a request runs; speaking replaces it
+    stopSpeaking();                              // pressing the mic while it talks interrupts it
     micOpening.current = true;
     try {
     if (rec) {
