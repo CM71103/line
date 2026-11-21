@@ -12,6 +12,15 @@ _NUMBERED = re.compile(r"^[ \t]*(\d+)[.)]\s+", re.M)
 _LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
 
 
+_ADDRESS = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hey there)[\s,]+)?(?:friday|unequal)\b[\s,.:!-]*", re.I)
+
+
+def strip_address(text: str) -> str:
+    """'Hey Friday, play ...' -> 'play ...' (the assistant answers to its name; a bare 'Hey Friday' stays as it is)."""
+    out = _ADDRESS.sub("", text or "", count=1)
+    return out.strip() or (text or "").strip()
+
+
 def plain(text: str) -> str:
     """Strip markdown (bold, italics, headings, backticks) and normalise bullets to '• ', one item per line."""
     if not text:

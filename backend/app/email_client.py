@@ -108,5 +108,30 @@ def _search_sync(terms: list[str], days: int, limit: int) -> list[dict]:
         return out
 
 
+def _latest_sync(n: int) -> list[dict]:
+    """The newest n messages by position: one SELECT and n small fetches (about a second, however big the inbox)."""
+    with imaplib.IMAP4_SSL(settings.imap_host, timeout=30) as m:
+        m.login(settings.email_address, settings.email_password)
+        typ, data = m.select("INBOX", readonly=True)
+        total = int(data[0]) if typ == "OK" and data and data[0] else 0
+        out = []
+        for i in range(total, max(total - n, 0), -1):
+            typ, data = m.fetch(str(i), "(BODY.PEEK[]<0.60000>)")          # headers + the start of the body is plenty
+            if typ != "OK" or not data or not isinstance(data[0], tuple):
+                continue
+            msg = email.message_from_bytes(data[0][1])
+            try:
+                when = parsedate_to_datetime(msg.get("Date")).isoformat(timespec="minutes")
+            except Exception:
+                when = msg.get("Date", "")
+            out.append({"id": str(i), "from": _dec(msg.get("From")), "to": _dec(msg.get("To")),
+                        "subject": _dec(msg.get("Subject")), "date": when, "text": " ".join(_text_of(msg).split())[:1500]})
+        return out
+
+
+async def latest(n: int = 5) -> list[dict]:
+    return await asyncio.to_thread(_latest_sync, max(1, min(n, 20)))
+
+
 async def search(terms: list[str], days: int = 14, limit: int = 15) -> list[dict]:
     return await asyncio.to_thread(_search_sync, terms, days, limit)

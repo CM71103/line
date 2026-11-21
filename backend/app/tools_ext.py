@@ -38,6 +38,32 @@ async def read_page(url: str) -> str:
         return _j({"error": f"Couldn't read that page ({type(e).__name__})."})
 
 
+@tool
+async def play_latest_video(channel: str, device: str = "") -> str:
+    """Open a YouTube channel's NEWEST video and start it, on the device the user is on (or device="phone" or
+    "desktop"). For 'play MrBeast's latest video', 'open the newest Veritasium upload'. Returns the title and date so you
+    can tell the user what is playing. It does not read the video aloud. If the channel can't be matched it says so."""
+    from . import devices, phone, youtube
+    found = await youtube.latest(channel)
+    if "error" in found:
+        return _j(found)
+    video = found["videos"][0]
+    target = (device or devices.active() or "desktop").lower()
+    target = "phone" if "phone" in target else "desktop"
+    info = {"channel": found["channel"], "title": video["title"], "published": video["published"], "url": video["url"], "device": target}
+    if target == "phone":
+        if not devices.is_online("phone"):
+            return _j({**info, "status": "queued", "note": "Your phone is offline, so the video will open when it is back."})
+        try:
+            await phone.command("open_url", {"url": video["url"]})
+        except Exception as e:
+            return _j({**info, "status": "failed", "error": f"Couldn't open it on the phone: {e}"})
+        return _j({**info, "status": "playing"})
+    import webbrowser
+    ok = webbrowser.open(video["url"])
+    return _j({**info, "status": "playing" if ok else "failed"})
+
+
 # ---- Groww: reads are free, orders need the user's Yes ------------------------------------------------------------
 def _groww_guard() -> str | None:
     return None if groww.configured() else _j({"error": "Groww isn't connected yet. Add GROWW_API_KEY and GROWW_API_SECRET to .env."})

@@ -42,6 +42,8 @@ def _friendly(exc: Exception) -> str:
 
 async def handle(text: str, *, device: str = "", source: str = "text", language: str | None = None,
                  session_id: str | None = None, desktop_links_on_client: bool = False) -> dict:
+    from .textutil import strip_address
+    text = strip_address(text)                    # "Hey Friday, ..." -> the request itself
     device = device or "desktop"
     with devices.request_device(device, allow_phone=devices.phone_requested(intent.to_latin(text))):
         return await _handle(text, device=device, source=source, language=language, session_id=session_id,
@@ -62,7 +64,7 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
     if agent.available():
         # Rules only (~1 ms). Certain commands run instantly; everything else is decided by the tool-calling agent.
         u = await intent.understand(text, device or devices.active(), use_llm=False)
-        if not _is_fast(u) and not mixed_request(u["clauses"]):
+        if not _is_fast(u):          # the agent runs independent tool calls in parallel itself
             try:
                 out = await agent.run(text, device=device, session_id=session_id, spoken=source == "voice")
                 bus.publish("intent.understood", {"text": text, "tier": "agent", "tools": [t["name"] for t in out["tools"]],

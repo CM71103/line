@@ -39,6 +39,7 @@ TOOLS: dict[str, tuple[str, str | None]] = {
     "add_todo": ("Adding to your to-dos", "unequal"), "session_recap": ("Recalling our conversation", "unequal"),
     "my_calendar": ("Reading your calendar", "googlecalendar"), "read_inbox": ("Reading your email", "gmail"),
     "message_someone": ("Drafting a message to {who}", None),
+    "play_latest_video": ("Opening the latest {channel} video", "youtube"),
     "search_web": ("Searching the web", "web"), "world_news": ("Reading the news", "web"),
     "read_page": ("Reading {site}", None),
     "open_on_phone": ("Opening {app} on your phone", None), "do_on_phone": ("Working on your phone", "phone"),
@@ -142,7 +143,7 @@ def _brand_from_args(args: dict) -> str | None:
 def step_info(tool: str, args: dict | None) -> dict:
     args = args if isinstance(args, dict) else {}
     template, brand = TOOLS.get(tool, (tool.replace("_", " ").capitalize(), None))
-    fill = {"who": args.get("who") or "them", "app": str(args.get("app") or "the app").strip() or "the app",
+    fill = {"channel": args.get("channel") or "YouTube", "who": args.get("who") or "them", "app": str(args.get("app") or "the app").strip() or "the app",
             "site": _site(str(args.get("url") or "")) or "a page", "device": args.get("device") or "device"}
     try:
         label = template.format(**fill)
