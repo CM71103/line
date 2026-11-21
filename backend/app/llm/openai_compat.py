@@ -43,7 +43,13 @@ class OpenAICompatible:
         system = prompt.system + (("\n\n" + system_extra) if system_extra else "")
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
-    async def _complete(self, messages: list[dict], tier: Tier, max_tokens: int, json_mode: bool) -> str:
+    # reasoning_effort values by model generation; the first one the model accepts is remembered
+    _EFFORTS = ("none", "minimal", "low")
+    _effort_ok: str | None = None
+    _effort_unsupported = False
+
+    async def _complete(self, messages: list[dict], tier: Tier, max_tokens: int, json_mode: bool,
+                        reasoning: str | None = None) -> str:
         kwargs: dict = {
             "model": self._smart if tier == "smart" else self._fast,
             "messages": messages,
@@ -51,6 +57,17 @@ class OpenAICompatible:
         }
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
+        if reasoning == "off" and self.name == "openai" and not self._effort_unsupported:
+            candidates = [self._effort_ok] if self._effort_ok else list(self._EFFORTS)
+            for effort in candidates:
+                try:
+                    resp = await self._get().chat.completions.create(**kwargs, reasoning_effort=effort)
+                    self._effort_ok = effort
+                    return (resp.choices[0].message.content or "").strip()
+                except BadRequestError as e:
+                    if "reasoning" not in str(e).lower():
+                        raise
+            self._effort_unsupported = True      # not a reasoning model: nothing to turn off
         resp = await self._get().chat.completions.create(**kwargs)
         return (resp.choices[0].message.content or "").strip()
 
@@ -61,11 +78,11 @@ class OpenAICompatible:
     async def json(self, prompt: Prompt, model: type[M], tier: Tier) -> M:
         messages = self._messages(prompt, schema_instruction(model))
         if self._low_usage:
-            raw = await self._complete(messages, tier, prompt.max_tokens, True)
+            raw = await self._complete(messages, tier, prompt.max_tokens, True, prompt.reasoning)
             return parse_json_model(raw, model)
         budget = max(prompt.max_tokens, 6000)
         try:
-            raw = await self._complete(messages, tier, budget, self._json_mode)
+            raw = await self._complete(messages, tier, budget, self._json_mode, prompt.reasoning)
         except BadRequestError:
             if not self._json_mode:
                 raise

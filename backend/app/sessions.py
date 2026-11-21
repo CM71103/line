@@ -54,22 +54,8 @@ def add_turn(role: str, text: str, device: str = "", meta: dict | None = None, *
                 db.update("sessions", "id", s["id"], {"title": text[:80]})
     from .events import bus
     bus.publish("session.turn", {"role": role, "device": device, "text": text[:500]}, actor=role, session_id=s["id"])
-    if role == "user" and text:   # learn from what the user said, in the background (never slows the reply)
-        try:
-            from . import knowledge
-            loop = asyncio.get_running_loop()
-            ctx = transcript_text(s["id"], 8)
-            loop.create_task(_safe_extract(knowledge, text, device, s["id"], ctx))
-        except RuntimeError:
-            pass
+    # Nothing else happens here on purpose: embedding, extraction and summaries run AFTER the call (consolidate.py).
     return row
-
-
-async def _safe_extract(knowledge, text, device, session_id, ctx):
-    try:
-        await knowledge.extract_turn(text, device=device, session_id=session_id, context=ctx)
-    except Exception as e:  # memory extraction must never break the conversation
-        log.warning("extraction failed: %s", e)
 
 
 def transcript(session_id: str | None = None, last: int = 40) -> list[dict]:

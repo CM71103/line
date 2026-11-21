@@ -41,12 +41,13 @@ async def lifespan(app: FastAPI):
         memory.search("warm up bill rent", 1)
     except Exception:
         log.exception("memory warm-up failed")
-    from . import embeddings
+    from . import consolidate, embeddings
     embeddings.load_async()     # multilingual vectors load in the background; recall is BM25 until ready
+    consolidate.init()
     log.info("LLM providers active: %s | browser: %s | voice: %s", llm.active() or "NONE", settings.browser_mode,
              settings.voice_provider if voice.configured() else "device-only")
     from . import mem0_bridge
-    maintenance = []
+    maintenance = [asyncio.create_task(consolidate.scheduler())]   # consolidates quiet conversations
     if mem0_bridge.configured():
         maintenance.append(asyncio.create_task(mem0_bridge.sync()))
     if settings.app_env == "production" and settings.browser_headless:
@@ -664,6 +665,37 @@ def knowledge_export():
                     "AND sensitive = 0 ORDER BY category, created_at")
     out += ["## Facts", ""] + [f"- [{r['category']}] {r['content']}" for r in mems]
     return PlainTextResponse("\n".join(out), media_type="text/markdown; charset=utf-8")
+
+
+@app.post(f"{API}/call/start", dependencies=[Depends(auth)])
+def call_start():
+    """A live voice call began (also sent as a heartbeat). Embedding/indexing is paused until it ends."""
+    from . import embeddings
+    embeddings.set_live(True)
+    return {"live": True}
+
+
+@app.post(f"{API}/call/end", dependencies=[Depends(auth)])
+def call_end():
+    """The call is over: resume vector work and consolidate the conversation (facts, commitments, summary, then act)."""
+    from . import consolidate, embeddings
+    embeddings.set_live(False)
+    consolidate.end_session()
+    return {"live": False, "consolidating": True}
+
+
+@app.post(f"{API}/session/consolidate", dependencies=[Depends(auth)])
+async def session_consolidate(session_id: str | None = None, force: bool = False):
+    from . import consolidate, sessions
+    sid = session_id or (sessions.current(create=False) or {}).get("id")
+    return await consolidate.consolidate(sid, force=force) if sid else {"skipped": "no session"}
+
+
+@app.get(f"{API}/session/search", dependencies=[Depends(auth)])
+def session_search(q: str, k: int = 5):
+    """Search what was actually said across conversations, by meaning (available once calls have been consolidated)."""
+    from . import consolidate
+    return {"turns": consolidate.recall_turns(q, k)}
 
 
 @app.get(f"{API}/devices", dependencies=[Depends(auth)])

@@ -303,7 +303,8 @@ facts about people/relationships/things, commitments for LATER (asked, promised,
 Today is {today}."""
 
 
-async def extract_turn(text: str, *, device: str = "", session_id: str | None = None, context: str = "") -> dict:
+async def extract_turn(text: str, *, device: str = "", session_id: str | None = None, context: str = "",
+                       whole: bool = False) -> dict:
     from datetime import datetime, timedelta, timezone
 
     from . import intent, memory
@@ -311,13 +312,14 @@ async def extract_turn(text: str, *, device: str = "", session_id: str | None = 
     if not text.strip() or memory.looks_like_injection(text) or not llm.active():
         return {"skipped": True}
     clause = intent.classify_clause(text, device)
-    if clause.intent == "smalltalk" or (clause.intent == "open_app" and not clause.slots.get("query")
-                                       and len(intent.split_clauses(text)) == 1):
+    if not whole and (clause.intent == "smalltalk" or (clause.intent == "open_app" and not clause.slots.get("query")
+                                                       and len(intent.split_clauses(text)) == 1)):
         return {"skipped": True}
     ist = timezone(timedelta(hours=5, minutes=30))
     x = await llm.json(EXTRACT_SYSTEM.format(today=datetime.now(ist).strftime("%A %d %b %Y")),
-                       f"Recent conversation:\n{context[-2000:]}\n\nLatest user message ({device or 'unknown device'}): {text}",
-                       Extraction, tier="fast", max_tokens=1500)
+                       (f"Whole conversation (extract from the USER's side; assistant lines are context only):\n{context[-9000:]}"
+                        if whole else f"Recent conversation:\n{context[-2000:]}\n\nLatest user message ({device or 'unknown device'}): {text}"),
+                       Extraction, tier="fast", max_tokens=2500 if whole else 1500, reasoning="off")
 
     def ent(name: str) -> str | None:
         if not name or name.lower() in ("me", "i", "user", "myself"):
@@ -326,7 +328,7 @@ async def extract_turn(text: str, *, device: str = "", session_id: str | None = 
         return c[0]["id"] if len(c) == 1 else None
 
     out = {"facts": 0, "relations": 0, "commitments": 0, "profile": False}
-    for f in x.facts[:8]:
+    for f in x.facts[:20 if whole else 8]:
         s = ent(f.subject) or f.subject
         o = (ent(f.object) or f.object) if f.object_is_entity else f.object
         memory.add_memory(f.text, category="semantic", source=f"conversation:{device or 'unknown'}",
@@ -336,7 +338,7 @@ async def extract_turn(text: str, *, device: str = "", session_id: str | None = 
                      confidence=0.8)
         out["facts"] += 1
         out["relations"] += 1
-    for cm in x.commitments[:5]:
+    for cm in x.commitments[:10 if whole else 5]:
         due = None
         if cm.due:
             try:

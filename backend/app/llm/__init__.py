@@ -42,8 +42,8 @@ class Router:
         raise LLMUnavailable("; ".join(errors) or "no LLM provider configured")
 
     async def json(self, system: str, user: str, model: type[M], *, tier: Tier = "smart",
-                   images: list[Image] | None = None, max_tokens: int = 4000) -> M:
-        prompt = Prompt(system, user, images or [], max_tokens)
+                   images: list[Image] | None = None, max_tokens: int = 4000, reasoning: str | None = None) -> M:
+        prompt = Prompt(system, user, images or [], max_tokens, reasoning)
         errors = []
         for p in self.providers:
             if not p.configured():

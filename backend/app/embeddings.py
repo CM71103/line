@@ -28,8 +28,25 @@ def _ensure_schema() -> None:
     db.execute(SCHEMA)
 
 
+_live = {"until": 0.0}
+LIVE_TTL_S = 900          # a call that stops sending heartbeats is treated as over after 15 minutes
+
+
+def set_live(on: bool) -> None:
+    """The voice agent tells us a call started/ended. While live, NOTHING embeds: all vector work waits for the
+    call to end, so it can never add latency or CPU contention to the conversation."""
+    import time
+    _live["until"] = time.time() + LIVE_TTL_S if on else 0.0
+
+
+def live() -> bool:
+    import time
+    return time.time() < _live["until"]
+
+
 def ready() -> bool:
-    return _state["model"] is not None
+    """Usable right now: model loaded AND no call in progress."""
+    return _state["model"] is not None and not live()
 
 
 def load_async() -> None:
@@ -53,7 +70,7 @@ def load_async() -> None:
 
 def embed(texts: list[str]) -> np.ndarray | None:
     m = _state["model"]
-    if m is None or not texts:
+    if m is None or not texts or live():
         return None
     from .names import to_latin
     vecs = np.array(list(m.embed([f"{t} {to_latin(t)}" if to_latin(t) != t else t for t in texts])), dtype=np.float32)

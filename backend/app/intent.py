@@ -85,7 +85,8 @@ class LLMClause(BaseModel):
     intent: Intent
     confidence: float = Field(ge=0, le=1)
     app: str | None = None
-    query: str | None = None
+    query: str | None = None          # what to search/play, in the user's own words, without filler
+    play: bool = False                # the user wants it to START (play/chalao/pettu...), not just open or search
     device: Literal["phone", "desktop", ""] = ""
 
 
@@ -159,8 +160,12 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
     if app and (re.search(PLAY, t) or query or len(t.split()) <= 3):
         dev = device or (active_device if active_device in ("phone", "desktop") else "phone")
         tool = "tool:open_on_phone" if dev == "phone" else "tool:open_on_laptop"
-        return Clause(text, "open_app", 0.92 if (re.search(PLAY, t) or len(t.split()) <= 3) else 0.8, tool, dev,
-                      {"app": app, "query": query})
+        # A bare "open X" is certain. Anything with leftover words (what to play/search) is slot extraction, which
+        # is language understanding, not pattern matching -> lower confidence hands the clause to the model tier.
+        # Offline fallback only (no model reachable): a coarse guess at "play". The model's `play` flag overrides it.
+        wants_play = bool(re.search(r"\b(play|chalao|chala do|lagao|laga do|pettu|vey|veyyi)\b", t))
+        conf = 0.7 if (query or wants_play) else 0.92
+        return Clause(text, "open_app", conf, tool, dev, {"app": app, "query": query, "play": wants_play})
     for intent, pat, conf in RULES:
         if re.search(pat, t, re.I):
             route = {"cancel": "tool:cancel", "decline": "tool:answer_approval", "approve": "tool:answer_approval",
@@ -184,7 +189,16 @@ async def understand(text: str, active_device: str = "", use_llm: bool = True) -
     t0 = time.perf_counter()
     clauses = [classify_clause(c, active_device) for c in split_clauses(text)]
     tier = "rules"
-    if use_llm and any(c.confidence < 0.75 for c in clauses):
+    from . import shortcuts
+    for i, c in enumerate(clauses):
+        if c.confidence < 0.75:
+            hit = shortcuts.match(c.text)
+            if hit:
+                dev = hit["device"] or c.device
+                route = "tool:open_on_phone" if (dev or active_device) != "desktop" else "tool:open_on_laptop"
+                clauses[i] = Clause(c.text, hit["intent"], 0.93, route, dev, hit["slots"], "shortcut")
+                tier = "rules+shortcut"
+    if use_llm and any(c.confidence < 0.75 for c in clauses):   # shortcut hits are 0.93 and don't reach here
         try:
             from .llm import llm
             res = await llm.json(
@@ -192,8 +206,10 @@ async def understand(text: str, active_device: str = "", use_llm: bool = True) -
                 "and English. Intents: open_app (open/play something in an app), web_search, background_web (a web job "
                 "to do in the background and report back), personal_recall (a question about the user's own life), "
                 "whats_due, remember, send_message, reminder, device_task (explicitly on the PC/laptop or phone), "
-                "approve, decline, cancel, smalltalk, task (anything multi-step).",
-                f"User is on: {active_device or 'unknown'}\nRequest: {text}", LLMIntents, tier="fast", max_tokens=700)
+                "approve, decline, cancel, smalltalk, task (anything multi-step). For open_app give app (lowercase app name), "
+                "query (only what to search/play, no filler or verbs) and play=true if they want it to start playing.",
+                f"User is on: {active_device or 'unknown'}\nRequest: {text}", LLMIntents, tier="fast", max_tokens=700,
+                reasoning="off")
             merged = []
             for lc in res.clauses:
                 rule = classify_clause(lc.text, active_device)
@@ -206,7 +222,11 @@ async def understand(text: str, active_device: str = "", use_llm: bool = True) -
                          "device_task": "tool:do_on_device", "approve": "tool:answer_approval",
                          "decline": "tool:answer_approval", "cancel": "tool:cancel"}.get(lc.intent, "plan")
                 merged.append(Clause(lc.text, lc.intent, lc.confidence, route, lc.device or rule.device,
-                                     {"app": lc.app, "query": lc.query} if lc.app else rule.slots, "model"))
+                                     {"app": lc.app or rule.slots.get("app"), "query": lc.query, "play": lc.play}
+                                     if (lc.app or lc.intent == "open_app") else rule.slots, "model"))
+            for mc in merged:
+                if mc.intent == "open_app" and mc.slots:
+                    shortcuts.learn(mc.text, mc.intent, mc.slots, mc.device, mc.confidence)
             clauses, tier = merged or clauses, "rules+model"
         except Exception:
             pass
@@ -216,7 +236,7 @@ async def understand(text: str, active_device: str = "", use_llm: bool = True) -
     entities = indic_itn.annotate(corrected)
     needs = [p for p in people if p["ambiguous"]] + entities["needs_clarification"]
     for c in clauses:
-        if c.route.startswith("tool:") and c.confidence < 0.7:
+        if c.route.startswith("tool:") and c.confidence < 0.7 and c.intent != "open_app":
             c.route = "plan"
     return {"text": text, "clauses": [asdict(c) for c in clauses], "people": people, "entities": entities["entities"],
             "needs_clarification": needs, "tier": tier, "ms": round((time.perf_counter() - t0) * 1000, 1)}

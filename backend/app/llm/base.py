@@ -27,6 +27,7 @@ class Prompt:
     user: str
     images: list[Image] = field(default_factory=list)
     max_tokens: int = 4000
+    reasoning: str | None = None     # 'off' for latency-critical classification/extraction; None = model default
 
 
 class Provider(Protocol):

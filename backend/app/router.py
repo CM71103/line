@@ -51,14 +51,15 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
                     replies.append(json.loads(mcp_tools.do_on_device(device="phone", instruction=c["text"])).get("note", "Queued for your phone."))
                 else:
                     app = slots.get("app") or ""
-                    play = mixed and app == "youtube" and re.search(r"\bplay\b", c["text"], re.I)
+                    play = bool(slots.get("play"))      # decided by the intent layer (model), not by app/word lists
                     opened = await mcp_tools.open_on_phone(app=app, search="" if play else slots.get("query") or "")
                     replies.append(opened)
                     if play and opened.startswith("Opened "):
-                        media_instruction = (c["text"] + "\nYouTube is already open. If no topic or title was given, "
-                                             "choose a playable video from recommendations visible on the screen.")
+                        media_instruction = (c["text"] + f"\n{app} is already open. Read the screen and start playing the best match"
+                                             + (f" for “{slots['query']}”" if slots.get("query") else "")
+                                             + "; if no topic was given, pick something playable from what is shown.")
                         media_plan = Plan(language=language or "en-IN", intent_english=c["text"],
-                                          steps=[PlanStep(id="s1", agent="phone", title="Play on YouTube",
+                                          steps=[PlanStep(id="s1", agent="phone", title=f"Play on {app}",
                                                           instruction=media_instruction)])
                         media = supervisor.submit(c["text"], source="media", language=language, origin_device=device or None,
                                                   target_device="phone", plan=media_plan, session_id=session_id)
@@ -68,7 +69,7 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
             elif route == "tool:open_on_laptop":
                 app = slots.get("app")
                 url = DESKTOP_SITES.get(app)
-                simple_open = url and not slots.get("query") and not re.search(r"\b(?:play|search)\b", c["text"], re.I)
+                simple_open = url and not slots.get("query") and not slots.get("play")
                 if simple_open and desktop_links_on_client:
                     desktop_urls.append(url)
                     replies.append(f"Opening {'YouTube' if app == 'youtube' else app} on your laptop.")
@@ -76,10 +77,11 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
                     replies.append(mcp_tools.send_link_to_laptop(url))
                 elif mixed and app == "youtube" and devices.is_online("desktop"):
                     replies.append(mcp_tools.send_link_to_laptop(url))
-                    if re.search(r"\bplay\b", c["text"], re.I) or slots.get("query"):
+                    if slots.get("play") or slots.get("query"):
                         background.append(asyncio.create_task(mcp_tools.open_on_laptop(task=c["text"])))
                 else:
-                    goal = f"Open {app or ''}" + (f" and play/search {slots['query']}" if slots.get("query") else "")
+                    goal = f"Open {app or ''}" + ((f" and start playing the best result for {slots['query']}" if slots.get("play")
+                                                   else f" and search for {slots['query']}") if slots.get("query") else "")
                     background.append(asyncio.create_task(mcp_tools.open_on_laptop(task=goal.strip())))
                     replies.append(f"Opening {slots.get('app') or 'it'} on your laptop.")
                 if not mixed:

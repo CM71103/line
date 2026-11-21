@@ -149,9 +149,31 @@ async def log_turn(role: str, text: str, device: str) -> None:
         pass
 
 
+async def call_state(state: str) -> None:
+    """Tell the backend a call started/ended: while live it does no embedding work; after, it consolidates."""
+    try:
+        async with httpx.AsyncClient(timeout=5, headers=HEADERS) as c:
+            await c.post(f"{BACKEND}/api/v1/call/{state}")
+    except Exception:
+        pass
+
+
+async def call_heartbeat() -> None:
+    while True:
+        await asyncio.sleep(300)
+        await call_state("start")
+
+
 async def entrypoint(ctx: JobContext) -> None:
     await ctx.connect()
     participant = await ctx.wait_for_participant()
+    await call_state("start")
+    beat = asyncio.create_task(call_heartbeat())
+
+    async def _ended() -> None:
+        beat.cancel()
+        await call_state("end")
+    ctx.add_shutdown_callback(_ended)
     device = (participant.attributes or {}).get("device", "")
     session = AgentSession(stt=_stt(), llm=_llm(), tts=_tts(), vad=silero.VAD.load())
 
