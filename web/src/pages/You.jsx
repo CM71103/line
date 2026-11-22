@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api.js";
 import { Card, Empty, Page, ago, useApi } from "../ui.jsx";
+import { MemoryUpdates, Providers } from "../Providers.jsx";
 
 const AREAS = [["family", "Family"], ["health", "Health"], ["money", "Money"], ["work", "Work"], ["personal", "Personal"]];
 const native = typeof window !== "undefined" ? window.UnequalNative : null;
@@ -62,7 +63,7 @@ function Chips({ title, field, values, reload }) {
 
 export default function You() {
   const um = useApi("/api/v1/knowledge/user-model");
-  const mem = useApi("/api/v1/memory/timeline?limit=40", { every: 30000 });
+  const mem = useApi("/api/v1/memory/timeline?limit=60&skip_calendar=true", { every: 30000 });
   const [history, setHistory] = useState(false);
   const model = um.data?.model;
   const facts = (mem.data || []).filter((m) => m.status !== "quarantined" && m.category !== "calendar" && (history || !m.invalid_at));
@@ -70,6 +71,7 @@ export default function You() {
   return (
     <Page title="You" sub="What Unequal knows, where it came from, and how to change it. Old versions are kept, never overwritten.">
       <Ask />
+      <MemoryUpdates onDone={() => mem.reload()} />
       {native && (
         <Card title="This phone">
           <div className="actions">
@@ -96,6 +98,7 @@ export default function You() {
             </div>
           ))}
       </Card>
+      <Providers />
     </Page>
   );
 }

@@ -136,3 +136,18 @@ select { border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
   .task .head small { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .task .head time { font-size: 11px; white-space: nowrap; }
 }
+
+/* Providers and memory updates */
+.provnote { margin: 0 0 10px; font-size: 13px; }
+.provlist { display: flex; flex-direction: column; gap: 14px; }
+.prov { padding-top: 12px; border-top: 1px solid var(--line); }
+.prov:first-child { border-top: 0; padding-top: 0; }
+.provhead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+.provhead small { color: var(--muted); font-size: 12px; }
+.prov ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.prov li { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; font-size: 13px; }
+.prov li em { grid-column: 2; font-style: normal; color: var(--muted); font-size: 12px; }
+.prov li.ready .provlabel { font-weight: 600; }
+.tag { padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); }
+.tag.own { color: var(--ink); border-color: var(--ink); }
+.memrow { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }

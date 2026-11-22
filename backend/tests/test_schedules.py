@@ -140,3 +140,22 @@ def test_run_now_on_a_repeating_schedule_keeps_its_time():
     one = schedules.add("Once", db.now() + 3600)
     _run(schedules.fire(one, runner, advance=False))
     assert db.get("schedules", "id", one["id"])["status"] == "done"          # a one-off is finished by running it
+
+
+def test_update_memory_tool_saves_new_turns_and_reports_honestly():
+    import asyncio as _a
+    from app import consolidate, db, sessions, tools_ext
+    sid = sessions.current_id()
+    sessions.add_turn("user", "My dentist appointment is next Tuesday at 4 pm", "phone", session_id=sid)
+
+    async def fake(session_id, **kw):
+        db.insert("memories", {"id": db.new_id("mem"), "category": "semantic", "content": "Dentist next Tuesday 4 pm", "source": "conversation:phone",
+                               "confidence": 0.8, "status": "active", "sensitive": 0, "meta": {}, "created_at": db.now(), "updated_at": db.now()})
+        return {"facts": 1, "commitments": 0, "summary": "Dentist"}
+    import pytest
+    mp = pytest.MonkeyPatch(); mp.setattr(consolidate, "consolidate", fake)
+    try:
+        out = json.loads(_a.run(tools_ext.update_memory()))
+    finally:
+        mp.undo()
+    assert out["updated"] is True and out["new_memories"] == 1 and out["facts"] == 1

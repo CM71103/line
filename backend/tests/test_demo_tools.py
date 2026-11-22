@@ -122,3 +122,24 @@ def test_client_log_records_stages_and_is_readable(tmp_path, monkeypatch):
     rows = clientlog.recent(10, "line")
     assert rows[-1]["stage"] == "wake.ignored" and len(rows[-1]["text"]) <= 120      # long text is cut
     assert (tmp_path / "client.log").is_file()
+
+
+def test_providers_map_is_honest_about_self_hosting():
+    from app import providers
+    caps = {c["id"]: c for c in providers.capabilities()}
+    assert {"llm", "stt", "tts", "memory", "browser", "access_phone", "access_pc"} <= set(caps)
+    selfhosted_speech = [o for k in ("stt", "tts") for o in caps[k]["options"] if o["kind"] == "self-hosted"]
+    assert selfhosted_speech and all(not o["ready"] and "planned" in o["status"] for o in selfhosted_speech)   # never claimed as running
+    compat = next(o for o in caps["llm"]["options"] if o["id"] == "compat")
+    assert compat["kind"] == "self-hosted" and not compat["ready"]                  # no COMPAT_BASE_URL in tests
+
+
+def test_memory_timeline_can_leave_out_the_calendar():
+    from app import db, main
+    for i in range(5):
+        db.insert("memories", {"id": db.new_id("mem"), "category": "calendar", "content": f"Calendar: event {i}", "source": "calendar", "confidence": 1.0,
+                               "status": "active", "sensitive": 0, "meta": {}, "occurred_at": db.now() + 86400 * (i + 1), "created_at": db.now(), "updated_at": db.now()})
+    db.insert("memories", {"id": db.new_id("mem"), "category": "semantic", "content": "my gym is at 6 am", "source": "user", "confidence": 1.0,
+                           "status": "active", "sensitive": 0, "meta": {}, "created_at": db.now(), "updated_at": db.now()})
+    rows = main.memory_timeline(limit=5, skip_calendar=True)
+    assert rows and all(r["category"] != "calendar" for r in rows)

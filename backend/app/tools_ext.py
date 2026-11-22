@@ -103,6 +103,23 @@ async def open_site(site: str, device: str = "") -> str:
     return _j({"status": "opened" if webbrowser.open(url) else "failed", "url": url, "device": "desktop"})
 
 
+@tool
+async def update_memory() -> str:
+    """Update the user's memory now from the recent conversation: save new facts, commitments and a short summary, and make them
+    searchable. For "update my memory", "save what we talked about", and as a scheduled task ("every night update my memory")."""
+    from . import consolidate, db, sessions
+    sid = (sessions.current(create=False) or {}).get("id")
+    if not sid:
+        return _j({"updated": False, "note": "There is no conversation to save yet."})
+    before = db.query("SELECT count(*) n FROM memories WHERE status = 'active'")[0]["n"]
+    out = await consolidate.consolidate(sid)
+    after = db.query("SELECT count(*) n FROM memories WHERE status = 'active'")[0]["n"]
+    if out.get("skipped"):
+        return _j({"updated": False, "note": "Nothing new since the last update.", "memories": after})
+    return _j({"updated": True, "new_memories": max(0, after - before), "total_memories": after, "facts": out.get("facts", 0),
+               "commitments": out.get("commitments", 0), "summary": out.get("summary", "")[:200]})
+
+
 # ---- reminders and scheduled tasks ---------------------------------------------------------------------------
 def _when(when_iso: str, in_minutes: float) -> float | None:
     from . import schedules

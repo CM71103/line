@@ -372,8 +372,12 @@ def memory_attention(days: int = 7):
 
 
 @app.get(f"{API}/memory/timeline", dependencies=[Depends(auth)])
-def memory_timeline(limit: int = 100):
-    return memory.timeline(limit)
+def memory_timeline(limit: int = 100, skip_calendar: bool = False):
+    """Newest first. skip_calendar=true leaves out the calendar events (hundreds of future entries would otherwise fill the list)."""
+    rows = memory.timeline(max(limit, 1000) if skip_calendar else limit)
+    if skip_calendar:
+        rows = [r for r in rows if r.get("category") != "calendar"][:limit]
+    return rows
 
 
 @app.get(f"{API}/memory/{{memory_id}}/history", dependencies=[Depends(auth)])
@@ -1070,6 +1074,13 @@ def client_log_read(limit: int = 100, surface: str = ""):
     """The latest screen-side trace (bar / web / phone): what the mic heard and what happened to it, in order."""
     from . import clientlog
     return {"events": clientlog.recent(limit, surface)}
+
+
+@app.get(f"{API}/providers", dependencies=[Depends(auth)])
+def providers_list():
+    """What runs each capability (API or self-hosted), whether it is configured, and whether it is built and tested here."""
+    from . import providers
+    return {"capabilities": providers.capabilities()}
 
 
 @app.get(f"{API}/build", dependencies=[Depends(auth)])
