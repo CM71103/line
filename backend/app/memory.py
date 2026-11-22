@@ -284,10 +284,18 @@ def search(query: str, limit: int = 12, include_sensitive: bool = False, with_ti
     fq = _fts_query(query)
     results: list[dict] = []
     if fq:
-        rows = db.query(
-            "SELECT m.*, bm25(memories_fts) AS rank FROM memories_fts JOIN memories m ON m.id = memories_fts.id "
-            "WHERE memories_fts MATCH ? AND m.status = 'active' AND m.invalid_at IS NULL "
-            "ORDER BY rank LIMIT 60", [fq])
+        if db.using_postgres():
+            tsquery = fq.replace('"*', ':*').replace('"', '').replace(' OR ', ' | ')
+            rows = db.query(
+                "SELECT m.*, -ts_rank(to_tsvector('simple', content), q) AS rank "
+                "FROM memories m CROSS JOIN to_tsquery('simple', ?) q "
+                "WHERE to_tsvector('simple', content) @@ q AND m.status = 'active' AND m.invalid_at IS NULL "
+                "ORDER BY rank LIMIT 60", [tsquery])
+        else:
+            rows = db.query(
+                "SELECT m.*, bm25(memories_fts) AS rank FROM memories_fts JOIN memories m ON m.id = memories_fts.id "
+                "WHERE memories_fts MATCH ? AND m.status = 'active' AND m.invalid_at IS NULL "
+                "ORDER BY rank LIMIT 60", [fq])
         from .names import find_names
         try:  # people mentioned in the query boost their facts ("Raj uncle rent", "Amma")
             _, hits = find_names(query)

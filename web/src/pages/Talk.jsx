@@ -193,7 +193,7 @@ export default function Talk({ visible }) {
         setStatus("Mic off");
         return;
       }
-      if (!rec && !NATIVE) {                       // browsers: hands-free conversation
+      if (!rec) {                                  // browsers AND the phone app: hands-free conversation
         try {
           const stop = await startConversation({
             onLevel: (l) => (level.current = l),
@@ -205,10 +205,11 @@ export default function Talk({ visible }) {
           setRec(() => stop);
           setMood("listening");
           setStatus("Listening…");
+          return;
         } catch {
-          setStatus("Microphone blocked");
+          if (!NATIVE) { setStatus("Microphone blocked"); return; }
+          // the phone app: if the web mic is unavailable, fall back to the app's own tap-to-talk microphone below
         }
-        return;
       }
       if (rec) {
         const stop = rec;
@@ -246,8 +247,8 @@ export default function Talk({ visible }) {
 
   return (
     <main style={{ display: visible ? "flex" : "none" }}>
-      <ModeSwitch onMode={onMode} />
       <Chats onChange={() => syncTurns().catch(() => {})} />
+      <ModeSwitch onMode={onMode} />
       <div className="stage" onClick={toggleMic} onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleMic(); }
       }} role="button" tabIndex={0} aria-label="Tap to talk">

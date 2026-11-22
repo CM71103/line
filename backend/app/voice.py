@@ -24,6 +24,7 @@ TTS_LANGS = {"bn-IN", "en-IN", "gu-IN", "hi-IN", "kn-IN", "ml-IN", "mr-IN", "od-
 
 
 _openai_client: AsyncOpenAI | None = None
+_sarvam_client: httpx.AsyncClient | None = None
 
 
 class VoiceUnavailable(RuntimeError):
@@ -38,10 +39,26 @@ def _openai(timeout: float) -> AsyncOpenAI:
 
 
 async def close() -> None:
-    global _openai_client
+    global _openai_client, _sarvam_client
     if _openai_client is not None:
         await _openai_client.close()
         _openai_client = None
+    if _sarvam_client is not None:
+        await _sarvam_client.aclose()
+        _sarvam_client = None
+
+
+async def _sarvam_post(path: str, timeout: float, **kwargs) -> httpx.Response:
+    global _sarvam_client
+    if _sarvam_client is None:
+        _sarvam_client = httpx.AsyncClient(
+            base_url=BASE, limits=httpx.Limits(max_connections=8, max_keepalive_connections=4, keepalive_expiry=120),
+        )
+    try:
+        return await _sarvam_client.post(path, headers={"api-subscription-key": settings.sarvam_api_key},
+                                         timeout=timeout, **kwargs)
+    except httpx.RequestError as exc:
+        raise VoiceUnavailable("The speech service didn't respond. Try again.") from exc
 
 
 def configured() -> bool:
@@ -117,17 +134,15 @@ async def _sarvam_stt(audio: bytes, filename: str, content_type: str, language_c
     data = {"model": settings.sarvam_stt_model, "mode": settings.sarvam_stt_mode, "language_code": language_code}
     if terms:
         data["keyterms"] = json.dumps(terms, ensure_ascii=False)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        r = await client.post(f"{BASE}/speech-to-text", headers={"api-subscription-key": settings.sarvam_api_key},
-                              data=data, files={"file": (filename, audio, content_type)})
-        if r.status_code >= 400 and terms:
-            log.warning("STT with keyterms failed (%s), retrying without: %s", r.status_code, r.text[:200])
-            data.pop("keyterms")
-            r = await client.post(f"{BASE}/speech-to-text", headers={"api-subscription-key": settings.sarvam_api_key},
-                                  data=data, files={"file": (filename, audio, content_type)})
-        if r.status_code >= 400:
-            raise VoiceUnavailable(f"Sarvam STT {r.status_code}: {r.text[:300]}")
-        return r.json()
+    files = {"file": (filename, audio, content_type)}
+    r = await _sarvam_post("/speech-to-text", timeout, data=data, files=files)
+    if r.status_code in (400, 422) and terms:
+        log.warning("STT rejected keyterms (%s), retrying without", r.status_code)
+        data.pop("keyterms")
+        r = await _sarvam_post("/speech-to-text", timeout, data=data, files=files)
+    if r.status_code >= 400:
+        raise VoiceUnavailable(f"Sarvam STT returned HTTP {r.status_code}.")
+    return r.json()
 
 
 def transcript_language(text: str, reported: str | None = None) -> str:
@@ -141,6 +156,20 @@ def transcript_language(text: str, reported: str | None = None) -> str:
     if reported != "en-IN" and counts.get(reported, 0) >= max(2, counts.total() * 0.2):
         return reported
     return detected
+
+
+async def keep_language(reply: str, instruction: str) -> str:
+    """Language lock for REPLIES, in code: a model sometimes answers in a look-alike language (Telugu question, Tamil
+    answer). If the reply's script is outside the languages the user speaks, rewrite it in the language they used."""
+    if not reply:
+        return reply
+    shown = transcript_language(reply)
+    if shown in lang.allowed() or (shown == "mr-IN" and "hi-IN" in lang.allowed()):
+        return reply
+    target, _ = lang.conform(transcript_language(instruction))
+    fixed = await localize_reply(reply, instruction, target)
+    log.info("language lock: reply was %s, rewritten as %s", shown, target)
+    return fixed or reply
 
 
 async def localize_reply(text: str, utterance: str, language: str | None) -> str:
@@ -203,16 +232,14 @@ async def speak(text: str, language: str | None, *, timeout: float = 45) -> byte
                "speech_sample_rate": 24000}
     if settings.sarvam_tts_speaker:
         payload["speaker"] = settings.sarvam_tts_speaker
-    headers = {"api-subscription-key": settings.sarvam_api_key}
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        r = await client.post(f"{BASE}/text-to-speech", headers=headers, json=payload)
-        if r.status_code == 422 or (r.status_code == 400 and "language" in r.text):
-            # older API versions named the field target_language_code
-            payload["target_language_code"] = payload.pop("language_code")
-            r = await client.post(f"{BASE}/text-to-speech", headers=headers, json=payload)
-        if r.status_code >= 400:
-            raise VoiceUnavailable(f"Sarvam TTS {r.status_code}: {r.text[:300]}")
-        audios = r.json().get("audios") or []
+    r = await _sarvam_post("/text-to-speech", timeout, json=payload)
+    if r.status_code == 422 or (r.status_code == 400 and "language" in r.text):
+        # Older API versions named the field target_language_code.
+        payload["target_language_code"] = payload.pop("language_code")
+        r = await _sarvam_post("/text-to-speech", timeout, json=payload)
+    if r.status_code >= 400:
+        raise VoiceUnavailable(f"Sarvam TTS returned HTTP {r.status_code}.")
+    audios = r.json().get("audios") or []
     if not audios:
         raise VoiceUnavailable("Sarvam TTS returned no audio")
     return base64.b64decode(audios[0])

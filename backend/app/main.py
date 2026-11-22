@@ -234,6 +234,7 @@ async def _run_task(body: TaskIn, device: str, surface: str):
     if out["plan_task"]:
         return {**out["plan_task"], **links}
     reply = out["reply"]
+    reply = await voice.keep_language(reply, body.instruction)       # never answer in a language the user does not speak
     if body.source == "voice" and (out.get("agent") is None or language == "en-IN"):
         reply = await voice.localize_reply(reply, body.instruction, language)
     task = router.record_quick_task(body.instruction, reply, out["understood"], device,
@@ -539,7 +540,7 @@ async def speak(body: SpeakIn, request: Request):
     started = perf_counter()
     ok = False
     try:
-        timeout = 6 if request.headers.get("x-equal-surface") == "line" else 45
+        timeout = 30
         wav = await voice.speak(body.text, body.language, timeout=timeout)
         ok = True
     except voice.VoiceUnavailable as e:

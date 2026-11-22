@@ -41,10 +41,10 @@ def init() -> None:
     with db._lock:
         c = db.conn()
         c.executescript(SCHEMA)
-        cols = {r[1] for r in c.execute("PRAGMA table_info(sessions)")}
+        cols = db.columns("sessions")
         for col, typ in (("consolidated_at", "REAL"), ("summary", "TEXT")):
             if col not in cols:
-                c.execute(f"ALTER TABLE sessions ADD COLUMN {col} {typ}")
+                c.executescript(f"ALTER TABLE sessions ADD COLUMN {col} {typ}")
         c.commit()
 
 

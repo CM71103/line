@@ -42,10 +42,11 @@ def prune(now: float | None = None) -> dict:
     run("turn_vectors", "DELETE FROM turn_vectors WHERE seq NOT IN (SELECT seq FROM session_turns)")
     run("shortcuts", "DELETE FROM intent_shortcuts WHERE hits = 0 AND created_at < ?", [now - 30 * DAY])
     try:
-        with db._lock:
-            c = db.conn()
-            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            c.execute("PRAGMA optimize")
+        if not db.using_postgres():
+            with db._lock:
+                c = db.conn()
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                c.execute("PRAGMA optimize")
     except Exception:
         pass
     if any(out.values()):

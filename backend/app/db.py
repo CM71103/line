@@ -7,6 +7,7 @@ synchronous and fast (<1 ms on the demo store), so they are called directly from
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -14,9 +15,19 @@ import uuid
 from typing import Any, Iterable
 
 from .config import settings
+from .postgres import Postgres
 
 _lock = threading.RLock()
-_conn: sqlite3.Connection | None = None
+_conn: sqlite3.Connection | Postgres | None = None
+
+def using_postgres() -> bool:
+    return bool(os.getenv("DATABASE_URL"))
+
+def columns(table: str) -> set[str]:
+    c = conn()
+    if isinstance(c, Postgres):
+        return c.columns(table)
+    return {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -188,9 +199,19 @@ def now() -> float:
     return time.time()
 
 
-def conn() -> sqlite3.Connection:
+def conn() -> sqlite3.Connection | Postgres:
     global _conn
     with _lock:
+        if _conn is None and using_postgres():
+            pg = Postgres(os.environ["DATABASE_URL"])
+            with pg.connection.transaction():
+                pg.executescript(SCHEMA)
+                for table, col, typ in MIGRATIONS + TASK_MIGRATIONS:
+                    pg.executescript(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {typ}")
+                pg.executescript("CREATE INDEX IF NOT EXISTS idx_memories_content ON memories USING gin (to_tsvector('simple', content));"
+                                 "CREATE INDEX IF NOT EXISTS idx_memories_key ON memories(fact_key);"
+                                 "CREATE INDEX IF NOT EXISTS idx_memories_due ON memories(due_at);")
+            _conn = pg
         if _conn is None:
             settings.db_path.parent.mkdir(parents=True, exist_ok=True)
             _conn = sqlite3.connect(settings.db_path, check_same_thread=False)

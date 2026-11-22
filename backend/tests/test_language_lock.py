@@ -65,3 +65,17 @@ def test_prompt_names_the_languages():
     settings.voice_languages = ["te-IN", "en-IN"]
     p = lang.prompt()
     assert "Telugu" in p and "English" in p and "Never switch" in p
+
+
+def test_reply_in_a_lookalike_language_is_rewritten_in_the_users_language(monkeypatch):
+    seen = []
+
+    async def fake_localize(text, utterance, language):
+        seen.append(language)
+        return "తెలుగు సమాధానం"
+    monkeypatch.setattr(voice, "localize_reply", fake_localize)
+    tamil = "இது தமிழ் பதில்"
+    assert asyncio.run(voice.keep_language(tamil, "నా మెయిల్స్ చెప్పు")) == "తెలుగు సమాధానం" and seen == ["te-IN"]
+    seen.clear()
+    assert asyncio.run(voice.keep_language("This is English", "hello")) == "This is English" and not seen     # allowed: untouched
+    assert asyncio.run(voice.keep_language("నమస్కారం", "హాయ్")) == "నమస్కారం" and not seen

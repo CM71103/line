@@ -195,6 +195,8 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
     if re.search(r"^(?:(?:and|then)\s+)?(?:what about (?:it|that|those)|"
                  r"(?:what|when|where|who) (?:was|is|did) (?:that|it|the (?:first|second|last) one))\b", t):
         return Clause(text, "task", 0.9, "plan", device, {})
+    if re.search(r"\b(?:world news|global news|(?:whats|what.s|what is) (?:happening|going on) (?:in|around|across) the world|(?:top|latest|today.s) (?:world )?headlines)\b", t):
+        return Clause(text, "web_search", 0.98, "tool:world_news", device, {})
     if re.search(SEARCH, t) or re.search(r"^(what|who|when|where|why|how|which)\b.{6,}", t):
         return Clause(text, "web_search", 0.7, "tool:search_web", device, {"query": text})
     if re.fullmatch(r"(?:(?:thanks|thank you|thankyou|thx|dhanyavad(?:alu)?)[\s,.!?]*)+(?:so much|boss|friday)?[\s,.!?]*", t):

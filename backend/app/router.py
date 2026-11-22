@@ -198,6 +198,13 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                     replies.append(("Done — approved: " if c["intent"] == "approve" else "Okay, not doing: ") + pend[0]["title"])
                 else:
                     replies.append("There's nothing waiting for your OK right now.")
+            elif route == "tool:world_news":
+                from .tools_ext import world_news
+                news = json.loads(await world_news("major world news today"))
+                items = news.get("results", [])
+                replies.append(news.get("answer") or " ".join(
+                    f"{item['source']} reports: {item['title']}." for item in items[:3]
+                ) or "I couldn't retrieve current headlines. Try again in a moment.")
             elif route == "tool:cancel":
                 act = db.query("SELECT id FROM tasks WHERE status IN ('CREATED','PLANNING','RUNNING','SYNTHESIZING') "
                                "ORDER BY created_at DESC LIMIT 1")
