@@ -55,7 +55,8 @@ FILLER = r"(?:[\s,.!]+(?:please|sir|boss|it|that|now|na|ra|do it|send it|go ahea
 
 RULES: list[tuple[str, str, float]] = [
     # (intent, pattern, confidence) — first strong match wins per clause; order = priority
-    ("cancel", r"^(stop|cancel|wait|aapu|aapey|aagu|ruko|ruk jao|bas|enough|leave it|vaddule)\b", 0.95),
+    ("cancel", r"^(stop|cancel|wait|aapu|aapey|aagu|ruko|ruk jao|bas|enough|leave it|vaddule)\b"
+               r"(?:\s+(?:the |this )?(?:task|request|work|everything|all|this|talking|speaking))?" + FILLER, 0.95),
     # a yes/no only counts when it is the WHOLE reply ("okay, news" or "okay, can you scroll" is a new request, not an approval)
     ("decline", r"^(no|nope|don'?t|do not|vaddu|vadhu|nahi|nahin|mat|cancel that|not now)\b" + FILLER, 0.9),
     ("approve", r"^(yes|yeah|yep|ok(ay)?|sure|go ahead|send it|do it|haan|haa|ha ji|avunu|sare|sari|cheyyi|kar do|approve)\b" + FILLER, 0.9),

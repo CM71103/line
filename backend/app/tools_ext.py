@@ -175,6 +175,12 @@ async def nearby(what: str, area: str = "") -> str:
                "note": "Distances are not known: the area was typed by the user, not detected."})
 
 
+def _origin(url: str) -> str:
+    from urllib.parse import urlsplit
+    p = urlsplit(url)
+    return f"{p.scheme}://{p.netloc}/"
+
+
 @tool
 async def open_site(site: str, device: str = "") -> str:
     """Open a WEBSITE in the user's browser right away (about a second): "open Bloomberg", "open the NDTV site", or a
@@ -194,13 +200,13 @@ async def open_site(site: str, device: str = "") -> str:
             try:
                 async with httpx.AsyncClient(timeout=3, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as c:
                     r = await c.get(f"https://www.{slug}.com")
-                if r.status_code < 400:
-                    url = str(r.url)
+                if r.status_code < 400 or r.status_code in (401, 403, 429):     # 403 = a real site that refuses bots (Bloomberg)
+                    url = _origin(str(r.url))                                    # its home page, never a bot-check or deep link
             except httpx.HTTPError:
                 pass
         if not url:                                        # not a plain .com: ask the web for the official site
             hits = (await webintel.search(f"{site} official website", max_results=3)).get("results", [])
-            url = next((h["url"] for h in hits if h.get("url", "").startswith("https://")), None)
+            url = next((_origin(h["url"]) for h in hits if h.get("url", "").startswith("https://")), None)   # the site's home page
     if not url:
         return _j({"error": f"I couldn't work out which website {site} is."})
     target = devices.where(device)

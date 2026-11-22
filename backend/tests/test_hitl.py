@@ -120,3 +120,31 @@ def test_both_prompts_carry_the_ask_policy():
     from app import persona
     assert "ask_user" in persona.ASK_POLICY and "placeholder" in persona.ASK_POLICY
     assert "play_video" in persona.ROUTING_RULES and "nearby" in persona.ROUTING_RULES
+
+
+def test_cancel_stops_the_task_only_when_it_is_a_bare_stop():
+    from app import intent
+    for t in ("cancel", "stop", "stop it please", "cancel the task", "stop everything"):
+        assert intent.classify_clause(t, "desktop").route == "tool:cancel", t
+    for t in ("cancel the test the demo reminder", "stop the 6 pm reminder", "cancel my meeting with Raj"):
+        assert intent.classify_clause(t, "desktop").route != "tool:cancel", t
+
+
+def test_open_site_opens_the_home_page_even_when_the_site_refuses_bots(monkeypatch):
+    import httpx
+    opened = []
+
+    class _Resp:
+        status_code = 403
+        url = "https://www.bloomberg.com/tosv2.html?bot-check=1"
+
+    class _Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url): return _Resp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    monkeypatch.setattr("app.line.open_url", lambda u: opened.append(u) or True)
+    out = json.loads(_run(tools_ext.open_site("bloomberg", device="desktop")))
+    assert opened == ["https://www.bloomberg.com/"] and out["status"] == "opened"
