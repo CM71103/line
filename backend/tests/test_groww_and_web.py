@@ -171,7 +171,7 @@ def test_news_uses_tavily_news_mode_with_recency(monkeypatch):
     assert first["topic"] == "news" and first["time_range"] == "day" and first["include_answer"] == "basic"
     assert len(sent["calls"]) == 2 and sent["calls"][1]["time_range"] == "week"       # only 1 result today -> widened once
     assert sent["headers"]["Authorization"] == "Bearer tvly-test"
-    assert out["provider"] == "tavily" and out["answer"] == "RBI held rates."
+    assert out["provider"] == "web" and out["answer"] == "RBI held rates."
     assert out["results"][0]["source"] == "example.com" and out["results"][0]["date"] == "2026-11-21"
     assert len(out["results"][0]["snippet"]) <= webintel.SNIPPET
 

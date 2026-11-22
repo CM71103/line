@@ -73,3 +73,15 @@ def test_nearby_without_an_answer_says_it_needs_the_area(monkeypatch):
     monkeypatch.setattr(tools_ext, "_choose", no_answer)
     out = json.loads(_run(tools_ext.nearby("pharmacy")))
     assert out["status"] == "no_area" and "don't store" in out["message"]
+
+
+def test_where_follows_act_on_then_the_device_in_use(monkeypatch):
+    from app import devices
+    monkeypatch.setattr(devices, "target", lambda: "desktop")           # the user chose PC
+    with devices.request_device("phone"):                               # ...and is typing on the phone
+        assert devices.where() == "desktop"                             # so it happens on the PC
+        assert devices.where("phone") == "phone"                        # unless they said "on my phone"
+    monkeypatch.setattr(devices, "target", lambda: "")                  # no choice made
+    with devices.request_device("phone"):
+        assert devices.where() == "phone"                               # follow where they are
+    assert devices.where("laptop") == "desktop"

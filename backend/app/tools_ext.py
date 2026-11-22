@@ -48,8 +48,7 @@ async def play_latest_video(channel: str, device: str = "") -> str:
     if "error" in found:
         return _j(found)
     video = found["videos"][0]
-    target = (device or devices.active() or "desktop").lower()
-    target = "phone" if "phone" in target else "desktop"
+    target = devices.where(device)
     info = {"channel": found["channel"], "title": video["title"], "published": video["published"], "url": video["url"], "device": target}
     if target == "phone":
         if not devices.is_online("phone"):
@@ -83,11 +82,10 @@ async def play_video(query: str, device: str = "") -> str:
     """Play something on YouTube WITHOUT guessing: searches, shows the user the top results as a pick-one question (best match
     first, with channel and length), and plays only the one they choose. If they do not choose, nothing plays. Use this for any
     "play <topic/song/video> on YouTube". For a channel's newest upload use play_latest_video instead. `device` is "phone" or
-    "desktop" (default: where the user is). Tell the user which video you played and that they chose it."""
+    "desktop" (default: the device chosen in Act on). Tell the user which video you played and that they chose it."""
     from . import devices, line, phone, youtube
     results = await youtube.search(query, 4)
-    where = (device or devices.active() or "desktop").lower()
-    where = "phone" if "phone" in where else "desktop"
+    where = devices.where(device)
     from urllib.parse import quote as _q
     page = "https://www.youtube.com/results?search_query=" + _q(query)
 
@@ -141,9 +139,9 @@ async def nearby(what: str, area: str = "") -> str:
     found = await webintel.search(f"best {what} near {place}", max_results=5)
     maps = f"https://www.google.com/maps/search/{quote(what + ' near ' + place)}"
     webintel.announce("nearby", [r.get("source", "") for r in found.get("results", [])])
-    target = devices.active() or "desktop"
+    target = devices.where()
     try:
-        if "phone" in target and devices.is_online("phone"):
+        if target == "phone" and devices.is_online("phone"):
             await phone.command("open_url", {"url": maps})
         else:
             line.open_url(maps)
@@ -157,7 +155,7 @@ async def nearby(what: str, area: str = "") -> str:
 async def open_site(site: str, device: str = "") -> str:
     """Open a WEBSITE in the user's browser right away (about a second): "open Bloomberg", "open the NDTV site", or a
     domain like "bbc.com". Use this for any plain "open <website>"; do not start a browser agent for that. `site` is the
-    name or domain; `device` "phone" or "desktop" (default: the device the user is on)."""
+    name or domain; `device` "phone" or "desktop" (default: the device chosen in Act on)."""
     import re
     import httpx
 
@@ -181,8 +179,8 @@ async def open_site(site: str, device: str = "") -> str:
             url = next((h["url"] for h in hits if h.get("url", "").startswith("https://")), None)
     if not url:
         return _j({"error": f"I couldn't work out which website {site} is."})
-    target = (device or devices.active() or "desktop").lower()
-    if "phone" in target:
+    target = devices.where(device)
+    if target == "phone":
         if not devices.is_online("phone"):
             return _j({"status": "queued", "url": url, "note": "Your phone is offline, so it will open when it is back."})
         await phone.command("open_url", {"url": url})

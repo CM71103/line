@@ -340,7 +340,7 @@ async def send_link_to_phone(url: str) -> str:
 @tool(readonly=True)
 async def search_web(query: str) -> str:
     """Search the public web for facts: returns a short answer when available plus sources with dates and links. For
-    current events and 'what's going on' use world_news instead. To read one specific page use read_page. If the
+    current events and 'what's going on' use world_news instead. Credit the websites in `source`, never the search service. To read one specific page use read_page. If the
     result says provider "fallback", tell the user it came from a basic search without dates."""
     from . import webintel
     try:

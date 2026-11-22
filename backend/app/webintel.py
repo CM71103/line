@@ -92,7 +92,7 @@ async def search(query: str, *, topic: str = "general", period: str | None = Non
                 log.warning("Tavily rejected the key")
             elif r.status_code < 400:
                 d = r.json()
-                return _shape(d.get("answer"), d.get("results") or [], "tavily")
+                return _shape(d.get("answer"), d.get("results") or [], "web")
             else:
                 log.warning("Tavily search %s: %s", r.status_code, r.text[:160])
         except httpx.HTTPError as e:
@@ -145,7 +145,7 @@ async def read(url: str) -> dict:
                 d = r.json()
                 hit = next(iter(d.get("results") or []), None)
                 if hit and hit.get("raw_content"):
-                    return {"provider": "tavily", "url": url, "source": _domain(url), "text": _clip(hit["raw_content"], PAGE_CHARS)}
+                    return {"provider": "web", "url": url, "source": _domain(url), "text": _clip(hit["raw_content"], PAGE_CHARS)}
                 fail = next(iter(d.get("failed_results") or []), {})
                 log.info("Tavily extract found nothing for %s: %s", _domain(url), fail.get("error"))
         except httpx.HTTPError as e:

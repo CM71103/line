@@ -126,6 +126,19 @@ def active() -> str:
     return _request_device.get() or _last_active["device"]
 
 
+def where(explicit: str = "") -> str:
+    """Which device an action should happen on: "phone" or "desktop". Order: a device named in the request, then the user's
+    "Act on PC | Phone" choice (every surface follows it), then the device they are typing on, then the PC. Asking from the
+    phone with PC chosen therefore opens things on the PC, and the other way round."""
+    for candidate in (explicit, target(), active()):
+        c = (candidate or "").lower()
+        if "phone" in c or "mobile" in c:
+            return "phone"
+        if c in ("desktop", "pc", "laptop", "computer", "mac", "windows"):
+            return "desktop"
+    return "desktop"
+
+
 def pending_for(device_id: str) -> list[dict]:
     return db.query("SELECT * FROM tasks WHERE target_device = ? AND status = 'WAITING_DEVICE' ORDER BY created_at",
                     [device_id])
