@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { Card, Empty, Page, ago, useApi } from "../ui.jsx";
-import { MemoryUpdates, Providers } from "../Providers.jsx";
+import { Devices, MemoryUpdates, Providers } from "../Providers.jsx";
 
 const AREAS = [["family", "Family"], ["health", "Health"], ["money", "Money"], ["work", "Work"], ["personal", "Personal"]];
 const native = typeof window !== "undefined" ? window.UnequalNative : null;
@@ -134,6 +134,7 @@ export default function You() {
             </div>
           ))}
       </Card>
+      <Devices />
       <Providers />
     </Page>
   );

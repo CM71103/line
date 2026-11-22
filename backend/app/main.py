@@ -106,6 +106,8 @@ def auth(request: Request) -> None:
     token = request.headers.get("x-equal-token") or request.query_params.get("token")
     if token != settings.app_token:
         raise HTTPException(401, "invalid or missing device token")
+    from . import clients
+    clients.touch(request)                      # remember which device used the token (see the You page)
 
 
 API = "/api/v1"
@@ -1074,6 +1076,13 @@ def client_log_read(limit: int = 100, surface: str = ""):
     """The latest screen-side trace (bar / web / phone): what the mic heard and what happened to it, in order."""
     from . import clientlog
     return {"events": clientlog.recent(limit, surface)}
+
+
+@app.get(f"{API}/clients", dependencies=[Depends(auth)])
+def clients_list(request: Request):
+    """Every browser or app that has used this server's access token, newest first."""
+    from . import clients
+    return {"clients": clients.listing(request), "token_set": bool(settings.app_token)}
 
 
 @app.get(f"{API}/providers", dependencies=[Depends(auth)])

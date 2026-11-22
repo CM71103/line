@@ -37,6 +37,7 @@ def main() -> None:
     parser.add_argument("--region", choices=("us-west-2", "us-east-1"), default="us-west-2")
     parser.add_argument("--key", type=Path, default=STATE / "unequal-operator")
     parser.add_argument("--domain", default="", help="serve on ports 80 and 443 with HTTPS under this name (for example 1-2-3-4.sslip.io)")
+    parser.add_argument("--rotate-token", action="store_true", help="make a new access token: every device that had the old one is signed out")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     if not os.getenv("OPENAI_API_KEY"):
@@ -51,6 +52,13 @@ def main() -> None:
                  "mem0_token": secrets.token_hex(32), "livekit_secret": secrets.token_hex(32)}
         state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
+    if args.rotate_token and state.get("host") == str(args.host):
+        state["app_token"] = secrets.token_hex(32)
+        state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        print("Access token rotated: every device must connect again.", flush=True)
+    if args.domain:                                # the owner's one-click link (with the token; gitignored, never share it)
+        (STATE / "Unequal Cloud (public).url").write_text(
+            "[InternetShortcut]" + chr(10) + "URL=https://" + args.domain + "/?token=" + state["app_token"] + chr(10), encoding="utf-8")
     known = STATE / "known_hosts"
     target = f"ec2-user@{args.host}"
     options = ["-F", os.devnull, "-i", str(args.key.resolve()), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",

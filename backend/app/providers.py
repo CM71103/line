@@ -27,7 +27,7 @@ def capabilities() -> list[dict]:
          "options": [
              _opt("openai", "OpenAI API", "api", "openai" in llm_active, "in use and tested" if "openai" in llm_active else "needs OPENAI_API_KEY", "LLM_PROVIDERS, OPENAI_API_KEY"),
              _opt("bedrock", "AWS Bedrock", "api", "bedrock" in llm_active, "available if configured", "LLM_PROVIDERS, AWS keys"),
-             _opt("compat", "Self-hosted (vLLM or any OpenAI-compatible server)", "self-hosted", "compat" in llm_active,
+             _opt("compat", "Self-hosted (vLLM or any OpenAI-compatible server, for example Qwen)", "self-hosted", "compat" in llm_active,
                   "ready: set COMPAT_BASE_URL; not run here (no GPU in the account)" if "compat" not in llm_active else "connected", "LLM_PROVIDERS=compat, COMPAT_BASE_URL"),
          ]},
         {"id": "stt", "name": "Speech to text", "where": "backend", "current": settings.voice_provider if (voice_sarvam or voice_openai) else "none",
@@ -40,15 +40,24 @@ def capabilities() -> list[dict]:
          "options": [
              _opt("sarvam", f"Sarvam ({settings.sarvam_tts_model})", "api", voice_sarvam, "in use and tested" if voice_sarvam else "needs SARVAM_API_KEY", "VOICE_PROVIDER=sarvam"),
              _opt("openai", "OpenAI speech", "api", voice_openai, "available if configured", "VOICE_PROVIDER=openai"),
-             _opt("self", "Self-hosted (an open Indic voice such as Indic Parler-TTS)", "self-hosted", False, "planned: not built", ""),
+             _opt("self", "Self-hosted (an open Indic voice such as Hima or Indic Parler-TTS)", "self-hosted", False, "planned: needs a GPU server", ""),
          ]},
-        {"id": "memory", "name": "Memory", "where": "backend", "current": "local" + (" + Mem0" if mem0 else ""),
+        {"id": "s2s", "name": "Speech to speech", "where": "backend", "current": "not used (speech to text, model, text to speech)",
+         "options": [
+             _opt("pipeline", "Three steps: Sarvam speech to text, language model, Sarvam text to speech", "api", voice_sarvam, "in use and tested" if voice_sarvam else "needs SARVAM_API_KEY", ""),
+             _opt("self", "Self-hosted end-to-end voice model (for example Qwen2.5-Omni)", "self-hosted", False, "planned: needs a GPU server", ""),
+         ]},
+        {"id": "memory", "name": "Memory", "where": "backend", "selfhosted_only": True,
+         "note": "Memory always runs on your own server: nothing is sent to a hosted memory service.",
+         "current": "local" + (" + Mem0" if mem0 else ""),
          "options": [
              _opt("local", "Local database with on-device embeddings", "self-hosted", True, "in use and tested", "default"),
              _opt("mem0", "Mem0 index (your own service)", "self-hosted", mem0, "connected" if mem0 else "optional: set MEM0_URL and MEM0_TOKEN; recall not reliable yet"),
              _opt("postgres", "Postgres (many accounts)", "self-hosted", False, "staging only", "DATABASE_URL"),
          ]},
-        {"id": "browser", "name": "Browser use", "where": "pc", "current": settings.browser_mode,
+        {"id": "browser", "name": "Browser use", "where": "pc", "selfhosted_only": True,
+         "note": "Browser use runs on your own PC (or your own cloud browser): pages are opened where you are already signed in.",
+         "current": settings.browser_mode,
          "options": [
              _opt("local", "Browser on your PC (Chromium)", "self-hosted", settings.browser_mode == "local", "in use and tested", "BROWSER_MODE=local"),
              _opt("agentcore", "Managed cloud browser (AWS AgentCore)", "api", settings.browser_mode == "agentcore", "available if configured", "BROWSER_MODE=agentcore"),

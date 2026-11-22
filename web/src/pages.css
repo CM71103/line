@@ -155,3 +155,8 @@ select { border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
 .bubblerow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .bubblerow div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bubblerow small { color: var(--muted); font-size: 12px; }
+.onlyown { margin-left: 8px; vertical-align: middle; font-size: 11px; font-weight: 500; }
+.devrow { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.devrow:first-child { border-top: 0; }
+.devrow small { color: var(--muted); display: block; font-size: 12px; }
+.devrow .live { color: #1f9d55; font-size: 12px; white-space: nowrap; }

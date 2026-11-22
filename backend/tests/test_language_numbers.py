@@ -23,3 +23,9 @@ def test_reply_language_follows_the_current_message():
     assert lang.detect("मुझे पैसे चाहिए") == "hi-IN"
     assert "CURRENT message is in English" in lang.prompt("Open yt")
     assert "Telugu" in lang.prompt("aidu vandalu entha") and "never change a number" in lang.prompt("aidu vandalu entha")
+
+
+def test_tens_in_telugu_and_hindi():
+    assert numbers.normalize("pachaas hazaar") == "50000 (pachaas hazaar)"
+    assert numbers.normalize("ఇరవై వేలు") == "20000 (ఇరవై వేలు)"
+    assert numbers.normalize("aidu vandalu pachaas").startswith("550 (aidu vandalu pachaas)")
