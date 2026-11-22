@@ -372,9 +372,10 @@ def whats_due(days: int = 7) -> str:
 
 @tool
 def remember(fact: str) -> str:
-    """Save something the user explicitly asked you to remember about them."""
+    """Save something the user explicitly asked you to remember about them. Write `fact` about the user in the third person
+    ("The user's mother is named Lakshmi"), and when you confirm, speak to them in the second person ("Got it, your mother is Lakshmi")."""
     m = memory.add_memory(fact, category="semantic", source="user")
-    return f"Remembered: {m['content']}"
+    return f"Saved to memory: {m['content']}"
 
 
 @tool(readonly=True)
