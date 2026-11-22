@@ -16,7 +16,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .nav { display: block; padding: 9px 12px; border-radius: 10px; color: var(--muted); font-weight: 500; text-align: left; text-decoration: none; }
 .nav:hover { background: #f0f0f1; }
 .nav.on { background: #f0f0f1; color: var(--ink); }
-.foot { margin-top: auto; padding: 10px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.foot { margin-top: auto; padding: 4px 0 0; font-size: 12px; color: var(--muted); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
 
 main { position: relative; display: flex; flex-direction: column; min-height: 0; padding: 18px 28px 0; }
@@ -179,3 +179,16 @@ main.embedded iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
 .ask .bar.other b { font-weight: 500; color: var(--muted); }
 .ask .barskip { justify-self: center; padding: 8px 12px; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .ask .bar:disabled, .ask .barskip:disabled { opacity: .6; }
+
+/* Profile row (bottom of the left side / drawer) and the sheet it opens */
+.profilerow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 12px; text-align: left; }
+.profilerow:hover { background: #f0f0f1; }
+.avatar { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; font-weight: 600; font-size: 15px; }
+.profilename { display: grid; min-width: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.profilename small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.drawer-foot { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 8px; }
+.sheet { width: min(440px, 100%); max-height: calc(var(--app-h, 100vh) * .9); overflow: auto; background: var(--surface, #fff); border-radius: 20px; padding: 20px 20px 18px; box-shadow: 0 24px 80px rgba(0,0,0,.25); animation: pop .2s ease both; }
+.sheet h3 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: 24px; }
+.sheethead { display: flex; align-items: center; justify-content: space-between; }
+.sheethead .iconbtn { font-size: 26px; line-height: 1; width: 36px; height: 36px; }
+@media (max-width: 760px) { .modal-scrim:has(.sheet) { align-items: end; padding: 0; } .sheet { border-radius: 20px 20px 0 0; width: 100%; } }

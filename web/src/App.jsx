@@ -6,6 +6,7 @@ import You from "./pages/You.jsx";
 import Activity from "./pages/Activity.jsx";
 import Trace from "./pages/Trace.jsx";
 import Evals from "./pages/Evals.jsx";
+import { ProfileRow, ProfileSheet, Welcome } from "./AboutYou.jsx";
 
 const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["Trace", "trace"], ["Evals", "evals"]];
 const DEV_ONLY = new Set(["trace", "evals"]);       // developer pages: shown on the PC, hidden in the phone app / on small screens
@@ -18,6 +19,12 @@ export default function App() {
     return isPhone() && DEV_ONLY.has(v) ? "talk" : v;
   });
   const [phone, setPhone] = useState(isPhone);
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => {
+    const open = () => setSheet(true);
+    window.addEventListener("unequal:open-profile", open);
+    return () => window.removeEventListener("unequal:open-profile", open);
+  }, []);
   useEffect(() => {
     const m = matchMedia("(max-width: 760px)"), on = () => setPhone(isPhone());
     m.addEventListener("change", on);
@@ -37,9 +44,11 @@ export default function App() {
           </button>
         ))}
         <div className="foot">
-          <span className="dot" /> Unequal
+          <ProfileRow />
         </div>
       </nav>
+      <ProfileSheet open={sheet} onClose={() => setSheet(false)} />
+      <Welcome />
       {Page && <main className="scroll"><Page /></main>}
       <Talk visible={view === "talk"} />
     </div>

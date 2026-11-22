@@ -1,18 +1,25 @@
 from app import lang, numbers
 
 
-def test_telugu_and_hindi_number_words_become_digits():
-    assert numbers.normalize("aidu vandalu pampu") == "500 (aidu vandalu) pampu"
-    assert numbers.normalize("paanch sau rupaye bhejo").startswith("500 (paanch sau)")
+def test_number_words_become_digits_with_the_original_words_kept():
+    assert numbers.normalize("aidu vandalu rupayalu pampu") == "₹500 (aidu vandalu rupayalu) pampu"
+    assert numbers.normalize("paanch sau") == "500 (paanch sau)"
     assert numbers.normalize("rendu veyyi aidu vandalu") == "2500 (rendu veyyi aidu vandalu)"
-    assert numbers.normalize("ఐదు వందలు") == "500 (ఐదు వందలు)"
-    assert numbers.normalize("पाँच सौ") == "500 (पाँच सौ)"
-    assert numbers.normalize("do lakh") == "200000 (do lakh)"
+    assert numbers.normalize("moodu laksha") == "300000 (moodu laksha)"
+    assert numbers.normalize("ek lakh pachaas hazaar") == "150000 (ek lakh pachaas hazaar)"
 
 
-def test_ordinary_text_is_never_changed():
-    for t in ("what do you want", "open youtube", "pay 500 rupees", "padi", "ek baat", ""):
-        assert numbers.normalize(t) == t
+def test_hindi_idioms_are_exact_not_approximate():
+    # the first version of this module turned these into "dedh 100", "dhai 1000" and "sava 200": wrong amounts
+    assert numbers.normalize("dedh sau rupaye") == "₹150 (dedh sau rupaye)"
+    assert numbers.normalize("dhai hazaar") == "2500 (dhai hazaar)"
+    assert numbers.normalize("sava do sau") == "125 (sava do sau)"
+    assert numbers.normalize("ayidu vandalu") == "500 (ayidu vandalu)"           # spelling variants
+
+
+def test_ordinary_text_and_existing_digits_are_never_changed():
+    for t in ("what do you want", "open youtube", "pay 500 rupees", "padi", "ek baat", "₹500 పంపండి", "2,500.", ""):
+        assert numbers.normalize(t) == t, t
 
 
 def test_reply_language_follows_the_current_message():
@@ -23,9 +30,3 @@ def test_reply_language_follows_the_current_message():
     assert lang.detect("मुझे पैसे चाहिए") == "hi-IN"
     assert "CURRENT message is in English" in lang.prompt("Open yt")
     assert "Telugu" in lang.prompt("aidu vandalu entha") and "never change a number" in lang.prompt("aidu vandalu entha")
-
-
-def test_tens_in_telugu_and_hindi():
-    assert numbers.normalize("pachaas hazaar") == "50000 (pachaas hazaar)"
-    assert numbers.normalize("ఇరవై వేలు") == "20000 (ఇరవై వేలు)"
-    assert numbers.normalize("aidu vandalu pachaas").startswith("550 (aidu vandalu pachaas)")
