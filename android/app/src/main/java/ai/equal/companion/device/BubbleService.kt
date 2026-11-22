@@ -240,7 +240,9 @@ class BubbleService : Service() {
         }
     }
 
+    private var lastTap = 0L
     private fun tap() {
+        val now = System.currentTimeMillis(); if (now - lastTap < 700) return; lastTap = now
         if (web != null) { web?.evaluateJavascript("window.headTap && window.headTap()", null); return }   // mute / unmute
         if (head?.currentState() == State.NEEDS) { openApp(); return }                                       // an approval is waiting
         android.widget.Toast.makeText(this, "Hold for 3 seconds to talk", android.widget.Toast.LENGTH_SHORT).show()
