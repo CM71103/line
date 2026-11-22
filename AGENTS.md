@@ -11,6 +11,48 @@ It speaks Telugu, Hindi and English (mixed in one sentence), remembers the user,
 "Peer to peer" here means every device is an equal endpoint of one agent. Traffic goes through the harness server you host (your PC or a cloud VM),
 not a decentralised mesh. A network of different people's agents talking to each other is the roadmap, not built.
 
+## Why it is different (VM-based agents such as Instinct and Muse, as we read them)
+
+Most computer-using agents work inside a cloud machine (a VM) they rent, and log in to your accounts there. Unequal goes the other way.
+
+| | VM-based agents | Unequal |
+|---|---|---|
+| Where it works | a cloud VM it rents | the devices you already own (phone, PC) |
+| Logins | a fresh login and logout inside the VM for every site | none: you are already signed in |
+| Your data | in someone else's machine | on your devices and your own server |
+| Adding a device | a new VM session | scan one QR: it joins the same agent and memory |
+| Models | whatever the vendor runs | an API **or models you host yourself**, per part (below) |
+| Risky actions | varies | sends and payments wait for your explicit Yes, enforced in code |
+| Language | typed English first | Telugu, Hindi and English mixed; spoken numbers become exact digits |
+
+Think of it as a personal assistant that is **a member of your family, not a stranger renting a room**: it lives on your devices and your server, knows you, already has the keys, and asks before it acts. (This comparison is our reading of that product pattern, not a benchmark.)
+
+## Host your own models
+
+Every part can run on an API or on a server you host. What is built and what is planned:
+
+| Part | API (works today) | Self-hosted |
+|---|---|---|
+| Language model | OpenAI (or Bedrock) | **Works through any OpenAI-compatible server** (vLLM, llama.cpp, LM Studio, a Qwen model). See below. Not run here: the project's cloud account has no GPU. |
+| Speech to text, text to speech | Sarvam, or OpenAI | **Planned, not built** (Whisper, Kokoro or an Indic voice on a GPU server). The Engines card lists it as "planned". |
+| Memory | local SQLite | **Always self-hosted** by design (your server; Postgres is available for many accounts). |
+| Browser use | your PC's Chromium, or AWS AgentCore | **Always runs on your own machine** by design. |
+| Phone and PC control | Android accessibility service; PC browser | on your own devices only; always your choice to switch on |
+
+**Point the agent at your own model server** (example: Qwen on vLLM; the model must support tool calling):
+```bash
+vllm serve Qwen/Qwen2.5-7B-Instruct --port 8000 --enable-auto-tool-choice --tool-call-parser hermes
+```
+then in `.env`:
+```
+LLM_PROVIDERS=compat
+COMPAT_BASE_URL=http://localhost:8000/v1
+COMPAT_API_KEY=local
+COMPAT_SMART_MODEL=Qwen/Qwen2.5-7B-Instruct
+COMPAT_FAST_MODEL=Qwen/Qwen2.5-7B-Instruct
+```
+Restart the backend; the **You > Engines** card shows the model as connected. The whole stack (backend, LiveKit, memory service, HTTPS) also runs on your own server with `deploy/publish.py`.
+
 ## 1. Quick start (a reviewer's path, about 10 minutes)
 
 ### Prerequisites
