@@ -4,17 +4,19 @@ import { Card, Empty, Page, dayKey, dayLabel, fmtTime, until, useApi } from "../
 
 // Today: what is next, then what needs you. Sections without data disappear (no empty dashboards).
 export default function Today() {
-  const cal = useApi("/api/v1/calendar?days=14", { every: 60000 });
+  const cal = useApi("/api/v1/calendar?days=2", { every: 60000 });
+  const sched = useApi("/api/v1/schedules", { every: 20000 });
   const pending = useApi("/api/v1/knowledge/pending", { every: 15000 });
   const att = useApi("/api/v1/memory/attention?days=7", { every: 30000 });
   const [todo, setTodo] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const events = cal.data?.events || [];
+  const today = dayKey(Date.now() / 1000);
+  const events = (cal.data?.events || []).filter((e) => dayKey(e.start) === today);          // Today shows today only
   const next = events.find((e) => e.start > Date.now() / 1000 - 1800);
-  const byDay = events.reduce((m, e) => { (m[dayKey(e.start)] ||= []).push(e); return m; }, {});
+  const reminders = (sched.data || []).filter((r) => dayKey(new Date(r.when).getTime() / 1000) === today);
   const items = pending.data?.pending || [];
-  const due = (att.data?.due || []).filter((m) => m.source !== "calendar");   // events live in the agenda above
+  const due = (att.data?.due || []).filter((m) => m.source !== "calendar" && (m.overdue || m.due_in_days < 1));   // events live in the agenda above
   const proposals = att.data?.proposals || [];
   const blocked = att.data?.quarantined || [];
 
@@ -45,22 +47,28 @@ export default function Today() {
 
       {events.length > 1 && (
         <Card title="Agenda">
-          {Object.entries(byDay).map(([k, list]) => (
-            <div className="day" key={k}>
-              <h3>{dayLabel(list[0].start)}</h3>
-              {list.map((e) => (
-                <div className="evt" key={e.id}>
-                  <time>{fmtTime(e.start)}</time>
-                  <div><strong>{e.title}</strong>{(e.where || e.who?.length) ? <small>{[e.where, e.who?.length ? "with " + e.who.slice(0, 3).join(", ") : ""].filter(Boolean).join(" · ")}</small> : null}</div>
-                </div>
-              ))}
+          {events.map((e) => (
+            <div className="evt" key={e.id}>
+              <time>{fmtTime(e.start)}</time>
+              <div><strong>{e.title}</strong>{(e.where || e.who?.length) ? <small>{[e.where, e.who?.length ? "with " + e.who.slice(0, 3).join(", ") : ""].filter(Boolean).join(" · ")}</small> : null}</div>
+            </div>
+          ))}
+        </Card>
+      )}
+
+      {reminders.length > 0 && (
+        <Card title="Reminders and scheduled">
+          {reminders.map((r) => (
+            <div className="evt" key={r.id}>
+              <time>{fmtTime(new Date(r.when).getTime() / 1000)}</time>
+              <div><strong>{r.title}</strong><small>{r.kind === "task" ? "Unequal does it" : "Reminder"}{r.repeat ? ` · ${r.repeat}` : ""}</small></div>
             </div>
           ))}
         </Card>
       )}
 
       <Card title="Needs you" aside={items.length > 1 && <button className="link" onClick={runAll}>Do these in order</button>}>
-        {items.length === 0 && due.length === 0 && proposals.length === 0 && <Empty hint="Say “remind me to…” or add one below.">Nothing waiting on you.</Empty>}
+        {items.length === 0 && due.length === 0 && proposals.length === 0 && reminders.length === 0 && <Empty hint="Say “remind me to…” or add one below.">Nothing waiting on you.</Empty>}
         {items.map((x, i) => (
           <div className="row" key={x.id}>
             <span className="rank">{i + 1}</span>
@@ -69,7 +77,7 @@ export default function Today() {
         ))}
         {due.map((m) => (
           <div className="row" key={m.id}>
-            <span className={`when ${m.overdue ? "late" : ""}`}>{m.due_in_days < 1 ? "Today" : m.due_in_days < 2 ? "Tomorrow" : dayLabel(m.due_at)}</span>
+            <span className={`when ${m.overdue ? "late" : ""}`}>{m.overdue ? "Overdue" : "Today"}</span>
             <div><strong>{m.content}</strong><small>{m.source}</small></div>
           </div>
         ))}
