@@ -69,6 +69,9 @@ export default function Talk({ visible }) {
   const [rec, setRec] = useState(null);
   const level = useRef(0);
   const endRef = useRef(null);
+  const convoRef = useRef(null);
+  const innerRef = useRef(null);
+  const stick = useRef(true);                    // stay on the newest message unless the reader scrolled up on purpose
   const busy = useRef(false);
   const reqId = useRef(0);
   const convoOn = useRef(false);
@@ -106,16 +109,31 @@ export default function Talk({ visible }) {
   }, [lineMode, rec]);
 
   const feedSize = feed.steps.length + feed.agents.length + feed.approvals.length;
+  const pin = useCallback((smooth) => {
+    const el = convoRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  }, []);
+  useEffect(() => { if (stick.current) pin(true); }, [shown.length, pin]);        // a new message: glide down to it
   useEffect(() => {
-    // keep the newest thing in view: a reply, a progress row, or an approval card (never hidden behind the message box)
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [shown.length, feedSize, working]);
+    // Steps appearing, finishing and folding away change the height. Re-pin to the bottom at once (no animation, so no
+    // up-and-down), but only while the reader is at the bottom; scrolling up to read stays put.
+    const inner = innerRef.current;
+    if (!inner || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(() => { if (stick.current) pin(false); });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, [pin]);
+  const onConvoScroll = (e) => {
+    const el = e.currentTarget;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+  };
 
   const send = async (t, byVoice = false, language) => {
     const v = (t ?? text).trim();
     if (!v) return;
     stopSpeaking();                              // a new request cuts off the old answer
     const id = ++reqId.current;                  // a new request is always accepted; the screen follows the newest one
+    stick.current = true;                        // sending always jumps to the bottom
     busy.current = true;
     setWorking(true);
     activityBegin();                  // live steps + approvals for this request, polled while the request runs
@@ -285,7 +303,8 @@ export default function Talk({ visible }) {
           <ModeSwitch onMode={onMode} />
         </div>
       </div>
-      <div className={`convo ${pending ? "blocked" : ""}`}>
+      <div className={`convo ${pending ? "blocked" : ""}`} ref={convoRef} onScroll={onConvoScroll}>
+       <div className="convo-in" ref={innerRef}>
         {!shown.length && (
           <div className="welcome">
             <h2>{greeting()}</h2>
@@ -301,12 +320,13 @@ export default function Talk({ visible }) {
               <b>{m.role === "user" ? "You" : "Unequal"}</b>
               <span>{m.content}</span>
             </div>
-            {i === lastUser && <Progress thinking={working} />}
+            {i === lastUser && !working && <Progress thinking={false} />}
           </Fragment>
         ))}
-        {lastUser < 0 && <Progress thinking={working} />}
+        {(lastUser < 0 || working) && <Progress thinking={working} />}
         <ApprovalCards state={state} />
         <div ref={endRef} />
+       </div>
       </div>
       {rec ? (
         <section className="voicesheet" aria-label="Voice mode" aria-live="polite">
