@@ -62,11 +62,9 @@ function Chips({ title, field, values, reload }) {
 
 export default function You() {
   const um = useApi("/api/v1/knowledge/user-model");
-  const ents = useApi("/api/v1/entities");
   const mem = useApi("/api/v1/memory/timeline?limit=40", { every: 30000 });
   const [history, setHistory] = useState(false);
   const model = um.data?.model;
-  const people = (ents.data || []).filter((e) => e.type === "person");
   const facts = (mem.data || []).filter((m) => m.status !== "quarantined" && m.category !== "calendar" && (history || !m.invalid_at));
 
   return (
@@ -89,10 +87,6 @@ export default function You() {
           <Chips title="Rules for me" field="constraints" values={model.constraints} reload={um.reload} />
         </Card>
       )}
-      <Card title="People">
-        {people.length === 0 ? <Empty hint="Contacts appear after your phone syncs, or tell me about someone.">No people yet.</Empty> :
-          <div className="people">{people.map((p) => <div className="person" key={p.id}><b>{p.canonical_name}</b><small>{p.relationship || "contact"}</small></div>)}</div>}
-      </Card>
       <Card title="Facts" aside={<button className="link" onClick={() => setHistory(!history)}>{history ? "Hide old versions" : "Show old versions"}</button>}>
         {facts.length === 0 ? <Empty hint="Facts are learned from your messages, calls, calendar and our conversations.">Nothing learned yet.</Empty> :
           facts.map((m) => (
