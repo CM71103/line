@@ -79,3 +79,34 @@ def test_phone_sync_skips_sms_and_call_log_by_default():
     out = _a.run(main.ingest(body))
     assert out["sms"].get("skipped") and out["calls"].get("skipped")
     assert count() == before                                  # nothing from the phone's SMS or call log was stored
+
+
+def test_a_stale_web_page_cannot_keep_sending_microphone_audio():
+    from fastapi.testclient import TestClient
+    from app import main
+    client = TestClient(main.app)
+    files = {"audio": ("speech.wav", b"RIFF0000WAVE", "audio/wav")}
+    old_page = client.post("/api/v1/voice/transcribe", files=files, headers={"x-equal-surface": "web"})
+    assert old_page.status_code == 409 and "out of date" in old_page.json()["detail"]
+    new_page = client.post("/api/v1/voice/transcribe", files=files, headers={"x-equal-surface": "web", "x-equal-mic": "2"})
+    assert new_page.status_code != 409                      # a current page passes the gate (what happens next depends on the provider)
+
+
+def test_a_stale_web_page_cannot_get_its_audio_transcribed():
+    import asyncio as _a
+    import io
+    from fastapi import HTTPException
+    from starlette.datastructures import Headers, UploadFile
+    from starlette.requests import Request
+    from app import main
+
+    def req(headers):
+        scope = {"type": "http", "method": "POST", "path": "/api/v1/voice/transcribe", "query_string": b"",
+                 "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()]}
+        return Request(scope)
+    up = UploadFile(io.BytesIO(b"RIFF....WAVE"), filename="s.wav", headers=Headers({"content-type": "audio/wav"}))
+    try:
+        _a.run(main.transcribe(req({"X-Equal-Surface": "web"}), up, None, None))        # an old tab: no version marker
+        raise AssertionError("an old page was accepted")
+    except HTTPException as e:
+        assert e.status_code == 409 and "out of date" in e.detail
