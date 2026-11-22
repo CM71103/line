@@ -59,8 +59,8 @@ async def play_latest_video(channel: str, device: str = "") -> str:
         except Exception as e:
             return _j({**info, "status": "failed", "error": f"Couldn't open it on the phone: {e}"})
         return _j({**info, "status": "playing"})
-    import webbrowser
-    ok = webbrowser.open(video["url"])
+    from . import line
+    ok = line.open_url(video["url"])
     return _j({**info, "status": "playing" if ok else "failed"})
 
 
@@ -70,8 +70,6 @@ async def open_site(site: str, device: str = "") -> str:
     domain like "bbc.com". Use this for any plain "open <website>"; do not start a browser agent for that. `site` is the
     name or domain; `device` "phone" or "desktop" (default: the device the user is on)."""
     import re
-    import webbrowser
-
     import httpx
 
     from . import devices, phone, webintel
@@ -100,7 +98,8 @@ async def open_site(site: str, device: str = "") -> str:
             return _j({"status": "queued", "url": url, "note": "Your phone is offline, so it will open when it is back."})
         await phone.command("open_url", {"url": url})
         return _j({"status": "opened", "url": url, "device": "phone"})
-    return _j({"status": "opened" if webbrowser.open(url) else "failed", "url": url, "device": "desktop"})
+    from . import line
+    return _j({"status": "opened" if line.open_url(url) else "failed", "url": url, "device": "desktop"})
 
 
 @tool

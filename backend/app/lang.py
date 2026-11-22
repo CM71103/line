@@ -12,6 +12,8 @@ set the user speaks:
 
 from __future__ import annotations
 
+import re
+
 from .config import settings
 
 NAMES = {"te-IN": "Telugu", "hi-IN": "Hindi", "en-IN": "English", "ta-IN": "Tamil", "kn-IN": "Kannada",
@@ -49,7 +51,45 @@ def needs_reread(detected: str | None, probability: float | None) -> bool:
     return probability is not None and probability < MIN_CONFIDENCE and detected != "en-IN"
 
 
-def prompt() -> str:
+# Telugu and Hindi written in English letters ("aidu vandalu", "kitna paisa"). Speech-to-text often returns this, and the
+# code used to read it as English, which left the reply language to the model. Words that are also English are left out.
+_ROMAN = {
+    "te-IN": {"aidu", "vandalu", "vanda", "veyyi", "veyyilu", "rendu", "moodu", "naalugu", "enimidi", "tommidi", "entha", "ela",
+              "cheppu", "cheppandi", "undi", "ledu", "kaadu", "naaku", "nenu", "meeru", "ippudu", "rupayalu", "dabbulu", "pampu",
+              "chudu", "chupinchu", "pettandi", "kavali", "emiti", "enti", "ekkada", "eppudu", "telugu", "avunu", "sare"},
+    "hi-IN": {"kitna", "kitne", "paanch", "panch", "hazaar", "hazar", "lakh", "paisa", "paise", "rupaye", "kya", "nahi", "mujhe",
+              "mera", "meri", "bhejo", "dikhao", "batao", "kaise", "abhi", "karo", "chahiye", "aaj", "kal", "hindi", "kholo",
+              "bolo", "samjhao", "acha", "theek"},
+}
+
+
+def detect(text: str, reported: str | None = None) -> str:
+    """The language of THIS message: its script when it is Telugu or Hindi letters, romanised Telugu or Hindi when two or more
+    of their common words appear (one is enough in a very short message), otherwise English."""
+    from .voice import transcript_language
+    found = transcript_language(text or "", reported)
+    if found != "en-IN":
+        return found
+    words = {w for w in re.findall(r"[a-z]+", (text or "").lower())}
+    hits = {code: len(words & vocab) for code, vocab in _ROMAN.items()}
+    best = max(hits, key=hits.get)
+    if hits[best] >= 2 or (hits[best] == 1 and len(words) <= 3):
+        return best
+    return "en-IN"
+
+
+def prompt(current: str | None = None) -> str:
+    """One instruction for model prompts. With the user's current message it names the reply language outright, because
+    'the language they used last' let one earlier Hindi turn pull English questions into Hindi."""
     names = ", ".join(NAMES.get(c, c) for c in allowed())
-    return (f"The user speaks {names}. Reply only in those languages, in the one they used last. Never switch to any "
-            f"other language, not even for a single word or mid-sentence.")
+    if current is not None and current.strip():
+        code = detect(current)
+        if code in allowed():
+            return (f"The user speaks {names}. The user's CURRENT message is in {NAMES.get(code, code)}: reply in {NAMES.get(code, code)}"
+                    f"{' (Telugu or Devanagari letters, not English letters)' if code != 'en-IN' else ''}, whatever language earlier "
+                    f"messages used. Never switch to any other language, not even for a single word or mid-sentence. "
+                    f"Amounts: digits in the message are exact; never change a number.")
+    return (f"The user speaks {names}. Reply in the language of their CURRENT message: an English message gets an English reply "
+            f"(even if earlier messages were Hindi or Telugu), a Telugu message gets Telugu, a Hindi message gets Hindi. Only if you "
+            f"truly cannot tell, use the language they used last. Never switch to any other language, not even for a single word "
+            f"or mid-sentence.")

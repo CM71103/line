@@ -105,7 +105,11 @@ def _follow_visibility(api: LineApi) -> None:
         try:
             request = urllib.request.Request(f"{BACKEND}/api/v1/line/heartbeat", method="POST", headers=HEADERS)
             with urllib.request.urlopen(request, timeout=3) as response:
-                visible = json.load(response)["visible"]
+                body = json.load(response)
+            visible = body["visible"]
+            for command in body.get("commands") or []:          # the server asks this PC to do something (open a link)
+                if command.get("cmd") == "open_url":
+                    api.open_link(str(command.get("url") or ""))
             api._sync_visibility(visible)
         except (OSError, ValueError, KeyError):
             pass

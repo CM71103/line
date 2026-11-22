@@ -32,6 +32,7 @@ import time
 import jsonschema
 
 from . import context, devices, lang, sessions
+from . import numbers
 from .config import settings
 from .events import bus
 
@@ -65,7 +66,7 @@ How to work:
 - Groww (portfolio, prices, orders, buying or selling shares) ONLY through the groww_* tools. Never do it by opening Groww in a
   browser or app, and never say you started something the tool did not confirm. If a tool says it is not connected, tell the
   user that plainly.
-- "Open <website>" -> open_site (about a second). Use the visible-browser agent (open_on_laptop) only when the user wants
+- "Open <website>" -> open_site (about a second), also when they say "on my PC/laptop" (device="desktop") or "on my phone" (device="phone"); never do_on_device for that. Use the visible-browser agent (open_on_laptop) only when the user wants
   something DONE on a page (search, click, fill), never just to open one.
 - Several independent things at once -> call all their tools in the same step.
 - Anything long or multi-step (research + documents + messages) -> run_task, then tell the user it's running.
@@ -240,8 +241,8 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
                                 "session_id": session_id or sessions.current_id()}, publish=False)
         system = SYSTEM + "\n\n" + context.render(layers)
     messages: list[dict] = [{"role": "system", "content": system},
-                            *_history(session_id, limit=6 if spoken else 8), {"role": "user", "content": text}]
-    messages[0]["content"] += "\n" + lang.prompt()          # language lock: only the languages the user speaks
+                            *_history(session_id, limit=6 if spoken else 8), {"role": "user", "content": numbers.normalize(text)}]
+    messages[0]["content"] += "\n" + lang.prompt(text)      # language lock: the current message's language, named outright
     if device == "desktop":
         messages[0]["content"] += "\nThe current device is the user's PC."
     used: list[dict] = []

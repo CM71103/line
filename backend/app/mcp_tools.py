@@ -116,7 +116,8 @@ def do_on_device(device: str, instruction: str) -> str:
     """Run a job on a specific device: device is "desktop" (laptop/PC) or "phone". If that device is offline (e.g. the
     laptop is closed while travelling), the job is QUEUED with this conversation's context and the user is asked to
     approve it as soon as the device is back. Use whenever the user says 'on my PC/laptop/phone' for a job to be done
-    there. You do NOT need to check device status first: this tool handles offline devices itself."""
+    there. You do NOT need to check device status first: this tool handles offline devices itself.
+    NOT for simply opening a website: use open_site for that."""
     device = "desktop" if device.lower() in ("pc", "laptop", "computer", "desktop", "mac") else "phone" if "phone" in device.lower() else device
     if device == "phone" and devices.pc_only():
         raise ValueError(devices.PC_ONLY_MESSAGE)
@@ -273,7 +274,8 @@ def send_link_to_laptop(url: str) -> str:
     if devices.status() and not devices.is_online("desktop"):
         out = json.loads(do_on_device(device="desktop", instruction=f"Open {url}"))
         return out.get("note") or "Queued for your laptop."
-    return "Opened on the laptop." if webbrowser.open(url) else "Couldn't open the link on your laptop."
+    from . import line
+    return "Opened on the laptop." if line.open_url(url) else "Couldn't open the link on your laptop."
 
 
 # ---- phone -----------------------------------------------------------------------------------------

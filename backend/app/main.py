@@ -153,7 +153,7 @@ def line_state(request: Request):
 async def line_heartbeat(request: Request):
     if not (line_local(request) or line_remote()):
         raise HTTPException(403, "The Line runs on this computer.")
-    return {"visible": line.heartbeat()}
+    return {"visible": line.heartbeat(), "commands": line.take_commands()}
 
 
 @app.put(f"{API}/line", dependencies=[Depends(auth)])
