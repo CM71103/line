@@ -1,7 +1,6 @@
 :root {
   /* Same system as the classic app: monochrome, white-first; state carried by fill, weight and motion. */
   --bg: #fff; --surface: #fff; --surface-2: #f4f4f5; --ink: #0a0a0a; --muted: #6b6b6f; --faint: #b4b4b8; --line: #ececee;
-  --side: #fafafa; --hover: #f0f0f1; --press: #222; --scrim: rgba(10,10,10,.38);
   --radius: 16px; color-scheme: light;
   --serif: "Newsreader", "Tiempos Text", Georgia, serif;
   --sans: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -12,11 +11,11 @@ body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -we
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .app { display: grid; grid-template-columns: 232px 1fr; height: 100%; }
 
-.side { padding: 22px 14px; border-right: 1px solid var(--line); background: var(--side); display: flex; flex-direction: column; gap: 4px; }
+.side { padding: 22px 14px; border-right: 1px solid var(--line); background: #fafafa; display: flex; flex-direction: column; gap: 4px; }
 .brand { padding: 4px 10px 18px; font-family: var(--serif); font-weight: 500; font-size: 21px; letter-spacing: -.01em; }
 .nav { display: block; padding: 9px 12px; border-radius: 10px; color: var(--muted); font-weight: 500; text-align: left; text-decoration: none; }
-.nav:hover { background: var(--hover); }
-.nav.on { background: var(--hover); color: var(--ink); }
+.nav:hover { background: #f0f0f1; }
+.nav.on { background: #f0f0f1; color: var(--ink); }
 .foot { margin-top: auto; padding: 10px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
 
@@ -63,7 +62,7 @@ main { position: relative; display: flex; flex-direction: column; min-height: 0;
 .ask .row button { padding: 10px 18px; border-radius: 999px; border: 1px solid var(--line); font-weight: 500; }
 .ask .row button:hover { background: var(--surface-2); }
 .ask .row .primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
-.ask .row .primary:hover { background: var(--press); }
+.ask .row .primary:hover { background: #222; }
 
 .welcome { text-align: center; margin-top: 10px; }
 .welcome h2 { font-family: var(--serif); font-weight: 400; font-size: 30px; margin: 0 0 4px; letter-spacing: -.01em; }
@@ -168,15 +167,3 @@ main.embedded iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
   .talkbar { flex-direction: column; align-items: stretch; gap: 6px; }
   .talkctl { justify-content: flex-start; }
 }
-
-/* Dark theme: the same monochrome system, inverted. Chosen with the Theme switch (kept in this browser / the phone app). */
-:root[data-theme="dark"] {
-  --bg: #0e0e10; --surface: #161618; --surface-2: #1f1f22; --ink: #f2f2f3; --muted: #9b9ba1; --faint: #55555b; --line: #2a2a2e;
-  --side: #121214; --hover: #1d1d20; --press: #d8d8da; --scrim: rgba(0,0,0,.6); color-scheme: dark;
-}
-:root[data-theme="dark"] .mic[aria-pressed="true"], :root[data-theme="dark"] .ask .row .primary, :root[data-theme="dark"] .mode::before { background: var(--ink); color: var(--bg); }
-:root[data-theme="dark"] .logo.generic { color: var(--ink); }
-.themebtn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line); font-size: 13px; color: var(--ink); background: var(--surface); }
-.side .themebtn { margin: 6px 4px 0; justify-content: center; }
-.drawer-foot { padding: 10px 8px calc(6px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); display: flex; }
-@media (max-width: 760px) { .side .themebtn { display: none; } }

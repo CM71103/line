@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, NATIVE } from "./api.js";
 import { ago } from "./ui.jsx";
-import Theme from "./Theme.jsx";
 
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 const small = () => Boolean(NATIVE) || matchMedia("(max-width: 760px)").matches;
@@ -75,7 +74,6 @@ export default function Chats({ onChange }) {
                 <button type="button" className="chip" onClick={() => act("/api/v1/chats")}>+ New chat</button>
               </div>
               <div className="drawer-list" role="listbox"><List data={data} onOpen={openChat} /></div>
-              <div className="drawer-foot"><Theme /></div>
             </aside>
           </div>
         )}

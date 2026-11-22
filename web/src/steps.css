@@ -3,9 +3,9 @@
 
 /* Progress dropdown: logos (monochrome marks) + lights in each service's own color. */
 .progress { border: 1px solid var(--line); border-radius: 14px; animation: rise .25s ease both; overflow: hidden; background: var(--surface); }
-.progress.live { border-color: var(--faint); }
+.progress.live { border-color: #d9d9dd; }
 .progress .summary { width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 16px; text-align: left; }
-.progress .summary:not(:disabled):hover { background: var(--side); }
+.progress .summary:not(:disabled):hover { background: #fafafa; }
 .progress .headline { flex: 1; font-size: 14px; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .progress .headline small { display: inline; color: var(--muted); }
 .progress.settled .headline { color: var(--muted); }
@@ -15,7 +15,7 @@
 .chev.open { transform: rotate(180deg); }
 
 .sources { display: inline-flex; vertical-align: middle; margin-left: 8px; }
-.sources .logo { width: 14px; height: 14px; border-radius: 3px; background: var(--surface); box-shadow: 0 0 0 1.5px var(--surface); margin-left: -3px; }
+.sources .logo { width: 14px; height: 14px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1.5px #fff; margin-left: -3px; }
 .sources .logo:first-child { margin-left: 0; }
 .logo { flex: none; display: block; object-fit: contain; }
 .logo.generic { color: var(--ink); }
@@ -34,7 +34,7 @@
 
 .progress .steps { list-style: none; margin: 0; padding: 4px 16px 10px; border-top: 1px solid var(--line); }
 .progress .steps li { display: grid; grid-template-columns: 12px 18px 1fr auto; gap: 10px; align-items: center; padding: 9px 0; font-size: 14px; }
-.progress .steps li + li { border-top: 1px solid var(--line); }
+.progress .steps li + li { border-top: 1px solid #f4f4f5; }
 .progress .steps li strong { font-weight: 500; }
 .progress .steps li p { margin: 1px 0 0; color: var(--muted); font-size: 13px; }
 .progress .steps li em { font-style: normal; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
