@@ -66,8 +66,7 @@ There are **no usernames or passwords**. The product is one person with several 
 | A new peer device | scan the QR on the home page, or open `/pair`; it joins the same agent. |
 | First visit | a welcome sheet asks 2 to 3 light questions (name, what to call you, what you will use it for); it is saved as the profile. |
 
-**Reviewer copy (fully configured, no keys needed):** REVIEWER_LINK_PLACEHOLDER
-It is an empty, private copy with working model, voice and search keys on a small budget. Use it to try section 4 end to end without any setup.
+**Hosted copy:** https://44-243-106-87.sslip.io is the same code deployed on AWS with HTTPS. Its home page (QR, how to connect) is public; the app itself needs an access token that is not published here. To try every feature yourself, run it locally with your own `OPENAI_API_KEY` (section 1); without a key it runs in the mock mode described below.
 
 ## 3. Environment variables (`.env.example` lists them all)
 
