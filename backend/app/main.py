@@ -37,7 +37,9 @@ async def lifespan(app: FastAPI):
         log.info("Seeded demo personal context (SEED_DEMO=1)")
     # Work that was running when the last process died: resume what is safe to repeat, honestly close the rest.
     from . import recover
-    recover.interrupted(supervisor.submit)
+    staging = os.getenv("STAGING_MODE") == "1"
+    if not staging:
+        recover.interrupted(supervisor.submit)
     db.execute("UPDATE agent_runs SET status = 'CANCELLED' WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')")
     db.execute("UPDATE approvals SET status = 'expired' WHERE status = 'pending'")
     # pre-warm the name/number understanding and FTS index so the first voice query is instant
@@ -55,9 +57,10 @@ async def lifespan(app: FastAPI):
     from . import maintenance as db_maintenance
     from . import schedules
     schedules.init()
-    maintenance = [asyncio.create_task(consolidate.scheduler()),   # consolidates quiet conversations
+    maintenance = [] if staging else [asyncio.create_task(consolidate.scheduler()),   # consolidates quiet conversations
                    asyncio.create_task(db_maintenance.loop())]     # keeps the database tidy (retention rules)
-    maintenance.append(asyncio.create_task(schedules.loop(_scheduled_run)))     # reminders and timed tasks
+    if not staging:
+        maintenance.append(asyncio.create_task(schedules.loop(_scheduled_run)))     # reminders and timed tasks
     if agent.available():
         maintenance.append(asyncio.create_task(agent.warmup()))     # first request must not pay the cold-start cost
     if mem0_bridge.configured():
@@ -1012,6 +1015,31 @@ def session_list(limit: int = 20):
     from . import sessions
     cur = sessions.current(create=False)
     return {"current": cur["id"] if cur else None, "sessions": sessions.list_sessions(limit)}
+
+
+@app.get(f"{API}/chats", dependencies=[Depends(auth)])
+def chats(limit: int = 30):
+    """Conversations for the Chats list (web app and phone): same list everywhere, the current one is flagged."""
+    from . import sessions
+    cur = sessions.current(create=False)
+    return {"current": cur["id"] if cur else None, "chats": sessions.listing(limit)}
+
+
+@app.post(f"{API}/chats", dependencies=[Depends(auth)], status_code=201)
+def chat_new():
+    from . import sessions
+    s = sessions.new_session()
+    bus.publish("session.new", {"id": s["id"]}, actor="user", session_id=s["id"])
+    return {"id": s["id"]}
+
+
+@app.post(f"{API}/chats/{{session_id}}/open", dependencies=[Depends(auth)])
+def chat_open(session_id: str):
+    from . import sessions
+    s = sessions.open_session(session_id)
+    if not s:
+        raise HTTPException(404, "No such conversation")
+    return {"id": s["id"]}
 
 
 @app.get(f"{API}/sessions/{{session_id}}/trace", dependencies=[Depends(auth)])

@@ -83,3 +83,16 @@ def test_agent_tools_schedule_in_minutes_and_report_errors():
     listed = json.loads(tools_ext.list_schedules())["schedules"]
     assert {ok["id"], t["id"]} <= {r["id"] for r in listed}
     assert json.loads(tools_ext.cancel_schedule(ok["id"]))["status"] == "cancelled"
+
+
+def test_new_chat_and_open_chat_follow_everywhere():
+    from app import sessions
+    a = sessions.current_id()
+    sessions.add_turn("user", "first chat message", "desktop", session_id=a)
+    b = sessions.new_session()["id"]
+    assert sessions.current_id() == b                        # every surface now continues in the new chat
+    sessions.add_turn("user", "second chat message", "phone", session_id=b)
+    assert sessions.open_session(a)["id"] == a
+    assert sessions.current_id() == a                        # reopening the first one makes it current again
+    ids = [c["id"] for c in sessions.listing()]
+    assert a in ids and b in ids and sessions.open_session("nope") is None

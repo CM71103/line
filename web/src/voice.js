@@ -162,6 +162,8 @@ export async function speak(text, onLevel, onEnd, lang = "en-IN") {
     if (!r.ok) throw new Error("no tts");
     const audio = await ctx().decodeAudioData(await r.arrayBuffer());
     if (mine !== generation) { onEnd(); return; }          // stopped while the audio was being made
+    await ctx().resume().catch(() => {});                     // a WebView starts the audio context suspended: wake it or the reply is silent
+    if (ctx().state !== "running") throw new Error("audio blocked");   // -> falls back to the device voice
     const src = ctx().createBufferSource();
     playing = src;
     const an = ctx().createAnalyser();

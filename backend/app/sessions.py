@@ -43,6 +43,32 @@ def touch(device: str | None = None) -> dict:
         return {**s, **fields}
 
 
+def new_session() -> dict:
+    """Start a fresh conversation. It becomes the current one for every surface (web, phone, The Line, calls)."""
+    with _lock:
+        now = db.now()
+        return db.insert("sessions", {"id": db.new_id("ses"), "started_at": now, "last_active": now, "devices": [], "title": ""})
+
+
+def open_session(session_id: str) -> dict | None:
+    """Make an earlier conversation the current one everywhere: new turns from any device continue in it."""
+    with _lock:
+        s = db.get("sessions", "id", session_id)
+        if not s:
+            return None
+        db.update("sessions", "id", session_id, {"last_active": db.now()})
+        return {**s, "last_active": db.now()}
+
+
+def listing(limit: int = 30) -> list[dict]:
+    """Conversations with a title, size and last words, newest first (empty ones are hidden)."""
+    rows = db.query("SELECT s.id, s.title, s.started_at, s.last_active, s.devices, "
+                    "(SELECT count(*) FROM session_turns t WHERE t.session_id = s.id AND t.role IN ('user','assistant')) AS turns, "
+                    "(SELECT text FROM session_turns t WHERE t.session_id = s.id AND t.role = 'assistant' ORDER BY seq DESC LIMIT 1) AS last "
+                    "FROM sessions s ORDER BY s.last_active DESC LIMIT ?", [limit])
+    return [{**r, "last": (r["last"] or "")[:140]} for r in rows if r["turns"]]
+
+
 def add_turn(role: str, text: str, device: str = "", meta: dict | None = None, *, session_id: str | None = None) -> dict:
     text = (text or "").strip()
     with _lock:

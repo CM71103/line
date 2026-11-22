@@ -3,6 +3,7 @@ import Thread from "../Thread.jsx";
 import { ApprovalCards, Progress, usePendingApprovals, useSuggestions } from "../Cards.jsx";
 import { activityBegin, activityEnd, useActivity } from "../activity.js";
 import { api, NATIVE } from "../api.js";
+import Chats from "../Chats.jsx";
 import { isSpeaking, speak, startConversation, startRecording, stopSpeaking, transcribe } from "../voice.js";
 
 const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
@@ -139,7 +140,7 @@ export default function Talk({ visible }) {
       await syncTurns();
       if (id !== reqId.current) return;
       const reply = task.result?.spoken || task.error;
-      if (byVoice && !lineOwnsMic.current && reply && task.source !== "background") {
+      if ((byVoice || NATIVE) && !lineOwnsMic.current && reply && task.source !== "background") {
         setMood("speaking");
         setStatus("Speaking…");
         const audio = await new Promise((resolve) => speak(reply, (l) => (level.current = l), resolve, task.language || language));
@@ -246,6 +247,7 @@ export default function Talk({ visible }) {
   return (
     <main style={{ display: visible ? "flex" : "none" }}>
       <ModeSwitch onMode={onMode} />
+      <Chats onChange={() => syncTurns().catch(() => {})} />
       <div className="stage" onClick={toggleMic} onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleMic(); }
       }} role="button" tabIndex={0} aria-label="Tap to talk">

@@ -98,3 +98,14 @@ main { position: relative; display: flex; flex-direction: column; min-height: 0;
 .nav { width: 100%; }
 main.embedded { padding: 0; }
 main.embedded iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
+
+/* Chats: the same conversations on the web app and the phone */
+.chats { position: relative; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.chatnow { color: var(--muted); font-size: 12px; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chatlist { position: absolute; z-index: 20; top: 40px; left: 0; width: min(380px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; background: var(--surface, #fff);
+  border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.12); padding: 6px; }
+.chatrow { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px; }
+.chatrow:hover, .chatrow.on { background: var(--bg-soft, #f3f3f4); }
+.chatrow strong { font-weight: 600; font-size: 14px; }
+.chatrow small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chatrow time { color: var(--muted); font-size: 11px; }
