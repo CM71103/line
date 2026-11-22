@@ -4,9 +4,6 @@
 each can ask it things, and the agent can act on each of them, because they are the devices you are already signed in on. Inside the harness a
 supervisor plans a team of role agents (agent to agent) that work in parallel. Scan one QR and a new device joins the same agent and the same memory.
 
-Built solo for the **Equal AI BUILDERS '26** hackathon. It speaks Telugu, Hindi and English (mixed in one sentence), remembers the user, reads mail and
-the news, keeps reminders, and **asks before anything that sends a message or moves money.**
-
 > Live demo: https://44-243-106-87.sslip.io &nbsp;|&nbsp; Pitch deck: [docs/Unequal.pptx](docs/Unequal.pptx) &nbsp;|&nbsp; Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Why it is different
