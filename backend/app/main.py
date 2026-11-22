@@ -1018,6 +1018,13 @@ def session_list(limit: int = 20):
     return {"current": cur["id"] if cur else None, "sessions": sessions.list_sessions(limit)}
 
 
+@app.get(f"{API}/build", dependencies=[Depends(auth)])
+def build_id():
+    """Which web build is on the server: open pages compare this and reload themselves when it changes."""
+    index = REPO_DIR / "web" / "dist" / "index.html"
+    return {"build": int(index.stat().st_mtime) if index.is_file() else 0}
+
+
 @app.get(f"{API}/chats", dependencies=[Depends(auth)])
 def chats(limit: int = 30):
     """Conversations for the Chats list (web app and phone): same list everywhere, the current one is flagged."""
