@@ -68,6 +68,7 @@ def test_prompt_names_the_languages():
 
 
 def test_reply_in_a_lookalike_language_is_rewritten_in_the_users_language(monkeypatch):
+    settings.voice_languages = ["te-IN", "hi-IN", "en-IN"]           # an earlier test narrows this; do not depend on it
     seen = []
 
     async def fake_localize(text, utterance, language):
@@ -79,3 +80,17 @@ def test_reply_in_a_lookalike_language_is_rewritten_in_the_users_language(monkey
     seen.clear()
     assert asyncio.run(voice.keep_language("This is English", "hello")) == "This is English" and not seen     # allowed: untouched
     assert asyncio.run(voice.keep_language("నమస్కారం", "హాయ్")) == "నమస్కారం" and not seen
+
+
+def test_a_telugu_question_does_not_get_a_hindi_answer(monkeypatch):
+    settings.voice_languages = ["te-IN", "hi-IN", "en-IN"]           # an earlier test narrows this; do not depend on it
+    seen = []
+
+    async def fake_localize(text, utterance, language):
+        seen.append(language)
+        return "తెలుగులో సమాధానం"
+    monkeypatch.setattr(voice, "localize_reply", fake_localize)
+    assert asyncio.run(voice.keep_language("यह हिंदी जवाब है", "నాకు మెయిల్స్ చూపించు")) == "తెలుగులో సమాధానం" and seen == ["te-IN"]
+    seen.clear()
+    assert asyncio.run(voice.keep_language("This is English", "నాకు మెయిల్స్ చూపించు")) == "This is English"      # English answer: untouched
+    assert asyncio.run(voice.keep_language("यह हिंदी जवाब है", "show my mails")) == "यह हिंदी जवाब है" and not seen   # English question: model's choice

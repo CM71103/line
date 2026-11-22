@@ -127,3 +127,16 @@ def test_whatsapp_handoff_reaches_the_feed_and_only_safe_links():
     links = [h["link"] for h in feed["handoffs"]]
     assert "https://wa.me/919876543210?text=hi" in links and not any(l.startswith("javascript:") for l in links)
     assert next(h for h in feed["handoffs"] if "wa.me" in h["link"])["label"] == "WhatsApp"
+
+
+def test_run_now_on_a_repeating_schedule_keeps_its_time():
+    async def runner(_):
+        return "ok"
+    due = db.now() + 3 * 3600
+    row = schedules.add("Daily news", due, instruction="read me the news", repeat="daily")
+    _run(schedules.fire(row, runner, advance=False))                       # the Run now button
+    after = db.get("schedules", "id", row["id"])
+    assert after["status"] == "active" and after["due_at"] == due           # still fires at its own time
+    one = schedules.add("Once", db.now() + 3600)
+    _run(schedules.fire(one, runner, advance=False))
+    assert db.get("schedules", "id", one["id"])["status"] == "done"          # a one-off is finished by running it

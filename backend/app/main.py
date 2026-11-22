@@ -912,7 +912,7 @@ async def schedules_run_now(schedule_id: str):
     row = schedules.find(schedule_id)
     if not row or row["status"] != "active":
         raise HTTPException(404, "No such active reminder")
-    out = await schedules.fire({**row, "due_at": min(row["due_at"], db.now())}, _scheduled_run)
+    out = await schedules.fire(row, _scheduled_run, advance=False)
     sessions.add_turn("assistant", out["text"], "", {"schedule_id": row["id"]})
     return out
 

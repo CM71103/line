@@ -164,9 +164,15 @@ async def keep_language(reply: str, instruction: str) -> str:
     if not reply:
         return reply
     shown = transcript_language(reply)
-    if shown in lang.allowed() or (shown == "mr-IN" and "hi-IN" in lang.allowed()):
+    asked = transcript_language(instruction)
+    allowed = shown in lang.allowed() or (shown == "mr-IN" and "hi-IN" in lang.allowed())
+    # Same-script rule: a Telugu question must not get a Hindi answer and vice versa. English/romanised questions are left alone
+    # (the model may choose), and so are English answers.
+    mismatch = (asked in lang.allowed() and asked != "en-IN" and shown not in ("en-IN", asked)
+                and not (asked == "hi-IN" and shown == "mr-IN"))
+    if allowed and not mismatch:
         return reply
-    target, _ = lang.conform(transcript_language(instruction))
+    target, _ = lang.conform(asked)
     fixed = await localize_reply(reply, instruction, target)
     log.info("language lock: reply was %s, rewritten as %s", shown, target)
     return fixed or reply

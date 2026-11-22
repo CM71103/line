@@ -5,6 +5,7 @@ import { activityBegin, activityEnd, useActivity } from "../activity.js";
 import { api, NATIVE } from "../api.js";
 import Chats from "../Chats.jsx";
 import Target from "../Target.jsx";
+import { addressed } from "../wake.js";
 import { isSpeaking, speak, startConversation, startRecording, stopSpeaking, transcribe } from "../voice.js";
 
 const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
@@ -70,6 +71,8 @@ export default function Talk({ visible }) {
   const busy = useRef(false);
   const reqId = useRef(0);
   const convoOn = useRef(false);
+  const lastExchange = useRef(0);                 // when Unequal last answered: follow-ups need no name for a while
+  const micStart = useRef(0);
   const micOpening = useRef(false);
   const [lineMode, setLineMode] = useState(false);
   const lineOwnsMic = useRef(false);
@@ -148,6 +151,7 @@ export default function Talk({ visible }) {
         if (audio === false && id === reqId.current) { setMood("done"); setStatus("Audio unavailable"); return; }
       }
       if (id !== reqId.current) return;
+      lastExchange.current = Date.now();
       setMood(convoOn.current ? "listening" : "done");
       setStatus(task.error || (task.status === "WAITING_DEVICE" ? "Queued for the device" :
         ACTIVE_TASKS.has(task.status) ? "See progress in Activity" : "Done"));
@@ -170,11 +174,13 @@ export default function Talk({ visible }) {
     try {
       const j = await transcribe(blob);
       if (j.error) throw new Error(j.error);
-      if (j.text && convoOn.current && !lineOwnsMic.current) await send(j.text, true, j.language_code);
+      if (j.text && !addressed(j.text, lastExchange.current)) {
+        /* not meant for Unequal (a script you are recording, a room conversation): ignored, nothing is saved */
+      } else if (j.text && convoOn.current && !lineOwnsMic.current) await send(j.text, true, j.language_code);
     } catch (e) {
       setStatus("Couldn't hear that — " + e.message);
     }
-    if (convoOn.current && !busy.current) { setMood("listening"); setStatus("Listening…"); }
+    if (convoOn.current && !busy.current) { setMood("listening"); setStatus("Listening for “Hey Friday”…"); }
   };
 
   const toggleRef = useRef(null);
@@ -205,9 +211,10 @@ export default function Talk({ visible }) {
           });
           if (lineOwnsMic.current) { await stop(false); return; }
           convoOn.current = true;
+          micStart.current = Date.now();
           setRec(() => stop);
           setMood("listening");
-          setStatus("Listening…");
+          setStatus("Listening for “Hey Friday”…");
           return;
         } catch {
           if (!NATIVE) { setStatus("Microphone blocked"); return; }
@@ -249,6 +256,15 @@ export default function Talk({ visible }) {
   };
 
   toggleRef.current = toggleMic;
+  useEffect(() => {                                // the mic never stays open for talk that is not meant for Unequal
+    const t = setInterval(() => {
+      if (convoOn.current && !busy.current && Date.now() - Math.max(lastExchange.current, micStart.current) > 120000) {
+        setStatus("Mic off: nobody spoke to Unequal for 2 minutes");
+        toggleRef.current?.();
+      }
+    }, 10000);
+    return () => clearInterval(t);
+  }, []);
 
   return (
     <main style={{ display: visible ? "flex" : "none" }}>

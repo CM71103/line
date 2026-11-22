@@ -42,6 +42,7 @@ function Scheduled() {
   const [doIt, setDoIt] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
   const add = async (e) => {
     e.preventDefault();
     if (!text.trim() || busy) return;
@@ -49,7 +50,7 @@ function Scheduled() {
     try {
       await api("/api/v1/schedules", { method: "POST", body: JSON.stringify({
         title: doIt ? "" : text.trim(), instruction: doIt ? text.trim() : "", when_iso: when, repeat }) });
-      setText(""); setWhen(soon()); setRepeat(""); setDoIt(false); reload();
+      setText(""); setWhen(soon()); setRepeat(""); setDoIt(false); setFormOpen(false); reload();
     } catch (e2) { setErr(e2.message || "Couldn't add that"); }
     setBusy(false);
   };
@@ -57,17 +58,20 @@ function Scheduled() {
   const rows = data || [];
   return (
     <section className="sched" aria-label="Scheduled">
-      <h2>Scheduled</h2>
-      <p className="muted">Reminders tell you. Tasks are done by Unequal at the time. Add one here, or just say it: “remind me at 6”, “every morning at 8 summarize my mail”.</p>
-      <form className="schedform" onSubmit={add}>
+      <div className="schedhead">
+        <h2>Scheduled</h2>
+        <button type="button" className="chip" onClick={() => setFormOpen(!formOpen)} aria-expanded={formOpen}>{formOpen ? "Close" : "+ Add"}</button>
+      </div>
+      {formOpen && <p className="muted">A reminder tells you. A task is done by Unequal at the time. You can also just say it: “remind me at 6”.</p>}
+      {formOpen && <form className="schedform" onSubmit={add}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder={doIt ? "What should Unequal do? e.g. read me the news" : "Remind me to… e.g. call Raj"} aria-label="What" />
         <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} aria-label="When" />
         <select value={repeat} onChange={(e) => setRepeat(e.target.value)} aria-label="Repeat">{REPEAT.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         <label className="check"><input type="checkbox" checked={doIt} onChange={(e) => setDoIt(e.target.checked)} /> Unequal does it</label>
         <button className="chip primary" disabled={busy || !text.trim()}>Add</button>
-      </form>
+      </form>}
       {err && <p className="muted err">{err}</p>}
-      {rows.length === 0 ? <p className="muted none">Nothing scheduled.</p> : (
+      {rows.length === 0 ? (!formOpen && <p className="muted none">Nothing scheduled. Tap + Add, or say “remind me at 6”.</p>) : (
         <div className="list">
           {rows.map((r) => (
             <article key={r.id} className="task schedrow">

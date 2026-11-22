@@ -551,6 +551,14 @@ $("#keyboardForm").onsubmit = (event) => {
   runTurn(text, false);
 };
 
+// Only act on speech meant for Unequal ("Hey Friday, ..."), or a follow-up shortly after it answered. A script you are
+// recording or a conversation in the room is ignored and never saved.
+let lastExchange = 0;
+const WAKE_NAME = /(friday|unequal|\bun equal\b|ఫ్రైడే|అన్ ఈక్వల్|अनइक्वल|फ्राइडे|फ्राईडे|फ्रायडे)/i;
+function addressed(text) {
+  if (WAKE_NAME.test(text.trim().split(/\s+/).slice(0, 6).join(" "))) return true;
+  return Date.now() - lastExchange < 25000;
+}
 async function runTurn(input, spoken) {
   const turn = ++turnNumber;
   if (turnTask) oldTasks.add(turnTask);
@@ -571,6 +579,7 @@ async function runTurn(input, spoken) {
       text = transcript.text?.trim();
       language = transcript.language_code;
       if (!text) { status("Didn't catch that", "idle"); return; }
+      if (!addressed(text)) { status("Listening for “Hey Friday”…", micOn ? "listening" : "idle"); return; }   // not meant for Unequal: ignored, nothing saved
     } else {
       await audio().resume().catch(() => {});
     }
@@ -617,6 +626,7 @@ function showAnswer(text) {                              // the full answer, in 
   sizeBar();
 }
 async function showResult(result) {
+  lastExchange = Date.now();
   const reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
   status(clip(reply || result.status, 70), "idle");
   if (reply && reply.length > 70) showAnswer(reply);

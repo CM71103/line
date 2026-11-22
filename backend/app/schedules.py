@@ -138,11 +138,12 @@ def due(now: float | None = None) -> list[dict]:
     return db.query("SELECT * FROM schedules WHERE status = 'active' AND due_at <= ? ORDER BY due_at", [now or db.now()])
 
 
-async def fire(row: dict, run_task, *, now: float | None = None) -> dict:
+async def fire(row: dict, run_task, *, now: float | None = None, advance: bool = True) -> dict:
     """Claim, then run. `run_task(instruction) -> str` does the work through the agent and returns what it says."""
     now = now or db.now()
     late = now - row["due_at"] > LATE_S
-    nxt = next_after(row["due_at"], row["repeat"])
+    # advance=False is the "Run now" button: a repeating schedule keeps its own next time, a one-off is finished.
+    nxt = next_after(row["due_at"], row["repeat"]) if advance else (row["due_at"] if row["repeat"] else None)
     db.update("schedules", "id", row["id"], {"status": "active" if nxt else "done", "due_at": nxt or row["due_at"],
                                              "last_run_at": now})                  # claimed: never fires twice
     when = datetime.fromtimestamp(row["due_at"], IST).strftime("%I:%M %p").lstrip("0")
@@ -163,15 +164,24 @@ async def fire(row: dict, run_task, *, now: float | None = None) -> dict:
     return {"id": row["id"], "text": text}
 
 
-async def loop(run_task) -> None:
-    """Runs for the life of the app: fires what is due. One at a time, so a slow job never overlaps itself."""
+async def _run_one(row: dict, run_task) -> None:
     from . import sessions
+    try:
+        out = await fire(row, run_task)
+        sessions.add_turn("assistant", out["text"], "", {"schedule_id": row["id"]})   # visible in the conversation feed
+    except Exception as e:
+        log.warning("schedule %s failed: %s", row.get("id"), e)
+
+
+async def loop(run_task) -> None:
+    """Runs for the life of the app: fires what is due. Each firing is claimed before it runs, so none fires twice."""
     _ensure()
+    tasks: set = set()                                      # keep references so running firings are not garbage collected
     while True:
         try:
-            for row in due():
-                out = await fire(row, run_task)
-                sessions.add_turn("assistant", out["text"], "", {"schedule_id": row["id"]})   # visible in the conversation feed
+            for row in due():                                   # each firing is claimed first, so they can run side by side:
+                tasks.add(asyncio.create_task(_run_one(row, run_task)))      # a slow task never delays the reminders behind it
+            tasks.intersection_update({t for t in tasks if not t.done()})
             await asyncio.sleep(TICK_S)
         except asyncio.CancelledError:
             raise
