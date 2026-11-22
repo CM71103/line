@@ -629,7 +629,10 @@ async function showResult(result) {
   lastExchange = Date.now();
   const reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
   status(clip(reply || result.status, 70), "idle");
-  if (reply && reply.length > 70) showAnswer(reply);
+  requestAnimationFrame(() => {                          // open the answer panel whenever the pill cannot show it all (long OR cut off by width)
+    const pill = $("#status");
+    if (reply && (reply.length > 70 || pill.scrollWidth > pill.clientWidth + 1)) showAnswer(reply);
+  });
   void usedNow();
   if (reply && !paused) await speakReply(reply, result.language);
 }
