@@ -1,6 +1,6 @@
 # Unequal AI: a peer-to-peer agent harness
 
-**Live demo: https://44-243-106-87.sslip.io** (the home page is public and shows the pairing QR; the app needs the reviewer link in section 2).
+**Live demo: https://44-243-106-87.sslip.io** (the home page is public and shows the pairing QR; the app itself needs an access token, see section 2).
 Demo video: `unequal_demo.mp4` (or `VIDEO.md`). Slides: `Unequal-slides.pdf`. Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 **Unequal runs one private agent whose peers are your own devices.** Your phone, your PC and any laptop you add are equal peers of the same agent:
@@ -90,7 +90,7 @@ plain message "No language model is connected ... Add OPENAI_API_KEY". `cd backe
 
 ## 4. Step-by-step journeys (try these end to end)
 
-Open the app at `/app2/` (or the reviewer link). Journeys 1, 2, 5, 6 and 7 work with no keys; 3, 4 and 8 need the model key.
+Open the app at `/app2/` on your local server. Journeys 1, 2, 5, 6 and 7 work with no keys; 3, 4 and 8 need the model key.
 1. **Profile:** the first time, the Welcome sheet appears: type a name and what to call you, press Continue. The bottom-left profile row now shows your name; open it to edit. Ask "who am I" (needs a key): it answers with your profile.
 2. **Reminders:** type `remind me in 2 minutes to stretch`, open **Activity** and see it under Scheduled; type `move the stretch reminder to 10 minutes from now`. (With no key, add it from Activity > Scheduled by hand.)
 3. **It asks instead of guessing:** type `play a kotlin video on youtube`. A card lists the top results as bars; pick one or press "Not now" (nothing plays without your choice). Type `what are the nearest restaurants`: it asks which area, because Unequal never stores or detects your location.
