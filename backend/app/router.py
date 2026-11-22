@@ -38,6 +38,13 @@ def _friendly(exc: Exception) -> str:
     """Errors a user can act on, not stack-trace text."""
     import socket
     name = type(exc).__name__
+    try:
+        from .llm import llm
+        if not llm.active():                         # no key at all: say so plainly instead of a stack-trace name
+            return ("No language model is connected, so I can only do simple commands here (greetings, open a site, reminders). "
+                    "Add OPENAI_API_KEY to .env to enable the full agent (see AGENTS.md).")
+    except Exception:
+        pass
     if isinstance(exc, (socket.gaierror, ConnectionError, TimeoutError)) or name in ("ConnectError", "APIConnectionError", "ReadTimeout"):
         return "I can't reach the internet right now. Check your connection and try again."
     return f"That didn't work ({name}). Try again, or say it another way."

@@ -70,6 +70,5 @@ def capabilities() -> list[dict]:
         {"id": "access_pc", "name": "PC control (accessibility)", "where": "pc", "current": "browser actions; mouse and keyboard off",
          "options": [
              _opt("browser", "Open and drive pages in your browser", "self-hosted", True, "in use and tested", ""),
-             _opt("desktop", "Mouse and keyboard control", "self-hosted", settings.desktop_control, "built, off by default (DESKTOP_CONTROL=1)" if not settings.desktop_control else "on", "DESKTOP_CONTROL"),
          ]},
     ]

@@ -60,8 +60,6 @@ def render(testers: list[str], domain: str, base_caddyfile: str) -> tuple[str, s
       SARVAM_TTS_MODEL: ${{SARVAM_TTS_MODEL:-bulbul:v4-flash}}
       SARVAM_TTS_SPEAKER: ${{SARVAM_TTS_SPEAKER:-sanchita_en_companion}}
       VOICE_LIVE_ENABLED: "0"
-      DESKTOP_VIEW: "0"
-      DESKTOP_CONTROL: "0"
       TAVILY_API_KEY: ${{TAVILY_API_KEY:-}}
       EMBEDDINGS: "0"
     volumes:

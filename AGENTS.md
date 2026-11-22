@@ -1,40 +1,120 @@
 # Unequal AI: a peer-to-peer agent harness
 
+**Live demo: https://44-243-106-87.sslip.io** (the home page is public and shows the pairing QR; the app needs the reviewer link in section 2).
+Demo video: `unequal_demo.mp4` (or `VIDEO.md`). Slides: `Unequal-slides.pdf`. Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 **Unequal runs one private agent whose peers are your own devices.** Your phone, your PC and any laptop you add are equal peers of the same agent:
 each can ask it things, and the agent can act on each of them, because they are the devices you are already signed in on. Inside the harness a
 supervisor plans a team of role agents (agent to agent) that work in parallel. Scan one QR and a new device joins the same agent and the same memory.
-
-> Live demo: https://44-243-106-87.sslip.io &nbsp;|&nbsp; Pitch deck: [docs/Unequal.pptx](docs/Unequal.pptx) &nbsp;|&nbsp; Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-
-## Why it is different
-
-Most computer-using agents rent you a cloud machine (a VM) and log in to your accounts inside it. Unequal goes the other way.
-
-| | VM-based agents | Unequal |
-|---|---|---|
-| Where it works | a cloud VM it rents | the devices you already own (phone, PC) |
-| Logins | a fresh login and logout inside the VM for every site | none: you are already signed in |
-| Your data | in someone else's machine | on your devices and your own server |
-| Adding a device | a new VM session | scan one QR; it joins the same agent and memory |
-| Models | whatever the vendor runs | an API or your own server, per part (see Engines) |
-| Risky actions | varies | sends and payments wait for your explicit Yes, enforced in code |
+It speaks Telugu, Hindi and English (mixed in one sentence), remembers the user, and **asks before anything that sends a message or moves money.**
 
 "Peer to peer" here means every device is an equal endpoint of one agent. Traffic goes through the harness server you host (your PC or a cloud VM),
-not a decentralised mesh. A network of many people's agents talking to each other is the roadmap, not something built today.
+not a decentralised mesh. A network of different people's agents talking to each other is the roadmap, not built.
 
-## What it does
+## 1. Quick start (a reviewer's path, about 10 minutes)
 
-- **Peers, any number:** the home page (`/`) shows a QR. A phone, a second phone or a laptop scans it and joins. Every tester can also get a private copy (own link, own empty data).
-- **Notification surfaces:** "The Line", an always-on-top bar on the PC; a floating head on Android (hold 3 seconds: it buzzes, glows, says hello and listens; tap to mute); the web app; a live voice call.
-- **Voice in three languages:** Sarvam speech-to-text and text-to-speech, a language lock so the reply follows the language of the current message, and Telugu and Hindi number words understood (aidu vandalu = 500).
-- **A visible harness:** every step shows with the site's own logo; a supervisor runs up to three role agents (memory, research, browser, web job, phone, document, email, comms, reminder) in parallel.
-- **Human in the loop:** when something is missing or ambiguous the agent calls `ask_user` and shows 2 to 3 tap-able options, or asks one short question. It never invents a name, place or amount. Playing a video shows the top results and plays only the one you pick. Places "near me" ask for your area, because Unequal never stores or detects your location.
-- **Memory and profile:** facts you tell it, calendar, conversation summaries, and a profile (name, what to call you, city, work). It updates by itself, on demand, or on a schedule; edits supersede old facts and keep history.
-- **Reminders and scheduled tasks:** by hand or by voice ("remind me in 10 minutes", "move it to 25"); a scheduled task is run by the agent at its time.
-- **Tools over MCP (about 45):** mail (read; send with approval), web and news search with the source sites named, Groww (portfolio and market; orders gated), Google Calendar by private iCal address, phone control, PC browser.
-- **Engines of your choice:** the language model can point at an API or any OpenAI-compatible server (for example Qwen on vLLM). Settings shows each part and what is self-hosted only.
+### Prerequisites
+| Tool | Version | Needed for |
+|---|---|---|
+| Python | **3.11** (tested 3.11.4) | the backend |
+| Node.js + npm | **20 or newer** (tested 24) | building the web app |
+| Git | any | cloning |
+| Docker | optional | the cloud stack in `deploy/` only |
+| Android Studio + JDK 17 | optional | building the Android app (a debug APK is also served by the backend once built) |
+| Windows 11 | optional | the always-on-top PC bar "The Line" (everything else runs on Linux, macOS and Windows) |
 
-## Architecture
+No database to install: SQLite is created automatically in `backend/data/` (override with `DATA_DIR`).
+
+### Install and start (Linux / macOS)
+```bash
+cd backend
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp ../.env.example ../.env            # then edit ../.env (see section 3); the app starts even with every key blank
+python -m app.main                    # backend on http://127.0.0.1:8080
+# in a second terminal:
+cd web && npm install && npm run build   # the backend serves web/dist at /app2/ (restart not needed)
+```
+### Install and start (Windows)
+```bat
+cd backend
+python -m venv .venv && .venv\Scripts\pip install -r requirements.txt
+copy ..\.env.example ..\.env
+.venv\Scripts\python -m app.main
+cd ..\web && npm install && npm run build
+```
+Optional demo data: `SEED_DEMO=1 python -m app.seed` (adds invented people and bills; it refuses to touch a real database otherwise).
+Optional browser agent: `playwright install chromium` (only the visible-browser tool needs it).
+
+### URLs and ports
+| URL | What |
+|---|---|
+| `http://localhost:8080/` | home page with the pairing QR (scan it from a phone or a second browser) |
+| `http://localhost:8080/app2/` | the web app: Talk, Today, You, Activity (Trace and Evals on desktop) |
+| `http://localhost:8080/overlay?device=desktop` | the PC notification bar as a web page (open it in a narrow window; on Windows `start_unequal.bat` runs it as a real always-on-top bar) |
+| `http://localhost:8080/pair` | the phone-side pairing page (what the QR opens) |
+| `http://localhost:8080/health` | health check |
+| `:7880` / `:8081` | optional: LiveKit server and the live-voice worker (`backend/voice_agent.py`, own venv from `requirements-voice.txt`); not needed to review |
+
+## 2. Test logins and user types
+
+There are **no usernames or passwords**. The product is one person with several devices.
+| User type | How to be one |
+|---|---|
+| Local owner | run the backend locally; with `APP_TOKEN` empty the app is open. Nothing to log in to. |
+| Hosted owner / tester | a hosted copy is protected by an access token carried in the link: `https://<host>/?token=<token>`. Each tester gets a private copy with its own empty data and its own token. |
+| A new peer device | scan the QR on the home page, or open `/pair`; it joins the same agent. |
+| First visit | a welcome sheet asks 2 to 3 light questions (name, what to call you, what you will use it for); it is saved as the profile. |
+
+**Reviewer copy (fully configured, no keys needed):** REVIEWER_LINK_PLACEHOLDER
+It is an empty, private copy with working model, voice and search keys on a small budget. Use it to try section 4 end to end without any setup.
+
+## 3. Environment variables (`.env.example` lists them all)
+
+The backend **starts and serves the UI with every key blank** (mock/offline mode, see below). Keys only switch on features.
+| Variable | Needed for | Default / note |
+|---|---|---|
+| `OPENAI_API_KEY` | the full agent (answers, tools, memory questions) | **required for the agent**. Set `OPENAI_SMART_MODEL` and `OPENAI_FAST_MODEL` to a model your key can use, for example `gpt-4o-mini` (the example file names the hackathon's model) |
+| `COMPAT_BASE_URL`, `COMPAT_API_KEY`, `COMPAT_SMART_MODEL`, `COMPAT_FAST_MODEL` | any OpenAI-compatible server instead of OpenAI (vLLM, Qwen, LM Studio) | set `LLM_PROVIDERS=compat` |
+| `AWS_*`, `BEDROCK_*` | Claude on Bedrock instead | optional |
+| `SARVAM_API_KEY`, `VOICE_PROVIDER=sarvam` | Telugu/Hindi/English speech to text and text to speech | optional; text chat works without it |
+| `TAVILY_API_KEY` | web and news search with sources | optional; falls back to a basic metasearch |
+| `EMAIL_ADDRESS`, `EMAIL_APP_PASSWORD` | read mail (and send with approval) through Gmail IMAP/SMTP | optional |
+| `GROWW_API_KEY`, `GROWW_API_SECRET`, `GROWW_ORDERS_ENABLED=0` | Groww portfolio and market (orders stay off) | optional |
+| `CALENDAR_ICS_URL` | read-only Google Calendar through its private iCal address | optional |
+| `APP_TOKEN` | protects a hosted server (sent as `X-Equal-Token` or `?token=`) | empty = open (local only) |
+| `PORT`, `DATA_DIR`, `PUBLIC_BASE_URL`, `SEED_DEMO` | server port, data folder, public address, demo data | `8080`, `backend/data` |
+
+**Mock / offline mode (no keys):** the UI, welcome and profile, reminders and scheduled tasks, the Activity and Today pages, device pairing and the QR,
+the approval cards, the Settings and Engines cards, greetings, "open a site" and the rule-based router all work. A request that needs the model returns the
+plain message "No language model is connected ... Add OPENAI_API_KEY". `cd backend && python -m pytest -q tests` runs 151 tests with every credential blanked.
+
+## 4. Step-by-step journeys (try these end to end)
+
+Open the app at `/app2/` (or the reviewer link). Journeys 1, 2, 5, 6 and 7 work with no keys; 3, 4 and 8 need the model key.
+1. **Profile:** the first time, the Welcome sheet appears: type a name and what to call you, press Continue. The bottom-left profile row now shows your name; open it to edit. Ask "who am I" (needs a key): it answers with your profile.
+2. **Reminders:** type `remind me in 2 minutes to stretch`, open **Activity** and see it under Scheduled; type `move the stretch reminder to 10 minutes from now`. (With no key, add it from Activity > Scheduled by hand.)
+3. **It asks instead of guessing:** type `play a kotlin video on youtube`. A card lists the top results as bars; pick one or press "Not now" (nothing plays without your choice). Type `what are the nearest restaurants`: it asks which area, because Unequal never stores or detects your location.
+4. **Languages and numbers:** type `aidu vandalu rupayalu ante entha dollars` (a Telugu reply with 500) and `mujhe paanch sau rupaye ka hisaab batao` (a Hindi reply). Type `how is the stock market today` to see live steps with the Groww logo and named sources.
+5. **Peers:** open `/` on the computer; scan the QR with a phone (or open `/pair` in a second browser). Tap "Open Unequal". In **You > Devices with access** both devices are listed. Use the **Act on PC | Phone** switch at the top of Talk to choose where actions happen.
+6. **Memory:** type `remember that my codeword is mango`, then `what is my codeword`; open **You** to see the fact. Use **You > Memory updates > Update now**.
+7. **Settings and engines:** **You > Engines** shows each part (model, speech, memory, browser), what runs on an API, what is self-hosted only, and what is planned.
+8. **The bar:** open `/overlay?device=desktop` in a narrow window, type `how is the stock market today`, and watch the steps and the answer drop down. On Windows, `start_unequal.bat` runs it as the always-on-top bar.
+9. **Android (optional):** build `android/` (`gradlew assembleDebug`), install it, set the server address in Settings (or open `unequal://pair?server=http://<pc-ip>:8080`). Turn on the floating head in You > This phone; hold it 3 seconds to talk, tap to mute.
+
+## 5. What is simulated, mocked or not finished
+
+- **Self-hosted language model** is supported (any OpenAI-compatible server through `COMPAT_BASE_URL`) but not run here: there is no GPU in the project's cloud account. **Self-hosted speech and an end-to-end voice model are planned**, shown as "planned" in the Engines card.
+- **Browser use and memory are self-hosted only** by design (they run on your own machine).
+- **Phone control** (Android accessibility "phone hands") and the floating head need a real Android phone and the APK; they are not available in a browser. Mouse and keyboard control of the PC is not built.
+- **The PC bar** as an always-on-top window is Windows only; the same page works in any browser.
+- **Groww** reads need your API keys and live prices need live-data access; orders are off by default and always need approval. **Google Calendar is read-only.**
+- **Agent to agent between different people** is the roadmap. Inside one harness, the supervisor and role agents are real.
+- **Seeded demo data** (`SEED_DEMO=1`) is invented. A hosted tester copy is empty until you use it.
+- **Per-user accounts** inside one copy are not built: each tester gets a separate copy instead.
+- **Latency:** one measured request about 8 s (model 1.8 s, two tools in parallel 3.0 s, answer 3.0 s); live voice 7 to 8 s to first audio.
+
+## 6. How it works (architecture)
 
 ```
  phone app + floating head ─┐
@@ -49,82 +129,30 @@ not a decentralised mesh. A network of many people's agents talking to each othe
                                      ├─ policy        recipient rules, memory quarantine of injected text, Groww gates
                                      ├─ memory        SQLite + full-text + embeddings; two-speed consolidation
                                      └─ devices       who is online; "Act on PC | Phone" decides where tools run
-                                          │
               ┌───────────────────────────┴───────────────────────────┐
          API services                                          your own machines
    OpenAI · Sarvam · Tavily · Groww · Gmail                 phone hands (Android accessibility) · PC browser
 ```
+**One request:** `POST /api/v1/tasks` (every surface uses it) → router (certain commands) or the agent loop → tools in parallel → an approval card if the action sends or pays → answer spoken and steps shown. If the server restarts, safe interrupted tasks resume once; anything with side effects is never repeated.
 
-**One request:** `POST /api/v1/tasks` (every surface uses it) → router (certain commands) or the agent loop → tools in parallel → an approval card if the action sends or pays → the answer is spoken and the steps are shown. If the server restarts, safe interrupted tasks resume once; anything that had side effects is never repeated.
+**Safety (enforced in code, not prompts):** reads are free; anything that sends a message or moves money waits for an explicit Yes and silence cancels; the agent cannot call a tool with an invented value (`<name>`, `example.com`); text from mail or web pages is untrusted and quarantined if it reads like an instruction; location is never stored; a hosted server needs its token and the home page QR never carries it; tests never touch real accounts.
 
-**Where it runs:** the same code runs on your PC (local) or on a cloud VM (`deploy/`). A hosted server cannot reach a PC on its own, so The Line, running on the PC, checks in with it and receives "open this link" commands.
-
-## Repository layout
-
+### Repository layout
 | Path | What |
 |---|---|
 | `backend/app/` | the harness: `agent.py`, `router.py`, `supervisor.py`, `approvals.py`, `policy.py`, `memory.py`, `mcp_tools.py` + `tools_ext.py` (tools), `voice.py`, `devices.py`, `schedules.py`, `pair.py` (home page and QR), `profile.py`, `clients.py` |
-| `backend/voice_agent.py` | LiveKit live-voice worker (own venv, run with `start`) |
-| `backend/tests/` | pytest suite (152 tests); every credential is blanked and the database is temporary |
-| `backend/eval/` | evals: memory, red-team, intent routing, agent decisions |
-| `web/` | React app (Vite) built to `web/dist`, served at `/app2/` |
-| `desktop/` | "The Line" PC bar (pywebview) and `line_cloud.ps1` to point it at a cloud copy |
-| `android/` | Kotlin app: WebView + native bridge, floating head, phone hands |
-| `deploy/` | AWS Docker stacks: `publish.py` (deploy, HTTPS with `--domain`, per-person copies with `--tester`) |
-| `docs/` | architecture and module map, pitch deck |
+| `backend/voice_agent.py` | optional LiveKit live-voice worker |
+| `backend/tests/`, `backend/eval/` | 151 tests; evals (memory, red-team, intent, agent decisions) |
+| `web/` | React app (Vite), built to `web/dist` |
+| `desktop/` | "The Line" PC bar (pywebview) and `line_cloud.ps1` |
+| `android/` | Kotlin app: WebView, native bridge, floating head, phone hands |
+| `deploy/` | AWS Docker stacks: `publish.py --host IP --domain NAME.sslip.io [--tester NAME] [--rotate-token]` |
 
-## Run it
+**Engines:** language model: OpenAI today, or Bedrock, or any OpenAI-compatible server; speech: Sarvam or OpenAI; memory: local SQLite (Postgres staging); browser: the PC's Chromium or AWS AgentCore.
 
-**Local (Windows):**
-```bat
-cd backend
-python -m venv .venv && .venv\Scripts\pip install -r requirements.txt
-copy ..\.env.example ..\.env          :: add your own keys; .env is never committed
-.venv\Scripts\python -m app.main      :: http://127.0.0.1:8080
-cd ..\web && npm install && npm run build   :: the app, served by the backend at /app2/
-start_unequal.bat                     :: LiveKit, backend, voice agent and The Line together
-```
-Open `http://<your-pc-ip>:8080/`: the home page shows the QR for your phone.
-
-**Android:** `cd android && gradlew assembleDebug` (the backend also serves the APK at `/download/unequal.apk`).
-
-**Cloud (AWS EC2):** `python deploy/publish.py --host <ip> --domain <ip-with-dashes>.sslip.io` uploads and starts the stack with HTTPS. Add `--tester ravi` for a private copy for Ravi; `--rotate-token` signs every device out. The PC bar can connect to the cloud copy with `desktop/line_cloud.ps1`.
-
-**Tests:** `cd backend && .venv\Scripts\python -m pytest -q tests`. Agent decision eval: `python -m eval.agent_eval`.
-
-**Configuration (repo-root `.env`, gitignored):** `OPENAI_API_KEY`, `SARVAM_API_KEY`, `TAVILY_API_KEY`, `EMAIL_ADDRESS` + `EMAIL_APP_PASSWORD`, optional `GROWW_API_KEY` / `GROWW_API_SECRET` (`GROWW_ORDERS_ENABLED=0` by default), `CALENDAR_ICS_URL`, `APP_TOKEN` (protects a hosted server). See `.env.example`.
-
-## Engines: API or self-hosted
-
-| Part | Runs today | Can also run on |
-|---|---|---|
-| Language model | OpenAI | AWS Bedrock; any OpenAI-compatible server such as vLLM (`COMPAT_BASE_URL`) |
-| Speech to text, text to speech | Sarvam | OpenAI; self-hosted speech and an end-to-end voice model are planned (they need a GPU server) |
-| Memory | local SQLite with on-device embeddings | Postgres (staging); always self-hosted |
-| Browser use | the PC's own Chromium | AWS AgentCore (managed); always runs on your own machine |
-| Phone and PC control | Android accessibility service; PC browser actions | mouse and keyboard control exists but is off |
-
-## Safety rules (enforced in code, not in prompts)
-
-- Reads are free. Anything that **sends a message or moves money waits for an explicit Yes**; silence cancels. Groww orders are off by default, value-capped and approval-gated.
-- The agent never invents values: placeholders such as `<name>` or `example.com` in a tool call are blocked and turned into a question to the user.
-- Text from mail or web pages is untrusted data and is quarantined if it looks like an instruction.
-- Privacy defaults: SMS and call-log sync off; location is never stored or detected; accessibility control is the user's choice.
-- A hosted server is protected by an access token; the home page QR never contains it. The You page lists every device that used the token.
-- Tests never touch real accounts or the real database.
-
-## Status and honest limits
-
-**Working and tested:** the harness, live steps with logos, language lock, reminders and scheduled tasks, memory and profile, mail, Tavily news, Groww reads, restart recovery, QR pairing, per-person copies, the floating head, the PC bar, HTTPS deploy on AWS.
-
-**Not done:** self-hosted speech and models (no GPU in the project's cloud account), per-user accounts inside one copy (testers get separate copies instead), Google Calendar editing (read-only), a PC access token on the local server, agent-to-agent traffic *between different people's* agents, and Groww live prices (needs live-data access on the API plan).
-
-**Latency (one measured request, 8 s):** model decides 1.8 s, two tools in parallel 3.0 s, answer 3.0 s. Live voice: about 7 to 8 s from end of speech to first audio.
-
-## Working notes (for contributors and coding agents)
+## 7. Working notes (for contributors and coding agents)
 
 - Several editors can work in this tree at once: re-read a file before editing it, commit often, do not revert changes you did not make.
-- On Windows with Git Bash, write multi-line Python to a file instead of a `python - <<EOF` heredoc with quotes; many files are CRLF, so edit with the editor tool.
-- After backend edits restart the backend (and the voice agent for `voice_agent.py`, `voice.py`, `lang.py`). Restarting is safe (restart recovery) but ends a live call.
-- UI: monochrome white, Newsreader and Hanken Grotesk, no emojis. Email, not WhatsApp (WhatsApp is a `wa.me` hand-off).
+- Many files use CRLF; on Windows write multi-line Python to a file rather than a quoted heredoc.
+- After backend edits restart the backend (and the voice agent for `voice_agent.py`, `voice.py`, `lang.py`).
 - Never put keys in chat, code, logs or commits. Zomato's official MCP forbids third-party apps: do not integrate it.
