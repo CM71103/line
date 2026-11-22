@@ -91,7 +91,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 "use strict";
 const $ = (selector) => document.querySelector(selector);
 const token = new URLSearchParams(location.search).get("token") || "";
-const IN_BUBBLE = !!window.UnequalBubble;                       // loaded inside the Android floating panel
+const IN_BUBBLE = !!window.UnequalBubble;
+const HEAD = IN_BUBBLE && new URLSearchParams(location.search).has("head");   // the floating head's hidden voice page: no UI, hands-free                       // loaded inside the Android floating panel
 const DEVICE = new URLSearchParams(location.search).get("device") || "desktop";
 const headers = { "X-Equal-Device": DEVICE, ...(token ? { "X-Equal-Token": token } : {}) };
 if (IN_BUBBLE) {                                                // the Android panel plays the part of the PC window
@@ -183,7 +184,14 @@ function status(text, mood) {
     th.mood = mood;
     $("#pill").dataset.mood = mood;
   }
+  headReport();
 }
+function headReport() {                                  // tell the floating head what to show
+  if (!HEAD) return;
+  const s = !micOn && !playback && !busy ? "muted" : playback ? "speaking" : busy ? "thinking" : "listening";
+  if (s !== headReport.last) { headReport.last = s; try { UnequalBubble.state(s); } catch { /* old app */ } }
+}
+setInterval(() => headReport(), 400);
 
 
 let down = null, dragPending = false, dragX = 0, dragY = 0;
@@ -490,8 +498,10 @@ async function toggleCall() {
   }
 }
 window.toggleCall = toggleCall;
+window.headTap = () => { if (micOn) { playback?.stop(); muteLine(); } else toggleCall(); };   // tap the floating head: mute / unmute
+if (HEAD) { document.documentElement.style.visibility = "hidden"; addEventListener("load", () => setTimeout(() => toggleCall(), 300)); }
 window.muteLine = muteLine;
-if (IN_BUBBLE) {
+if (IN_BUBBLE && !HEAD) {
   // Phone panel: HOLD the mic to talk, release to send. A quick tap only explains how.
   const mic = $("#mic");
   const release = async () => {
@@ -661,6 +671,7 @@ function wakeReason(text) {
 }
 
 function addressed(text) {
+  if (HEAD) return true;                                         // the user held the head to talk: everything is meant for Unequal
   if (wakeReason(text)) return true;                             // at the very start; talking ABOUT Unequal does not count
   return Date.now() - lastExchange < 25000;
 }

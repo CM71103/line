@@ -71,7 +71,6 @@ class BubbleService : Service() {
     private var dismiss: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var poller: Job? = null
-    private var panel: FrameLayout? = null
     private var web: WebView? = null
     private var panelLp: WindowManager.LayoutParams? = null
     private val ui = Handler(Looper.getMainLooper())
@@ -104,7 +103,7 @@ class BubbleService : Service() {
     }
 
     // ---- the always-on notification a foreground service needs (kept small and quiet) ----------------------------
-    private fun goForeground() {
+    private fun goForeground(withMicType: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Floating bubble", NotificationManager.IMPORTANCE_MIN))
         val open = PendingIntent.getActivity(
@@ -116,12 +115,14 @@ class BubbleService : Service() {
             .setContentTitle("Unequal bubble is on")
             .setContentText("Tap to open Unequal. Turn it off in You > This phone.")
             .setContentIntent(open).setOngoing(true).setPriority(NotificationCompat.PRIORITY_MIN).build()
-        val mic = androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val special = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        val withMic = if (mic && Build.VERSION.SDK_INT >= 30) special or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else special
+        // The microphone service type is claimed ONLY while the panel is open (so Android and Samsung show no microphone
+        // indicator while the head just sits there), and released when it folds away.
+        val mic = androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val type = if (withMicType && mic && Build.VERSION.SDK_INT >= 30) special or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else special
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, n, withMic)
-        } catch (e: SecurityException) {                    // started from the background: Android refuses a microphone service then
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, n, type)
+        } catch (e: SecurityException) {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, n, special)
         }
     }
@@ -166,20 +167,27 @@ class BubbleService : Service() {
     }
 
     private inner class Drag(val params: WindowManager.LayoutParams, val size: Int) : View.OnTouchListener {
-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false; var longFired = false
+        private val longPress = Runnable { longFired = true; buzz(); if (web == null) startVoice() else stopVoice() }
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.action) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y; moved = false }
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y; moved = false; longFired = false
+                    ui.postDelayed(longPress, 3000)                       // hold 3 seconds: it buzzes and starts listening
+                }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!moved && hypot(dx, dy) > dp(8)) { moved = true; showDismiss(true) }
+                    if (!moved && hypot(dx, dy) > dp(8)) { moved = true; ui.removeCallbacks(longPress); showDismiss(true) }
                     if (moved) {
                         params.x = (startX + dx).toInt(); params.y = (startY + dy).toInt()
                         runCatching { wm.updateViewLayout(v, params) }
                     }
                 }
+                MotionEvent.ACTION_CANCEL -> { ui.removeCallbacks(longPress); showDismiss(false) }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) { expand(); return true }
+                    ui.removeCallbacks(longPress)
+                    if (longFired) return true
+                    if (!moved) { tap(); return true }
                     val dm = resources.displayMetrics
                     val cx = params.x + size / 2; val cy = params.y + size / 2
                     showDismiss(false)
@@ -206,38 +214,42 @@ class BubbleService : Service() {
         getSharedPreferences("equal", MODE_PRIVATE).edit().putInt("bubble_x", target).putInt("bubble_y", params.y).apply()
     }
 
-    // ---- the panel: the same compact bar as The Line on the PC (hold the mic to talk, typing, live steps, answers, approvals) ----
+    // ---- voice: hold the head for 3 seconds and it listens and talks; tap it to mute or unmute ---------------------
     private inner class PanelBridge {
-        @JavascriptInterface fun resize(json: String) {
-            val bottom = runCatching {
-                val a = JSONArray(json); var m = 0.0
-                for (i in 0 until a.length()) m = maxOf(m, a.getJSONArray(i).getDouble(1))
-                m
-            }.getOrDefault(46.0)
+        /** The page reports what it is doing: listening, thinking, speaking or muted. */
+        @JavascriptInterface fun state(s: String) {
             ui.post {
-                val lp = panelLp ?: return@post
-                val maxH = (resources.displayMetrics.heightPixels * 0.78).toInt()
-                lp.height = (dp(bottom.toInt() + 10)).coerceIn(dp(58), maxH)
-                panel?.let { runCatching { wm.updateViewLayout(it, lp) } }
+                val next = when (s) { "listening" -> State.LISTENING; "muted" -> State.MUTED; "speaking" -> State.TALKING; "thinking" -> State.WORKING; else -> State.LISTENING }
+                if (web != null) head?.set(next)
             }
         }
-        @JavascriptInterface fun collapse() { ui.post { this@BubbleService.collapse() } }
+        @JavascriptInterface fun collapse() { ui.post { stopVoice() } }
+        @JavascriptInterface fun resize(json: String) {}
         @JavascriptInterface fun openLink(url: String) {
             if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("sms:") || url.startsWith("mailto:"))
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }
 
-    @android.annotation.SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-    fun expand() {
-        if (panel != null) return
-        val dm = resources.displayMetrics
-        val box = FrameLayout(this).apply {
-            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.WHITE); setStroke(dp(1), Color.parseColor("#E0E0E4")) }
-            clipToOutline = true; elevation = dp(8).toFloat()
+    private fun buzz() {
+        runCatching {
+            val v = if (Build.VERSION.SDK_INT >= 31) (getSystemService(android.os.VibratorManager::class.java)).defaultVibrator
+                    else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator)
+            v.vibrate(android.os.VibrationEffect.createOneShot(60, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
         }
+    }
+
+    private fun tap() {
+        if (web != null) { web?.evaluateJavascript("window.headTap && window.headTap()", null); return }   // mute / unmute
+        if (head?.currentState() == State.NEEDS) { openApp(); return }                                       // an approval is waiting
+        android.widget.Toast.makeText(this, "Hold for 3 seconds to talk", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    /** No window of its own: a 1-pixel hidden page runs the same voice code as the PC bar. */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    fun startVoice() {
+        if (web != null) return
         val view = WebView(this).apply {
-            setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
@@ -250,29 +262,29 @@ class BubbleService : Service() {
                 }
             }
             val token = if (prefs.token.isNotEmpty()) "&token=" + URLEncoder.encode(prefs.token, "UTF-8") else ""
-            loadUrl("${prefs.server}/overlay?device=phone&v=${System.currentTimeMillis()}$token")
+            loadUrl("${prefs.server}/overlay?device=phone&head=1&v=${System.currentTimeMillis()}$token")
         }
-        box.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         val lp = WindowManager.LayoutParams(
-            dm.widthPixels - dp(16), dp(66), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(40)
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
-        }
-        box.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) collapse(); false }   // tap elsewhere: fold it away
-        wm.addView(box, lp)
-        panel = box; web = view; panelLp = lp
-        head?.visibility = View.GONE
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        wm.addView(view, lp)
+        web = view; panelLp = lp
+        head?.set(State.LISTENING)
+        goForeground(true)                                   // the microphone type, only while a voice session runs
     }
 
-    fun collapse() {
-        web?.let { w -> runCatching { w.stopLoading(); w.loadUrl("about:blank"); w.destroy() } }   // also releases the microphone
-        panel?.let { runCatching { wm.removeView(it) } }
-        panel = null; web = null; panelLp = null
-        applyVisibility()
+    fun stopVoice() {
+        val w = web ?: return
+        runCatching { w.stopLoading(); w.loadUrl("about:blank"); w.destroy() }          // also releases the microphone
+        runCatching { wm.removeView(w) }
+        web = null; panelLp = null
+        head?.set(State.IDLE)
+        runCatching { goForeground(false) }
     }
+
+    fun collapse() = stopVoice()
 
     private fun openApp() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
@@ -280,7 +292,8 @@ class BubbleService : Service() {
 
     /** Hidden while the Unequal app itself is on screen (the head is for the OTHER apps). */
     fun applyVisibility() {
-        head?.visibility = if (appVisible || panel != null) View.GONE else View.VISIBLE
+        if (appVisible && web != null) stopVoice()
+        head?.visibility = if (appVisible) View.GONE else View.VISIBLE
     }
 
     // ---- what it shows -------------------------------------------------------------------------------------------
@@ -293,13 +306,13 @@ class BubbleService : Service() {
                     val working = activity?.get("active")?.jsonPrimitive?.booleanOrNull == true
                     if (pending > 0) State.NEEDS else if (working) State.WORKING else State.IDLE
                 }.getOrDefault(State.OFFLINE)
-                head?.set(next)
+                if (web == null) head?.set(next)
                 delay(if (next == State.IDLE || next == State.OFFLINE) 3000 else 1200)
             }
         }
     }
 
-    enum class State { IDLE, WORKING, NEEDS, OFFLINE }
+    enum class State { IDLE, WORKING, NEEDS, OFFLINE, LISTENING, MUTED, TALKING }
 
     /** The round head: a white disc, the Unequal mark, a ring in the state's colour, and a dot when you are needed. */
     private class HeadView(context: Context) : View(context) {
@@ -313,11 +326,13 @@ class BubbleService : Service() {
 
         init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
+        fun currentState() = state
+
         fun set(s: State) {
             if (s == state) return
             state = s
             animator?.cancel()
-            if (s == State.WORKING || s == State.NEEDS) {
+            if (s == State.WORKING || s == State.NEEDS || s == State.LISTENING || s == State.TALKING) {
                 animator = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 900; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE
                     addUpdateListener { pulse = it.animatedValue as Float; invalidate() }
@@ -338,6 +353,9 @@ class BubbleService : Service() {
                 State.OFFLINE -> Color.parseColor("#E9E9EC")
                 State.WORKING -> Color.parseColor("#7464E9")
                 State.NEEDS -> Color.parseColor("#E23744")
+                State.LISTENING -> Color.parseColor("#0A0A0A")
+                State.TALKING -> Color.parseColor("#7464E9")
+                State.MUTED -> Color.parseColor("#A1A1AA")
             }
             c.drawCircle(cx, cx, r - 2f, ring)
             logo.alpha = if (state == State.OFFLINE) 90 else 255
@@ -346,6 +364,10 @@ class BubbleService : Service() {
             c.save(); c.translate(cx, cx); c.scale(k, k); c.translate(-54f, -54.5f)
             c.drawRect(36f, 40f, 72f, 47f, logo); c.drawRect(36f, 51f, 72f, 58f, logo); c.drawRect(36f, 62f, 60f, 69f, logo)
             c.restore()
+            if (state == State.MUTED) {                            // a slash through the mark: the mic is off
+                val sl = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0A0A0A"); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
+                c.drawLine(cx - r * 0.55f, cx - r * 0.55f, cx + r * 0.55f, cx + r * 0.55f, sl)
+            }
             if (state == State.NEEDS) c.drawCircle(w - 14f, 14f, 9f + pulse * 2f, dot)
         }
     }
