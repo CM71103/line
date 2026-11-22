@@ -39,6 +39,10 @@ class Settings:
     line_remote_enabled = _bool("LINE_REMOTE_ENABLED", False)
     mem0_url = _env("MEM0_URL").rstrip("/")
     mem0_token = _env("MEM0_TOKEN")
+    # What the phone may copy to this server. SMS and call log are OFF unless you turn them on in .env: they hold bank messages
+    # and who you talk to. Contacts and calendar stay on (messaging and Today need them).
+    context_sync_sms = _env("CONTEXT_SYNC_SMS", "0") == "1"
+    context_sync_calls = _env("CONTEXT_SYNC_CALLS", "0") == "1"
     calendar_ics_url = _env("CALENDAR_ICS_URL")      # Google Calendar "secret address in iCal format" (a secret)
 
     data_dir = Path(_env("DATA_DIR", str(BACKEND_DIR / "data")))

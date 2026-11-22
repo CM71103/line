@@ -66,3 +66,14 @@ def test_phone_apps_get_human_names():
     assert app_name("ai.equal.companion") == "Unequal" and app_name("com.phonepe.app") == "PhonePe"
     assert app_name("com.google.android.youtube") == "Youtube"
     assert "." not in app_name("com.some.unknownthing")
+
+
+def test_phone_sync_skips_sms_and_call_log_by_default():
+    import asyncio as _a
+    from app import main
+    body = main.IngestIn(sms=[{"address": "AX-BANK", "date": 1, "body": "Rs 90 debited from your account"}],
+                         calls=[{"number": "9876543210", "date": 1, "duration": 5, "type": "incoming"}])
+    out = _a.run(main.ingest(body)) if hasattr(_a, "run") else None
+    assert out["sms"].get("skipped") and out["calls"].get("skipped")
+    from app import db
+    assert not db.query("SELECT 1 FROM memories WHERE source IN ('sms','call') AND status = 'active' LIMIT 1")

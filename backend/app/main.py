@@ -484,10 +484,12 @@ class ShareIn(BaseModel):
 @app.post(f"{API}/context/ingest", dependencies=[Depends(auth)])
 async def ingest(body: IngestIn):
     out = {"contacts": context_ingest.ingest_contacts(body.contacts),
-           "calls": context_ingest.ingest_calls(body.calls),
+           "calls": (context_ingest.ingest_calls(body.calls) if settings.context_sync_calls
+                     else ({"skipped": "call log sync is off"} if body.calls else 0)),
            "notifications": context_ingest.ingest_notifications(body.notifications),
            "calendar": context_ingest.ingest_calendar(body.calendar),
-           "sms": await context_ingest.ingest_sms(body.sms) if body.sms else {"received": 0}}
+           "sms": (await context_ingest.ingest_sms(body.sms) if settings.context_sync_sms
+                   else {"received": len(body.sms or []), "skipped": "SMS sync is off"})}
     bus.publish("context.ingested", out, actor="phone")
     return out
 
