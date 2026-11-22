@@ -20,6 +20,19 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.net.Uri
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.widget.FrameLayout
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import java.net.URLEncoder
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -58,6 +71,10 @@ class BubbleService : Service() {
     private var dismiss: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var poller: Job? = null
+    private var panel: FrameLayout? = null
+    private var web: WebView? = null
+    private var panelLp: WindowManager.LayoutParams? = null
+    private val ui = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,6 +96,7 @@ class BubbleService : Service() {
         instance = null
         poller?.cancel()
         scope.cancel()
+        collapse()
         runCatching { head?.let { wm.removeView(it) } }
         runCatching { dismiss?.let { wm.removeView(it) } }
         head = null; dismiss = null
@@ -98,10 +116,14 @@ class BubbleService : Service() {
             .setContentTitle("Unequal bubble is on")
             .setContentText("Tap to open Unequal. Turn it off in You > This phone.")
             .setContentIntent(open).setOngoing(true).setPriority(NotificationCompat.PRIORITY_MIN).build()
-        ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, n,
-            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        )
+        val mic = androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val special = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        val withMic = if (mic && Build.VERSION.SDK_INT >= 30) special or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else special
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, n, withMic)
+        } catch (e: SecurityException) {                    // started from the background: Android refuses a microphone service then
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, n, special)
+        }
     }
 
     // ---- the head ------------------------------------------------------------------------------------------------
@@ -157,7 +179,7 @@ class BubbleService : Service() {
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) { openApp(); return true }
+                    if (!moved) { expand(); return true }
                     val dm = resources.displayMetrics
                     val cx = params.x + size / 2; val cy = params.y + size / 2
                     showDismiss(false)
@@ -184,13 +206,81 @@ class BubbleService : Service() {
         getSharedPreferences("equal", MODE_PRIVATE).edit().putInt("bubble_x", target).putInt("bubble_y", params.y).apply()
     }
 
+    // ---- the panel: the same compact bar as The Line on the PC (hold the mic to talk, typing, live steps, answers, approvals) ----
+    private inner class PanelBridge {
+        @JavascriptInterface fun resize(json: String) {
+            val bottom = runCatching {
+                val a = JSONArray(json); var m = 0.0
+                for (i in 0 until a.length()) m = maxOf(m, a.getJSONArray(i).getDouble(1))
+                m
+            }.getOrDefault(46.0)
+            ui.post {
+                val lp = panelLp ?: return@post
+                val maxH = (resources.displayMetrics.heightPixels * 0.78).toInt()
+                lp.height = (dp(bottom.toInt() + 10)).coerceIn(dp(58), maxH)
+                panel?.let { runCatching { wm.updateViewLayout(it, lp) } }
+            }
+        }
+        @JavascriptInterface fun collapse() { ui.post { this@BubbleService.collapse() } }
+        @JavascriptInterface fun openLink(url: String) {
+            if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("sms:") || url.startsWith("mailto:"))
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    fun expand() {
+        if (panel != null) return
+        val dm = resources.displayMetrics
+        val box = FrameLayout(this).apply {
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.WHITE); setStroke(dp(1), Color.parseColor("#E0E0E4")) }
+            clipToOutline = true; elevation = dp(8).toFloat()
+        }
+        val view = WebView(this).apply {
+            setBackgroundColor(Color.WHITE)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            addJavascriptInterface(PanelBridge(), "UnequalBubble")
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    val ok = androidx.core.content.ContextCompat.checkSelfPermission(this@BubbleService, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    if (ok) request.grant(request.resources) else request.deny()
+                }
+            }
+            val token = if (prefs.token.isNotEmpty()) "&token=" + URLEncoder.encode(prefs.token, "UTF-8") else ""
+            loadUrl("${prefs.server}/overlay?device=phone&v=${System.currentTimeMillis()}$token")
+        }
+        box.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val lp = WindowManager.LayoutParams(
+            dm.widthPixels - dp(16), dp(66), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(40)
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        }
+        box.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) collapse(); false }   // tap elsewhere: fold it away
+        wm.addView(box, lp)
+        panel = box; web = view; panelLp = lp
+        head?.visibility = View.GONE
+    }
+
+    fun collapse() {
+        web?.let { w -> runCatching { w.stopLoading(); w.loadUrl("about:blank"); w.destroy() } }   // also releases the microphone
+        panel?.let { runCatching { wm.removeView(it) } }
+        panel = null; web = null; panelLp = null
+        applyVisibility()
+    }
+
     private fun openApp() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
 
     /** Hidden while the Unequal app itself is on screen (the head is for the OTHER apps). */
     fun applyVisibility() {
-        head?.visibility = if (appVisible) View.GONE else View.VISIBLE
+        head?.visibility = if (appVisible || panel != null) View.GONE else View.VISIBLE
     }
 
     // ---- what it shows -------------------------------------------------------------------------------------------
@@ -217,7 +307,7 @@ class BubbleService : Service() {
         private var pulse = 0f
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; setShadowLayer(10f, 0f, 4f, Color.argb(70, 0, 0, 0)) }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-        private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.parseColor("#0A0A0A") }
+        private val logo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#0A0A0A") }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E23744") }
         private var animator: ValueAnimator? = null
 
@@ -250,10 +340,12 @@ class BubbleService : Service() {
                 State.NEEDS -> Color.parseColor("#E23744")
             }
             c.drawCircle(cx, cx, r - 2f, ring)
-            mark.strokeWidth = 3.2f
-            mark.alpha = if (state == State.OFFLINE) 90 else 255
-            c.drawCircle(cx, cx, r * 0.46f, mark)                 // the Unequal mark: a ring around a ring
-            c.drawCircle(cx, cx, r * 0.16f, mark)
+            logo.alpha = if (state == State.OFFLINE) 90 else 255
+            // The app's own logo (ic_fg: three bars, two long and one short), drawn black on the white disc
+            val k = (w * 0.50f) / 36f                              // the bars are 36 units wide in the 108-unit icon
+            c.save(); c.translate(cx, cx); c.scale(k, k); c.translate(-54f, -54.5f)
+            c.drawRect(36f, 40f, 72f, 47f, logo); c.drawRect(36f, 51f, 72f, 58f, logo); c.drawRect(36f, 62f, 60f, 69f, logo)
+            c.restore()
             if (state == State.NEEDS) c.drawCircle(w - 14f, 14f, 9f + pulse * 2f, dot)
         }
     }

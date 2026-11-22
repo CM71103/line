@@ -91,7 +91,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 "use strict";
 const $ = (selector) => document.querySelector(selector);
 const token = new URLSearchParams(location.search).get("token") || "";
-const headers = { "X-Equal-Device": "desktop", ...(token ? { "X-Equal-Token": token } : {}) };
+const IN_BUBBLE = !!window.UnequalBubble;                       // loaded inside the Android floating panel
+const DEVICE = new URLSearchParams(location.search).get("device") || "desktop";
+const headers = { "X-Equal-Device": DEVICE, ...(token ? { "X-Equal-Token": token } : {}) };
+if (IN_BUBBLE) {                                                // the Android panel plays the part of the PC window
+  window.pywebview = { api: { move_by() {}, expand() {}, resize_sections(s) { UnequalBubble.resize(JSON.stringify(s)); }, open_link(u) { UnequalBubble.openLink(u); return true; } } };
+}
 const native = () => window.pywebview?.api;
 const active = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -455,6 +460,7 @@ async function toggleCall() {
   if (micOn) { muteLine(); return; }
   const epoch = ++micEpoch;
   micOn = true;
+  if (IN_BUBBLE) lastExchange = Date.now();                // tapping the mic is intent enough: the first sentence needs no "Hey Friday"
   tr("mic.on", { epoch });
   micButton();
   if (!busy) status("Opening microphone…", "listening");
@@ -485,7 +491,37 @@ async function toggleCall() {
 }
 window.toggleCall = toggleCall;
 window.muteLine = muteLine;
-$("#mic").onclick = toggleCall;
+if (IN_BUBBLE) {
+  // Phone panel: HOLD the mic to talk, release to send. A quick tap only explains how.
+  const mic = $("#mic");
+  const release = async () => {
+    if (!hold) return;
+    hold = false;
+    const ms = Date.now() - holdStarted;
+    tr("hold.end", { ms, frames: capture ? capture.frames.length : 0 });
+    if (capture && ms >= 400) { capture.speech = Math.max(capture.speech, MIN_SPEECH_MS); lastExchange = Date.now(); }
+    const tooShort = !(capture && ms >= 400);
+    if (tooShort) capture = null;
+    muteLine();                                          // closes the mic and sends what was recorded
+    if (tooShort) status("Hold the mic and speak, then let go", "idle");
+  };
+  mic.addEventListener("pointerdown", async (e) => {
+    e.preventDefault();
+    try { mic.setPointerCapture(e.pointerId); } catch { /* not supported: pointerup still arrives */ }
+    playback?.stop();
+    hold = true; holdStarted = Date.now(); tr("hold.start", {});
+    status("Listening… let go to send", "listening");
+    if (!micOn) await toggleCall();
+    if (!hold) { muteLine(); return; }                   // released before the mic was ready
+    setTimeout(() => { if (hold && Date.now() - holdStarted > 29000) release(); }, 30000);
+  });
+  mic.addEventListener("pointerup", release);
+  mic.addEventListener("pointercancel", release);
+  mic.addEventListener("contextmenu", (e) => e.preventDefault());
+  mic.onclick = null;
+} else {
+  $("#mic").onclick = toggleCall;
+}
 
 let talkOver = 0, echo = 0, playStart = 0;
 function interrupt() {                                   // manual stop: click the message, Esc, or Ctrl+Space
@@ -498,8 +534,15 @@ function interrupt() {                                   // manual stop: click t
 }
 $("#status").addEventListener("click", interrupt);
 addEventListener("keydown", (e) => { if (e.key === "Escape") interrupt(); });
+let hold = false, holdStarted = 0;
 function listen(samples) {
-  if (!stream) return;                                   // keep listening while it works: a new request simply takes over
+  if (!stream) return;
+  if (hold) {                                            // hold-to-talk: record everything while the finger is down, no waiting for a pause
+    capture ||= { frames: [...preroll], speech: 0, silence: 0 };
+    capture.frames.push(samples);
+    th.target = Math.min(1, Math.sqrt(samples.reduce((a, v) => a + v * v, 0) / samples.length) * 4);
+    return;
+  }                                   // keep listening while it works: a new request simply takes over
   const level = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
   if (playback) {                                        // barge-in: talk over the answer and it stops, then listens to you
     preroll.push(samples);
@@ -780,6 +823,7 @@ window.pauseLine = () => {
 };
 window.resumeLine = () => { paused = false; sizeBar(); };
 $("#hideLine").onclick = async (event) => {
+  if (IN_BUBBLE) { window.muteLine?.(); tr("panel.close", {}); UnequalBubble.collapse(); return; }     // on the phone: fold the panel away (never hide the PC bar)
   const button = event.currentTarget;
   button.disabled = true;
   try {
