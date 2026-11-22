@@ -1,7 +1,19 @@
 # Unequal AI: a peer-to-peer agent harness
 
 **Live demo: https://44-243-106-87.sslip.io** (the home page is public and shows the pairing QR; the app itself needs an access token, see section 2).
-Demo video: `unequal_demo.mp4` (or `VIDEO.md`). Slides: `Unequal-slides.pdf`. Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Section 7 has the extra context** (key terms, every touch point, the tools, API checks you can run without a browser, expected results, design decisions).
+Start with the files at the root of this zip (table below). Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Section 7 has the extra context** (key terms, every touch point, the tools, API checks you can run without a browser, expected results, design decisions).
+
+### What is in this submission (all at the root of the zip)
+| File | What it is |
+|---|---|
+| `AGENTS.md` | this guide: setup, environment variables, ports, journeys, what is mocked, architecture and deeper context (section 7) |
+| `unequal_demo.mp4` | demo video (about 3 minutes): the architecture compared with VM-based agents, then the product end to end |
+| `Unequal-slides.pdf` and `Unequal-slides.pptx` | the shortlist presentation (6 slides): the problem, who has it, what we built, how it works, what is next, and a closing slide |
+| `Unequal-process-deck.pdf` and `Unequal-process-deck.pptx` | a step-by-step deck of real screenshots of the product: the architecture diagram, joining with one QR, first-visit questions, Telugu and Hindi numbers, live steps, asking instead of guessing, reminders, memory, engines, the PC bar |
+| `docs/Unequal.pptx` | the earlier 7-slide pitch deck (blue and white), ending with the Equal x Unequal slide |
+| `docs/ARCHITECTURE.md` | module-by-module map of the code |
+| `README.md` | short overview for GitHub |
+| `.env.example` | every environment variable, with no secrets |
 
 **Unequal runs one private agent whose peers are your own devices.** Your phone, your PC and any laptop you add are equal peers of the same agent:
 each can ask it things, and the agent can act on each of them, because they are the devices you are already signed in on. Inside the harness a
