@@ -100,6 +100,24 @@ async function api(path, options = {}, timeout = 15000) {
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unequal request failed");
   return response;
 }
+// ---- trace: every stage is logged (page console, window.__trace, backend log + data/client.log) so "stuck" is explainable ----
+const TRACE_ID = Math.random().toString(36).slice(2, 6);
+const traceQueue = [];
+let traceTimer = null;
+function tr(stage, detail = {}) {
+  const e = { t: new Date().toISOString().slice(11, 23), surface: "line", id: TRACE_ID, stage, ...detail };
+  (window.__trace ||= []).push(e);
+  if (window.__trace.length > 400) window.__trace.shift();
+  console.debug("[bar]", stage, detail);
+  traceQueue.push(e);
+  if (!traceTimer) traceTimer = setTimeout(async () => {
+    traceTimer = null;
+    const batch = traceQueue.splice(0, 50);
+    try { await fetch("/api/v1/client-log", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ events: batch }), keepalive: true }); } catch { /* logging must never break the bar */ }
+  }, 600);
+}
+addEventListener("error", (e) => tr("js.error", { message: e.message, at: `${(e.filename || "").split("/").pop()}:${e.lineno}` }));
+addEventListener("unhandledrejection", (e) => tr("js.rejection", { message: String(e.reason?.message || e.reason).slice(0, 120) }));
 function post(path, data, extraHeaders, timeout) {
   return api(path, { method: "POST", headers: { "Content-Type": "application/json", ...extraHeaders }, body: JSON.stringify(data) }, timeout);
 }
@@ -412,6 +430,7 @@ function micButton() {
   $("#muteSlash").style.display = micOn ? "none" : "";
 }
 function muteLine() {
+  tr("mic.off", { was_on: micOn, capturing: !!capture });
   micOn = false;
   micEpoch++;
   const unsent = capture;                                // you spoke and muted before the pause was detected: still send it
@@ -436,6 +455,7 @@ async function toggleCall() {
   if (micOn) { muteLine(); return; }
   const epoch = ++micEpoch;
   micOn = true;
+  tr("mic.on", { epoch });
   micButton();
   if (!busy) status("Opening microphone…", "listening");
   try {
@@ -454,8 +474,10 @@ async function toggleCall() {
     sampler.port.onmessage = ({ data }) => listen(data);
     // The worklet leaves its output silent. Connecting it keeps the audio graph running.
     input.connect(sampler).connect(ctx.destination);
+    tr("mic.ready", { sampleRate: ctx.sampleRate });
     if (!busy) status("Listening", "listening");
   } catch (error) {
+    tr("mic.error", { name: error.name, message: error.message });
     if (epoch !== micEpoch) return;
     muteLine();
     status(error.name === "NotAllowedError" ? "Microphone permission is needed" : "Microphone unavailable", "idle");
@@ -468,6 +490,7 @@ $("#mic").onclick = toggleCall;
 let talkOver = 0, echo = 0, playStart = 0;
 function interrupt() {                                   // manual stop: click the message, Esc, or Ctrl+Space
   if (!playback) return false;
+  tr("tts.interrupt", { by: "user" });
   playback.stop();
   th.mood = micOn ? "listening" : "idle";
   if (micOn) status("Listening", "listening");
@@ -488,6 +511,7 @@ function listen(samples) {
     if (!loud) echo = Math.max(level, echo * 0.97);
     if (talkOver >= 115) {
       talkOver = 0;
+      tr("barge-in", { level: +level.toFixed(4), echo: +echo.toFixed(4) });
       playback.stop();
       th.mood = "listening";
       capture = { frames: [...preroll], speech: 240, silence: 0 };
@@ -502,7 +526,7 @@ function listen(samples) {
     preroll.push(samples);
     if (preroll.length > 10) preroll.shift();
     onset = voiced ? onset + FRAME_MS : 0;
-    if (onset >= ONSET_MS) capture = { frames: [...preroll], speech: onset, silence: 0 };
+    if (onset >= ONSET_MS) { capture = { frames: [...preroll], speech: onset, silence: 0, at: performance.now() }; tr("speech.start", { level: +level.toFixed(4), noise: +noiseFloor.toFixed(4) }); }
     else if (!voiced) noiseFloor = noiseFloor * 0.95 + level * 0.05;
     return;
   }
@@ -514,6 +538,7 @@ function listen(samples) {
   capture = null;
   preroll = [];
   onset = 0;
+  tr(speech >= MIN_SPEECH_MS ? "speech.end" : "speech.dropped", { speech_ms: Math.round(speech), total_ms: Math.round(frames.length * FRAME_MS), min_ms: MIN_SPEECH_MS });
   if (speech >= MIN_SPEECH_MS) {
     const trim = Math.max(0, Math.floor((silence - 150) / FRAME_MS));
     runTurn(wave(trim ? frames.slice(0, -trim) : frames), true);
@@ -561,11 +586,39 @@ $("#keyboardForm").onsubmit = (event) => {
 // Only act on speech meant for Unequal ("Hey Friday, ..."), or a follow-up shortly after it answered. A script you are
 // recording or a conversation in the room is ignored and never saved.
 let lastExchange = 0;
-const WAKE_NAMES = "friday|unequal|un equal|ఫ్రైడే|అన్ ఈక్వల్|అనిక్వల్|फ्राइडे|फ्राईडे|अनइक्वल";
-const WAKE_GREET = "hey|hi|hello|ok|okay|yo|hai|హే|హాయ్|ఓకే|హలో|हे|हाय|ओके";
-const WAKE = new RegExp(String.raw`^\s*(?:(?:${WAKE_GREET})[\s,.!-]*(?:${WAKE_NAMES})(?![\p{L}\p{M}])|(?:friday|unequal|ఫ్రైడే|फ्राइडे)\s*,)`, "iu");   // "Hey Friday" / "Friday, ..." only
+// ---- wake phrase (same logic as web/src/wake.js; the speech recognizer spells the name many ways, so near-misses count) ----
+const WAKE_GREET = new Set(["hey", "hi", "hello", "ok", "okay", "yo", "hai", "hay", "హే", "హేయ్", "హాయ్", "ఓకే", "హలో", "हे", "हाय", "ओके"]);
+const WAKE_FRIDAY = ["friday", "ఫ్రైడే", "ఫ్రైడె", "ఫ్రైడా", "फ्राइडे", "फ्राईडे", "फ्रायडे"];
+const WAKE_UNEQUAL = ["unequal", "అనీక్వల్", "అన్ఈక్వల్", "అనిక్వల్", "अनइक्वल", "अनीक्वल"];
+
+function wakeDistance(a, b) {
+  const x = [...a], y = [...b];
+  let prev = Array.from({ length: y.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= y.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[y.length];
+}
+const wakeNear = (word, names) => names.some((n) => wakeDistance(word, n) <= (n.length >= 6 ? 2 : 1));
+
+function wakeReason(text) {
+  const raw = (text || "").trim().toLowerCase();
+  const words = raw.replace(/[^\p{L}\p{M}\s]/gu, " ").split(/\s+/).filter(Boolean);
+  if (!words.length) return "";
+  const greeted = WAKE_GREET.has(words[0]);
+  const at = greeted ? 1 : 0;
+  const w1 = words[at] || "", w12 = (words[at] || "") + (words[at + 1] || "");
+  const commaAfterName = new RegExp(`^\\s*(?:\\S+[\\s,.!-]+)?${(words[at] || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*,`, "u").test(raw);
+  if (w1 === "fridays") return "";                               // "Fridays" is the day of the week, not the name
+  if (wakeNear(w1, WAKE_FRIDAY) || wakeNear(w12, WAKE_FRIDAY)) return greeted ? "greeting + name" : "name first";
+  if (wakeNear(w1, WAKE_UNEQUAL) || wakeNear(w12, WAKE_UNEQUAL)) return greeted || commaAfterName ? "greeting + name" : "";
+  return "";
+}
+
 function addressed(text) {
-  if (WAKE.test(text.trim())) return true;                       // at the very start; talking ABOUT Unequal does not count
+  if (wakeReason(text)) return true;                             // at the very start; talking ABOUT Unequal does not count
   return Date.now() - lastExchange < 25000;
 }
 async function runTurn(input, spoken) {
@@ -581,23 +634,36 @@ async function runTurn(input, spoken) {
     if (spoken) {
       if (!input.size) return;
       status("Transcribing…", "thinking");
+      tr("stt.request", { bytes: input.size });
+      const t0 = performance.now();
       const form = new FormData();
       form.append("audio", input, "speech.wav");
       const transcript = await (await api("/api/v1/voice/transcribe",
         { method: "POST", body: form, headers: { "X-Equal-Surface": "line" } }, 12000)).json();
       text = transcript.text?.trim();
       language = transcript.language_code;
-      if (!text) { status("Didn't catch that", "idle"); return; }
-      if (!addressed(text)) { status("Listening for “Hey Friday”…", micOn ? "listening" : "idle"); return; }   // not meant for Unequal: ignored, nothing saved
+      tr("stt.result", { ms: Math.round(performance.now() - t0), chars: (text || "").length, lang: language, text: (text || "").slice(0, 40) });
+      if (!text) { tr("stt.empty", {}); status("Didn't catch that", "idle"); return; }
+      if (!addressed(text)) {                                // not meant for Unequal: ignored, nothing saved, and you are told why
+        tr("wake.ignored", { text: text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
+        status("Heard “" + clip(text, 30) + "” · say “Hey Friday” first", micOn ? "listening" : "idle");
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Friday”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
+        return;
+      }
+      tr("wake.accepted", { text: text.slice(0, 40), followup: !wakeReason(text) });
     } else {
       await audio().resume().catch(() => {});
     }
     status((spoken ? "Heard: " : "Working: ") + text, "thinking");
     if (paused) return;
     void feedBegin();                                    // live steps for this request, polled while it runs
+    tr("task.post", { chars: text.length, source: spoken ? "voice" : "text" });
+    const tPost = performance.now();
     const task = await (await post("/api/v1/tasks", { instruction: text, source: spoken ? "voice" : "text", language },
       { "X-Equal-Surface": "line" }, 25000)).json();
     turnTask = task.id || null;
+    tr("task.response", { ms: Math.round(performance.now() - tPost), status: task.status, task: task.id });
     if (active.has(task.status) && !jobs.has(task.id)) trackJob(task);
     for (const url of task.desktop_urls || []) {
       if (!(await native()?.open_link(url))) throw new Error("Couldn't open the link on this PC");
@@ -611,8 +677,10 @@ async function runTurn(input, spoken) {
     if (turn !== turnNumber) return;                     // superseded: it keeps running in the backend, the bar follows the newest
     await showResult(task);
   } catch (error) {
+    tr("turn.error", { name: error.name, message: error.message });
     if (turn === turnNumber) status(error.name === "TimeoutError" ? "Still working. See it in Unequal." : error.message, "idle");
   } finally {
+    tr("turn.end", { turn, latest: turn === turnNumber });
     if (turn === turnNumber) {
       busy = false;
       if (feed.on) feedEnd();
@@ -686,15 +754,16 @@ async function speakReply(text, language) {
       const buffer = await q;
       if (paused || pending.cancelled) return;                 // interrupted while the audio was being made
       await ctx.resume();
-      if (paused || pending.cancelled) return;
+      if (paused || pending.cancelled) { tr("tts.skipped", { paused, cancelled: pending.cancelled }); return; }
       const clip = ctx.createBufferSource();
       clip.buffer = buffer;
       clip.connect(ctx.destination);
       pending.stop = () => { pending.cancelled = true; try { clip.stop(); } catch { /* not started */ } };
-      if (first) { echo = 0; playStart = performance.now(); status(text, "speaking"); first = false; }
+      if (first) { echo = 0; playStart = performance.now(); status(text, "speaking"); tr("tts.play", { chars: text.length, seconds: +buffer.duration.toFixed(1) }); first = false; }
       await new Promise((resolve) => { clip.onended = resolve; clip.start(); });
     }
   } catch (error) {
+    tr("tts.error", { name: error.name, message: error.message });
     if (!paused) status(text + " · Audio unavailable", "idle");
   } finally {
     if (playback === pending) playback = null;

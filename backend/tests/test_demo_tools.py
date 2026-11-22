@@ -110,3 +110,15 @@ def test_a_stale_web_page_cannot_get_its_audio_transcribed():
         raise AssertionError("an old page was accepted")
     except HTTPException as e:
         assert e.status_code == 409 and "out of date" in e.detail
+
+
+def test_client_log_records_stages_and_is_readable(tmp_path, monkeypatch):
+    from app import clientlog
+    monkeypatch.setattr(clientlog.settings, "data_dir", tmp_path)
+    clientlog._ready = False
+    n = clientlog.record([{"surface": "line", "id": "ab12", "stage": "wake.ignored", "text": "x" * 500, "t": "01:02:03.004"},
+                          {"surface": "web", "id": "cd34", "stage": "mic.on"}, "not an event"])
+    assert n == 2
+    rows = clientlog.recent(10, "line")
+    assert rows[-1]["stage"] == "wake.ignored" and len(rows[-1]["text"]) <= 120      # long text is cut
+    assert (tmp_path / "client.log").is_file()

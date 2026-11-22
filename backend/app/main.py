@@ -1055,6 +1055,23 @@ def target_set(body: TargetIn):
     return {"target": devices.set_target(body.target), "online": {d: devices.is_online(d) for d in ("desktop", "phone")}}
 
 
+class ClientLogIn(BaseModel):
+    events: list[dict] = []
+
+
+@app.post(f"{API}/client-log", dependencies=[Depends(auth)])
+def client_log_write(body: ClientLogIn):
+    from . import clientlog
+    return {"logged": clientlog.record(body.events)}
+
+
+@app.get(f"{API}/client-log", dependencies=[Depends(auth)])
+def client_log_read(limit: int = 100, surface: str = ""):
+    """The latest screen-side trace (bar / web / phone): what the mic heard and what happened to it, in order."""
+    from . import clientlog
+    return {"events": clientlog.recent(limit, surface)}
+
+
 @app.get(f"{API}/build", dependencies=[Depends(auth)])
 def build_id():
     """Which web build is on the server: open pages compare this and reload themselves when it changes."""

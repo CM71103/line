@@ -5,7 +5,8 @@ import { activityBegin, activityEnd, useActivity } from "../activity.js";
 import { api, NATIVE } from "../api.js";
 import Chats from "../Chats.jsx";
 import Target from "../Target.jsx";
-import { addressed } from "../wake.js";
+import { addressed, wakeReason } from "../wake.js";
+import { trace } from "../trace.js";
 import { isSpeaking, speak, startConversation, startRecording, stopSpeaking, transcribe } from "../voice.js";
 
 const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
@@ -172,12 +173,21 @@ export default function Talk({ visible }) {
     setMood("thinking");
     setStatus("Understanding…");
     try {
+      trace("stt.request", { bytes: blob.size });
+      const t0 = performance.now();
       const j = await transcribe(blob);
+      trace("stt.result", { ms: Math.round(performance.now() - t0), chars: (j.text || "").length, lang: j.language_code, text: (j.text || "").slice(0, 40) });
       if (j.error) throw new Error(j.error);
       if (j.text && !addressed(j.text, lastExchange.current)) {
-        /* not meant for Unequal (a script you are recording, a room conversation): ignored, nothing is saved */
+        /* not meant for Unequal (a script you are recording, a room conversation): ignored, nothing is saved, and you are told why */
+        trace("wake.ignored", { text: j.text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
+        setStatus("Heard “" + j.text.slice(0, 30) + "” · say “Hey Friday” first");
+        setTimeout(() => { if (convoOn.current && !busy.current) setStatus("Listening for “Hey Friday”…"); }, 4000);
+        setMood("listening");
+        return;
       } else if (j.text && convoOn.current && !lineOwnsMic.current) await send(j.text, true, j.language_code);
     } catch (e) {
+      trace("stt.error", { message: e.message });
       setStatus("Couldn't hear that — " + e.message);
     }
     if (convoOn.current && !busy.current) { setMood("listening"); setStatus("Listening for “Hey Friday”…"); }

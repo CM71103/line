@@ -141,8 +141,11 @@ async def transcribe(audio: bytes, filename: str, content_type: str, language: s
         return _transcript(raw, detected, None, len(terms), settings.openai_stt_model, correct)
 
     terms = keyterms() if use_keyterms and settings.sarvam_stt_model.endswith("v4") else []
+    t_in = __import__("time").perf_counter()
     stats = wav_stats(audio) if "wav" in (content_type or "") or (filename or "").endswith(".wav") else None
-    if stats and stats[1] < MIN_LOUDNESS:                          # silence: nothing to transcribe, nothing to invent
+    log.info("stt in : %d bytes, %.1f s, loudness %.4f, hints %d", len(audio), *(stats or (0, 0)), len(terms))
+    if stats and stats[1] < MIN_LOUDNESS:
+        log.info("stt out: silence gate, not sent to the recognizer")                          # silence: nothing to transcribe, nothing to invent
         return _transcript("", language if language and language.lower() not in {"auto", "unknown"} else lang.primary(),
                            None, 0, settings.sarvam_stt_model, correct)
     pinned = bool(language and language.lower() not in {"auto", "unknown"})
@@ -173,6 +176,8 @@ async def transcribe(audio: bytes, filename: str, content_type: str, language: s
         corrected = corrected or was_fixed
     out = _transcript(raw, detected, body.get("language_probability"), len(terms), settings.sarvam_stt_model, correct)
     out["language_corrected"] = corrected
+    log.info("stt out: %d chars, lang %s (p=%s)%s, %.2f s | %r", len(raw), detected, body.get("language_probability"),
+             " corrected" if corrected else "", __import__("time").perf_counter() - t_in, raw[:40])
     return out
 
 

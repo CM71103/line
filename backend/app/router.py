@@ -5,12 +5,15 @@ background find the weather"). Every decision is recorded for the trace."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import json
 import re
 
 from . import approvals, db, devices, intent, sessions
 from .config import settings
 from .events import bus
+
+log = logging.getLogger("equal.router")
 
 DESKTOP_SITES = {
     "youtube": "https://www.youtube.com/",
@@ -45,13 +48,24 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
     from .textutil import strip_address
     text = strip_address(text)                    # "Hey Friday, ..." -> the request itself
     device = device or "desktop"
+    _t0 = __import__("time").perf_counter()
+    log.info("request in : surface=%s source=%s device=%s lang=%s | %r", "", source, device, language, text[:40])
     chosen = devices.target()                      # the "act on PC | Phone" toggle: actions go there, wherever you asked from
     if chosen:
         device = chosen
     allow = chosen == "phone" or (not chosen and devices.phone_requested(intent.to_latin(text)))
-    with devices.request_device(device, allow_phone=allow):
-        return await _handle(text, device=device, source=source, language=language, session_id=session_id,
-                             desktop_links_on_client=desktop_links_on_client)
+    try:
+        with devices.request_device(device, allow_phone=allow):
+            out = await _handle(text, device=device, source=source, language=language, session_id=session_id,
+                                desktop_links_on_client=desktop_links_on_client)
+    except Exception as e:
+        log.exception("request FAILED after %.1f s: %s", __import__("time").perf_counter() - _t0, type(e).__name__)
+        raise
+    agent_out = out.get("agent") if isinstance(out, dict) else None
+    log.info("request out: %.1f s | path=%s | tools=%s | reply %d chars", __import__("time").perf_counter() - _t0,
+             "agent" if agent_out else ("plan" if out.get("plan_task") else "fast"),
+             [t["name"] for t in (agent_out or {}).get("tools", [])] if isinstance(agent_out, dict) else [], len(out.get("reply") or ""))
+    return out
 
 
 async def _handle(text: str, *, device: str, source: str, language: str | None, session_id: str | None,

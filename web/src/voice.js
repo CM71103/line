@@ -1,5 +1,6 @@
 // Push-to-talk + spoken replies, with an audio level for the Thread. Uses the backend's /voice/* (OpenAI or Sarvam).
 import { BASE, NATIVE, headers } from "./api.js";
+import { trace } from "./trace.js";
 
 let ac;
 const ctx = () => (ac ||= new (window.AudioContext || window.webkitAudioContext)());
@@ -75,6 +76,7 @@ const IDLE_OFF_MS = 90 * 1000;       // no speech for this long: the mic switche
 
 export async function startConversation({ onLevel = () => {}, onHeard = () => {}, onUtterance, onIdle = () => {} }) {
   const c = ctx();
+  trace("mic.on", { state: c.state });
   await c.resume();
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
@@ -83,6 +85,7 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
   const quiet = c.createGain();
   quiet.gain.value = 0;                                       // keeps the graph running without playing the mic back
   src.connect(proc); proc.connect(quiet); quiet.connect(c.destination);
+  trace("mic.ready", { sampleRate: c.sampleRate });
   const frameMs = (1024 / c.sampleRate) * 1000;
   let preroll = [], capture = null, onset = 0, noise = 0.003, talkOver = 0, echo = 0, wasSpeaking = false, speakStart = 0, alive = true;
   let lastActivity = Date.now();
@@ -114,7 +117,7 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
     if (!capture) {
       preroll.push(x); if (preroll.length > 10) preroll.shift();
       onset = voiced ? onset + frameMs : 0;
-      if (onset >= ONSET_MS) { capture = { frames: [...preroll], speech: onset, silence: 0 }; onHeard(); }
+      if (onset >= ONSET_MS) { capture = { frames: [...preroll], speech: onset, silence: 0 }; trace("speech.start", { level: +level.toFixed(4), noise: +noise.toFixed(4) }); onHeard(); }
       else if (!voiced) noise = noise * 0.95 + level * 0.05;
       return;
     }
@@ -124,12 +127,14 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
     if (capture.silence < END_SILENCE_MS && capture.frames.length * frameMs < 20000) return;
     const { frames, speech, silence } = capture;
     capture = null; preroll = []; onset = 0;
+    trace(speech >= MIN_SPEECH_MS ? "speech.end" : "speech.dropped", { speech_ms: Math.round(speech), total_ms: Math.round(frames.length * frameMs), min_ms: MIN_SPEECH_MS });
     if (speech >= MIN_SPEECH_MS) {
       const trim = Math.max(0, Math.floor((silence - 150) / frameMs));
       onUtterance(wav(trim ? frames.slice(0, -trim) : frames, c.sampleRate));
     }
   };
   const stop = async (flush = true) => {
+    trace("mic.off", { flush, capturing: !!capture });
     clearInterval(idleTimer);
     document.removeEventListener("visibilitychange", hide);
     if (flush && capture && capture.speech >= MIN_SPEECH_MS) onUtterance(wav(capture.frames, c.sampleRate));   // spoke then muted: still send it
