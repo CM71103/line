@@ -641,23 +641,37 @@ async function followTask(id) {
   } while (Date.now() < deadline);
   throw new Error("The task is still running. See it in Unequal.");
 }
+function speechParts(text) {                             // first sentence first: playback starts while the rest is still being voiced
+  const t = (text || "").slice(0, 2400).trim();
+  if (t.length <= 130) return [t];
+  const m = t.match(/^[\s\S]{40,200}?[.!?।](?=\s|$)/);
+  const rest = m ? t.slice(m[0].length).trim() : "";
+  return m && rest ? [m[0].trim(), rest] : [t];
+}
 async function speakReply(text, language) {
   const ctx = audio();
   const pending = { cancelled: false, stop() { this.cancelled = true; } };
   playback = pending;
   try {
-    const response = await post("/api/v1/voice/speak", { text: text.slice(0, 2400), language: language || "en-IN" },
-      { "X-Equal-Surface": "line" }, 30000);
-    const clip = ctx.createBufferSource();
-    clip.buffer = await ctx.decodeAudioData(await response.arrayBuffer());
-    if (paused || pending.cancelled) return;             // interrupted while the audio was being made
-    await ctx.resume();
-    if (paused || pending.cancelled) return;
-    clip.connect(ctx.destination);
-    pending.stop = () => { pending.cancelled = true; try { clip.stop(); } catch { /* not started */ } };
-    echo = 0; playStart = performance.now();
-    status(text, "speaking");
-    await new Promise((resolve) => { clip.onended = resolve; clip.start(); });
+    const fetchClip = async (t) => {
+      const response = await post("/api/v1/voice/speak", { text: t, language: language || "en-IN" }, { "X-Equal-Surface": "line" }, 30000);
+      return ctx.decodeAudioData(await response.arrayBuffer());
+    };
+    const queue = speechParts(text).map(fetchClip);            // every sentence is requested at once
+    queue.slice(1).forEach((q) => q.catch(() => {}));
+    let first = true;
+    for (const q of queue) {
+      const buffer = await q;
+      if (paused || pending.cancelled) return;                 // interrupted while the audio was being made
+      await ctx.resume();
+      if (paused || pending.cancelled) return;
+      const clip = ctx.createBufferSource();
+      clip.buffer = buffer;
+      clip.connect(ctx.destination);
+      pending.stop = () => { pending.cancelled = true; try { clip.stop(); } catch { /* not started */ } };
+      if (first) { echo = 0; playStart = performance.now(); status(text, "speaking"); first = false; }
+      await new Promise((resolve) => { clip.onended = resolve; clip.start(); });
+    }
   } catch (error) {
     if (!paused) status(text + " · Audio unavailable", "idle");
   } finally {

@@ -55,7 +55,8 @@ export async function startRecording(onLevel) {
 // talking over the answer stops it. Same tuning as the notification bar: in the middle, not too sensitive, not deaf.
 const MIN_LEVEL = 0.012, NOISE_MULT = 3.5, ONSET_MS = 120, MIN_SPEECH_MS = 260, END_SILENCE_MS = 600;
 
-export const isSpeaking = () => !!playing;
+let chaining = false;                         // true for the whole answer, also in the gap between its sentences
+export const isSpeaking = () => !!playing || chaining;
 
 function wav(frames, rate) {
   const n = frames.reduce((a, f) => a + f.length, 0);
@@ -161,20 +162,30 @@ export function stopSpeaking() {                 // a new request or the mic cut
   if ("speechSynthesis" in window) speechSynthesis.cancel();
 }
 
-export async function speak(text, onLevel, onEnd, lang = "en-IN") {
-  const mine = ++generation;
-  try {
-    const r = await fetch(BASE + "/api/v1/voice/speak", {
-      method: "POST",
-      headers: headers({ "content-type": "application/json" }),
-      body: JSON.stringify({ text, language: lang }),
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!r.ok) throw new Error("no tts");
-    const audio = await ctx().decodeAudioData(await r.arrayBuffer());
-    if (mine !== generation) { onEnd(); return; }          // stopped while the audio was being made
-    await ctx().resume().catch(() => {});                     // a WebView starts the audio context suspended: wake it or the reply is silent
-    if (ctx().state !== "running") throw new Error("audio blocked");   // -> falls back to the device voice
+// The first sentence is voiced and played while the rest is still being made, so the answer starts after ~1 s, not after
+// the whole text has been synthesized (long answers used to wait 2-4 s in silence).
+function chunks(text) {
+  const t = (text || "").trim();
+  if (t.length <= 130) return [t];
+  const m = t.match(/^[\s\S]{40,200}?[.!?।](?=\s|$)/);          // the first sentence (at least 40 chars so "Hi." isn't alone)
+  if (!m) return [t];
+  const rest = t.slice(m[0].length).trim();
+  return rest ? [m[0].trim(), rest] : [t];
+}
+
+async function clip(text, lang) {
+  const r = await fetch(BASE + "/api/v1/voice/speak", {
+    method: "POST",
+    headers: headers({ "content-type": "application/json" }),
+    body: JSON.stringify({ text, language: lang }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!r.ok) throw new Error("no tts");
+  return ctx().decodeAudioData(await r.arrayBuffer());
+}
+
+function play(audio, onLevel) {
+  return new Promise((resolve) => {
     const src = ctx().createBufferSource();
     playing = src;
     const an = ctx().createAnalyser();
@@ -184,22 +195,38 @@ export async function speak(text, onLevel, onEnd, lang = "en-IN") {
     an.connect(ctx().destination);
     const buf = new Uint8Array(an.fftSize);
     let on = true;
-    src.onended = () => {
-      on = false;
-      if (playing === src) playing = null;
-      onLevel(0);
-      onEnd();
-    };
+    src.onended = () => { on = false; if (playing === src) playing = null; onLevel(0); resolve(); };
     (function loop() {
       if (!on) return;
       an.getByteTimeDomainData(buf);
-      let s = 0;
-      for (const v of buf) s += (v - 128) ** 2;
-      onLevel(Math.min(1, Math.sqrt(s / buf.length) / 40));
+      let sum = 0;
+      for (const v of buf) sum += (v - 128) ** 2;
+      onLevel(Math.min(1, Math.sqrt(sum / buf.length) / 40));
       requestAnimationFrame(loop);
     })();
     src.start();
+  });
+}
+
+export async function speak(text, onLevel, onEnd, lang = "en-IN") {
+  const mine = ++generation;
+  chaining = true;
+  try {
+    const parts = chunks(text);
+    const pending = parts.map((t) => clip(t, lang));            // all sentences are requested at once
+    pending.slice(1).forEach((q) => q.catch(() => {}));          // a late failure is handled when its turn comes
+    await ctx().resume().catch(() => {});                       // a WebView starts the audio context suspended: wake it
+    if (ctx().state !== "running") throw new Error("audio blocked");   // -> falls back to the device voice
+    for (const q of pending) {
+      const audio = await q;
+      if (mine !== generation) break;                           // stopped (new request / the user talked over it)
+      await play(audio, onLevel);
+      if (mine !== generation) break;
+    }
+    chaining = false;
+    onEnd();
   } catch {
+    chaining = false;
     onEnd(false);
   }
 }
