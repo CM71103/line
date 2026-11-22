@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./api.js";
 
-const EMPTY = { steps: [], agents: [], approvals: [], active: false, now: 0 };
+const EMPTY = { steps: [], agents: [], approvals: [], handoffs: [], active: false, now: 0 };
 let feed = EMPTY;
 let since = null;            // server time when the current request began (null = nothing to show yet, approvals only)
 let busy = false;
@@ -17,7 +17,7 @@ async function tick() {
   timer = null;
   try {
     const d = await api(`/api/v1/session/activity?after=${since ?? 1e12}`);
-    feed = { ...d, steps: since == null ? [] : d.steps, agents: since == null ? [] : d.agents };
+    feed = { ...d, steps: since == null ? [] : d.steps, agents: since == null ? [] : d.agents, handoffs: since == null ? [] : (d.handoffs || []) };
     emit();
   } catch { /* offline: try again */ }
   if (subs > 0) schedule();

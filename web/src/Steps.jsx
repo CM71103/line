@@ -46,7 +46,7 @@ export function Progress({ thinking = false }) {
   const running = rows.filter((r) => r.status === "running");
   const first = feed.steps[0]?.ts;
   useEffect(() => { if (!rows.length) setOpen(false); }, [rows.length]);   // fold away when a new request starts
-  if (!rows.length && !thinking) return null;
+  if (!rows.length && !thinking && !(feed.handoffs || []).length) return null;
 
   const now = running[running.length - 1] || rows.filter((r) => r.status === "queued")[0];
   const done = rows.filter((r) => r.status === "done").length;
@@ -67,6 +67,13 @@ export function Progress({ thinking = false }) {
         <span className="dots" aria-hidden>{rows.map((r) => <Light key={r.key} color={r.color} status={r.status} />)}</span>
         {!!rows.length && <svg className={open ? "chev open" : "chev"} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 9 6 6 6-6" /></svg>}
       </button>
+      {(feed.handoffs || []).length > 0 && (
+        <div className="handoffs">
+          {feed.handoffs.map((h, i) => (
+            <a key={i} className="chip primary" href={h.link} target="_blank" rel="noreferrer">Open {h.label}{h.recipient ? ` · ${h.recipient}` : ""} and send</a>
+          ))}
+        </div>
+      )}
       {open && (
         <ol className="steps">
           {rows.map((r) => (

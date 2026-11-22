@@ -993,9 +993,18 @@ def session_activity(after: float = 0, window_s: int = 900):
                 **(brands.style(bb) if (bb := brands.approval_brand(r.get("action_type") or "", r["title"])) else {"color": None, "logo": None}),
                 "brand": brands.approval_brand(r.get("action_type") or "", r["title"])}
                for r in db.query("SELECT * FROM approvals WHERE status = 'pending' ORDER BY created_at")]
+    handoffs = []                      # "open WhatsApp / SMS / mail with the message ready": one tap, then the user sends it
+    if cur:
+        for e in db.query("SELECT data, ts FROM events WHERE session_id = ? AND ts >= ? AND type = 'comms.handoff' ORDER BY seq", [cur["id"], since]):
+            data = e["data"] if isinstance(e["data"], dict) else {}
+            for h in data.get("handoffs") or []:
+                link = str(h.get("link") or "")
+                if link.startswith(("https://wa.me/", "sms:", "mailto:")):          # only message hand-off schemes
+                    handoffs.append({"channel": data.get("channel") or "", "recipient": h.get("recipient") or "", "link": link,
+                                     "label": {"whatsapp": "WhatsApp", "sms": "Messages", "email": "Mail"}.get(data.get("channel"), "Message")})
     terminal = {"COMPLETED", "FAILED", "SKIPPED", "CANCELLED"}
     active = any(s["status"] == "running" for s in steps) or any(a["status"] not in terminal for a in agents) or bool(pending)
-    return {"now": db.now(), "active": active, "steps": steps, "agents": agents, "approvals": pending}
+    return {"now": db.now(), "active": active, "steps": steps, "agents": agents, "approvals": pending, "handoffs": handoffs}
 
 
 @app.get(f"{API}/session/turns", dependencies=[Depends(auth)])
@@ -1016,6 +1025,24 @@ def session_list(limit: int = 20):
     from . import sessions
     cur = sessions.current(create=False)
     return {"current": cur["id"] if cur else None, "sessions": sessions.list_sessions(limit)}
+
+
+class TargetIn(BaseModel):
+    target: str = ""          # desktop | phone | "" (follow the device you ask from)
+
+
+@app.get(f"{API}/target", dependencies=[Depends(auth)])
+def target_get():
+    from . import devices
+    return {"target": devices.target(), "online": {d: devices.is_online(d) for d in ("desktop", "phone")}}
+
+
+@app.put(f"{API}/target", dependencies=[Depends(auth)])
+def target_set(body: TargetIn):
+    from . import devices
+    if body.target not in ("desktop", "phone", ""):
+        raise HTTPException(422, "target must be desktop, phone or empty")
+    return {"target": devices.set_target(body.target), "online": {d: devices.is_online(d) for d in ("desktop", "phone")}}
 
 
 @app.get(f"{API}/build", dependencies=[Depends(auth)])

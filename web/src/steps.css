@@ -44,3 +44,6 @@
 .eyebrow { display: flex; align-items: center; gap: 7px; }
 .ask.money { border-width: 2px; }
 @media (prefers-reduced-motion: reduce) { .light.running { animation: none; } }
+
+.handoffs { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px 2px; }
+.handoffs a.chip { text-decoration: none; }

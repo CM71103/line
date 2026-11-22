@@ -45,6 +45,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #used .logo { width: 15px; height: 15px; }
 .logo { width: 16px; height: 16px; flex: none; object-fit: contain; }
 .logo.tiny { width: 13px; height: 13px; border-radius: 3px; margin-left: 5px; vertical-align: -2px; }
+.handoff { display: block; width: 100%; margin: 6px 0; padding: 9px 12px; border-radius: 10px; background: #0a0a0a; color: #fff; border: 0; font-size: 13px; cursor: pointer; }
 .step { display: flex; align-items: center; gap: 9px; padding: 7px 0; font-size: 13px; }
 .step + .step { border-top: 1px solid #f0f0f3; }
 .step.failed .step-label { color: #8a8a92; }
@@ -210,14 +211,14 @@ function renderJobs() {
   refreshWork();
 }
 function refreshWork() {
-  $("#work").hidden = !(feed.rows.length || jobs.size);
+  $("#work").hidden = !(feed.rows.length || feed.handoffs.length || jobs.size);
   sizeBar();
 }
 
 // ---- live steps: what Unequal is doing right now, for every request (tools and team agents) ----
 // Each row has the service's logo and a light in its own color that blinks while the step runs. The server supplies
 // the label, logo and color (/api/v1/session/activity), so the bar and the web app always look the same.
-const feed = { since: null, rows: [], timer: null, on: false, tail: false };
+const feed = { since: null, rows: [], handoffs: [], timer: null, on: false, tail: false };
 const TERMINAL = new Set(["COMPLETED", "FAILED", "SKIPPED", "CANCELLED"]);
 const logoSrc = (src) => (src && token && src.startsWith("/api/") ? src + (src.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : src);
 function feedRows(d) {
@@ -230,6 +231,13 @@ function feedRows(d) {
 function renderSteps() {
   const box = $("#stepRows");
   box.replaceChildren();
+  for (const hf of feed.handoffs || []) {                         // one tap opens the chat with the message ready; the user sends it
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "handoff";
+    b.textContent = `Open ${hf.label}${hf.recipient ? " · " + hf.recipient : ""} and send`;
+    b.onclick = () => native()?.open_link(hf.link);
+    box.append(b);
+  }
   for (const r of feed.rows.slice(-5)) {
     const el = document.createElement("div");
     el.className = `step ${r.state}`;
@@ -267,7 +275,7 @@ async function pollFeed() {
   let stillRunning = false;
   try {
     const d = await (await api(`/api/v1/session/activity?after=${feed.since ?? 1e12}`)).json();
-    if (feed.since != null) feed.rows = feedRows(d);
+    if (feed.since != null) { feed.rows = feedRows(d); feed.handoffs = d.handoffs || []; }
     stillRunning = d.active;
     renderSteps();
   } catch { /* try again */ }

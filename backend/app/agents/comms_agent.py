@@ -80,6 +80,20 @@ async def _ensure_email(ctx: WorkerContext, r: dict) -> dict:
     return r
 
 
+async def _ensure_phone(ctx: WorkerContext, r: dict) -> dict:
+    ans = await ctx.ask(f"What's {r['name']}'s phone number (with country code, e.g. 919876543210)?", slot="phone", allow_custom=True,
+                        input_type="text", placeholder="919876543210", context=r["name"])
+    digits = "".join(ch for ch in str((ans or {}).get("value", "")) if ch.isdigit())
+    if len(digits) >= 10:
+        digits = digits if len(digits) > 10 else "91" + digits       # a bare 10-digit number is an Indian mobile
+        r = dict(r, phone=digits)
+        ent = db.get("entities", "id", r["id"]) if r.get("id") else None
+        if ent:                                                      # remember it (typed by the user, so trusted)
+            memory.upsert_entity(entity_id=ent["id"], type=ent["type"], canonical_name=ent["canonical_name"],
+                                 identifiers={**(ent["identifiers"] or {}), "phone": digits})
+    return r
+
+
 async def run(ctx: WorkerContext) -> dict:
     ctx.op("Drafting the message")
     profile = db.get_profile()
@@ -169,6 +183,8 @@ async def run(ctx: WorkerContext) -> dict:
 
     handoffs = []
     for r in recipients:
+        if not "".join(ch for ch in (r.get("phone") or "") if ch.isdigit()):
+            r = await _ensure_phone(ctx, r)                      # a name alone cannot open the right chat
         phone = "".join(ch for ch in (r.get("phone") or "") if ch.isdigit())
         link = (f"https://wa.me/{phone}?text={quote(body)}" if channel == "whatsapp"
                 else f"sms:{phone}?body={quote(body)}")

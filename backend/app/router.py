@@ -45,7 +45,11 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
     from .textutil import strip_address
     text = strip_address(text)                    # "Hey Friday, ..." -> the request itself
     device = device or "desktop"
-    with devices.request_device(device, allow_phone=devices.phone_requested(intent.to_latin(text))):
+    chosen = devices.target()                      # the "act on PC | Phone" toggle: actions go there, wherever you asked from
+    if chosen:
+        device = chosen
+    allow = chosen == "phone" or (not chosen and devices.phone_requested(intent.to_latin(text)))
+    with devices.request_device(device, allow_phone=allow):
         return await _handle(text, device=device, source=source, language=language, session_id=session_id,
                              desktop_links_on_client=desktop_links_on_client)
 

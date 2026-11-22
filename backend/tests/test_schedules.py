@@ -96,3 +96,34 @@ def test_new_chat_and_open_chat_follow_everywhere():
     assert sessions.current_id() == a                        # reopening the first one makes it current again
     ids = [c["id"] for c in sessions.listing()]
     assert a in ids and b in ids and sessions.open_session("nope") is None
+
+
+def test_act_on_toggle_decides_the_device_for_every_surface(monkeypatch):
+    from app import devices, router
+    assert devices.target() == ""
+    assert devices.set_target("phone") == "phone" and devices.target() == "phone"
+    seen = {}
+
+    async def fake_handle(text, *, device, **kw):
+        seen["device"], seen["pc_only"] = device, devices.pc_only()
+        return {"reply": "ok"}
+    monkeypatch.setattr(router, "_handle", fake_handle)
+    asyncio.run(router.handle("open youtube", device="desktop"))          # asked on the PC, PC not chosen
+    assert seen == {"device": "phone", "pc_only": False}
+    devices.set_target("desktop")
+    asyncio.run(router.handle("open youtube", device="phone"))            # asked on the phone, PC chosen
+    assert seen == {"device": "desktop", "pc_only": True}
+    assert devices.set_target("nonsense") == "" and devices.target() == ""
+
+
+def test_whatsapp_handoff_reaches_the_feed_and_only_safe_links():
+    from app import main, sessions
+    from app.events import bus
+    sid = sessions.current_id()
+    bus.publish("comms.handoff", {"channel": "whatsapp", "message": "hi", "handoffs": [
+        {"recipient": "Mummy", "link": "https://wa.me/919876543210?text=hi"},
+        {"recipient": "Evil", "link": "javascript:alert(1)"}]}, actor="comms", session_id=sid)
+    feed = main.session_activity(after=db.now() - 60)
+    links = [h["link"] for h in feed["handoffs"]]
+    assert "https://wa.me/919876543210?text=hi" in links and not any(l.startswith("javascript:") for l in links)
+    assert next(h for h in feed["handoffs"] if "wa.me" in h["link"])["label"] == "WhatsApp"

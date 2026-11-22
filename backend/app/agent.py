@@ -216,9 +216,12 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
         raise RuntimeError("no OpenAI-compatible provider configured")
     send = chat or (lambda m, t: _chat(p, m, t, spoken=spoken))
     specs = await tool_specs()
-    allow_phone = devices.phone_requested(text)
+    chosen = devices.target()
+    allow_phone = chosen == "phone" or (not chosen and devices.phone_requested(text))
     if device == "desktop" and not allow_phone:
         specs = {name: spec for name, spec in specs.items() if name not in devices.PHONE_TOOLS}
+    if chosen == "phone":                              # the user chose the phone: nothing may open on the PC
+        specs = {name: spec for name, spec in specs.items() if name not in devices.PC_TOOLS}
     tools = openai_tools(specs)
     if spoken:
         from .persona import SPOKEN_STYLE, TOOL_RULES

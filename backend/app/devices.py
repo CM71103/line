@@ -40,6 +40,22 @@ def request_device(device: str, *, allow_phone: bool = False):
         _request_device.reset(token)
 
 
+PC_TOOLS = frozenset({"open_on_laptop", "send_link_to_laptop"})
+
+
+def target() -> str:
+    """Where the user chose actions to happen, for EVERY surface: "desktop", "phone", or "" (follow the device you ask from)."""
+    row = db.get("app_settings", "key", "act_on")
+    value = (row or {}).get("value", "")
+    return value if value in ("desktop", "phone") else ""
+
+
+def set_target(value: str) -> str:
+    value = value if value in ("desktop", "phone") else ""
+    db.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", ["act_on", value])
+    return value
+
+
 def pc_only() -> bool:
     return _request_device.get() == "desktop" and not _allow_phone.get()
 

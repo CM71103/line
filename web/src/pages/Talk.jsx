@@ -4,6 +4,7 @@ import { ApprovalCards, Progress, usePendingApprovals, useSuggestions } from "..
 import { activityBegin, activityEnd, useActivity } from "../activity.js";
 import { api, NATIVE } from "../api.js";
 import Chats from "../Chats.jsx";
+import Target from "../Target.jsx";
 import { isSpeaking, speak, startConversation, startRecording, stopSpeaking, transcribe } from "../voice.js";
 
 const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
@@ -249,6 +250,7 @@ export default function Talk({ visible }) {
     <main style={{ display: visible ? "flex" : "none" }}>
       <Chats onChange={() => syncTurns().catch(() => {})} />
       <ModeSwitch onMode={onMode} />
+      <Target />
       <div className="stage" onClick={toggleMic} onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleMic(); }
       }} role="button" tabIndex={0} aria-label="Tap to talk">

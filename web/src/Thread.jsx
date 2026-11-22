@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-// "Thread": one living line. On wide screens a horizontal line; on the phone a ring (a closed circular line).
+// "Thread": one living line. On wide screens a horizontal line; the phone uses the same line.
 // Moods: idle | listening | thinking | speaking | needs | done. `levelRef` is audio level 0..1.
 function useNarrow() {
   const q = "(max-width: 760px)";
@@ -19,7 +19,7 @@ const BASE = { idle: 0.015, listening: 0.03, thinking: 0.06, speaking: 0.03, nee
 export default function Thread({ mood, levelRef }) {
   const ref = useRef(null);
   const st = useRef({ lv: 0, t: 0 });
-  const ring = useNarrow();
+  const ring = false;                  // the same living line on every screen (the phone no longer gets a ring)
   useEffect(() => {
     const c = ref.current, g = c.getContext("2d");
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
