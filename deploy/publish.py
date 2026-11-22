@@ -20,7 +20,7 @@ MANIFEST = (
     "backend/.dockerignore", "backend/Dockerfile", "backend/Dockerfile.voice",
     "backend/requirements.txt", "backend/requirements-voice.txt", "backend/voice_agent.py",
     "backend/app", "backend/eval/results", "deploy/.dockerignore", "deploy/Dockerfile.mem0",
-    "deploy/mem0_service.py", "deploy/compose.yaml", "deploy/livekit.yaml", "deploy/Caddyfile",
+    "deploy/mem0_service.py", "deploy/compose.yaml", "deploy/livekit.yaml", "deploy/Caddyfile", "web/dist",
 )
 
 
@@ -36,10 +36,13 @@ def main() -> None:
     parser.add_argument("--host", required=True, type=ipaddress.IPv4Address)
     parser.add_argument("--region", choices=("us-west-2", "us-east-1"), default="us-west-2")
     parser.add_argument("--key", type=Path, default=STATE / "unequal-operator")
+    parser.add_argument("--domain", default="", help="serve on ports 80 and 443 with HTTPS under this name (for example 1-2-3-4.sslip.io)")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     if not os.getenv("OPENAI_API_KEY"):
         raise SystemExit("OPENAI_API_KEY is unavailable in the saved application settings.")
+    if not (ROOT / "web" / "dist" / "index.html").is_file():
+        raise SystemExit("Build App 2 with npm run build in web before deploying.")
     STATE.mkdir(parents=True, exist_ok=True)
     state_file = STATE / "connection.json"
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
@@ -77,6 +80,12 @@ def main() -> None:
         "OPENAI_FAST_MODEL": os.getenv("OPENAI_FAST_MODEL", "gpt-6-luna"),
         "VOICE_LIVE_ENABLED": "0", "LIVEKIT_PUBLIC_URL": "ws://127.0.0.1:17880",
     }
+    if args.domain:
+        variables["APP_DOMAIN"] = args.domain
+        variables["LIVEKIT_DOMAIN"] = "livekit." + args.domain
+        variables["PUBLIC_BASE_URL"] = "https://" + args.domain
+    if os.getenv("TAVILY_API_KEY"):
+        variables["TAVILY_API_KEY"] = os.environ["TAVILY_API_KEY"]
     if os.getenv("VOICE_PROVIDER", "").lower() == "sarvam":
         if not os.getenv("SARVAM_API_KEY"):
             raise SystemExit("Sarvam voice is selected but SARVAM_API_KEY is unavailable.")
@@ -90,7 +99,7 @@ def main() -> None:
     subprocess.run([*ssh, "cd ~/unequal && umask 077 && cat > deploy/stack.env.tmp && mv deploy/stack.env.tmp deploy/stack.env"],
                    input=dotenv, check=True)
 
-    compose = "docker compose --progress plain --env-file deploy/stack.env -f deploy/compose.yaml --profile live"
+    compose = "docker compose --progress plain --env-file deploy/stack.env -f deploy/compose.yaml --profile live" + (" --profile public" if args.domain else "")
     up = f"{compose} up -d --build --wait"
     subprocess.run([*ssh, f"cd ~/unequal && ({up} > ~/unequal-deploy.log 2>&1 || "
                     "{ tail -60 ~/unequal-deploy.log; exit 1; }) && " + f"{compose} ps"], check=True)

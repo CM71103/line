@@ -35,11 +35,13 @@ services:
       DESKTOP_CONTROL: "0"
       EMAIL_ADDRESS: ${EMAIL_ADDRESS:-}
       EMAIL_APP_PASSWORD: ${EMAIL_APP_PASSWORD:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       EMBEDDINGS: "0"
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
       - backend-data:/data
+      - ../web/dist:/web/dist:ro
     shm_size: 512m
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
