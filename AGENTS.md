@@ -1,7 +1,7 @@
 # Unequal AI: a peer-to-peer agent harness
 
 **Live demo: https://44-243-106-87.sslip.io** (the home page is public and shows the pairing QR; the app itself needs an access token, see section 2).
-Demo video: `unequal_demo.mp4` (or `VIDEO.md`). Slides: `Unequal-slides.pdf`. Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Demo video: `unequal_demo.mp4` (or `VIDEO.md`). Slides: `Unequal-slides.pdf`. Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Section 7 has the extra context** (key terms, every touch point, the tools, API checks you can run without a browser, expected results, design decisions).
 
 **Unequal runs one private agent whose peers are your own devices.** Your phone, your PC and any laptop you add are equal peers of the same agent:
 each can ask it things, and the agent can act on each of them, because they are the devices you are already signed in on. Inside the harness a
@@ -191,7 +191,85 @@ Open the app at `/app2/` on your local server. Journeys 1, 2, 5, 6 and 7 work wi
 
 **Engines:** language model: OpenAI today, or Bedrock, or any OpenAI-compatible server; speech: Sarvam or OpenAI; memory: local SQLite (Postgres staging); browser: the PC's Chromium or AWS AgentCore.
 
-## 7. Working notes (for contributors and coding agents)
+## 7. Context for reviewing agents (read this to understand the product without guessing)
+
+### The idea in plain words
+A person in India lives across a phone, a PC and many apps, and speaks Telugu, Hindi and English in the same sentence. They want one assistant that knows them,
+works on both devices, and does not need their passwords handed to a cloud machine. Unequal is that assistant: one agent you host, with your devices as its peers.
+It reads and answers, sets reminders, finds things, and acts on the phone or PC, and it **asks before it does anything that cannot be undone**.
+
+### Key terms
+| Term | Meaning here |
+|---|---|
+| Peer | a device (phone, PC, laptop) that is signed in to the same agent: it can ask, and the agent can act on it |
+| Harness | the one backend process (FastAPI) that runs the agent, tools, memory, approvals and devices |
+| Router | a rule engine (~1 ms, no model) that handles certain commands such as "open YouTube", "cancel", greetings |
+| Agent loop | one tool-calling loop over the MCP tools; the model decides **what** to do, plain code decides **how** (validation, retries, limits) |
+| Role agents | a supervisor plans a small team (memory, research, browser, web job, phone, document, email, comms, reminder) that runs in parallel (max 3) |
+| Approval | a card only the user's tap can resolve (sends, payments, choices); silence means cancel |
+| Act on PC / Phone | the switch at the top of Talk that decides which device actions happen on |
+| The Line | the PC notification bar (always on top on Windows; the same page is `/overlay`) |
+| Floating head | the Android bubble over other apps: hold 3 s to talk, tap to mute |
+| Tester copy | a separate container with its own empty data, link and token (`deploy/publish.py --tester NAME`) |
+| Engines | the model, speech, memory and browser parts, each on an API or self-hosted |
+
+### Touch points (what each surface is for)
+| Surface | Where | What you can do |
+|---|---|---|
+| Home page | `/` | public landing page with the pairing QR |
+| Phone pairing | `/pair` | what the QR opens: "Open Unequal" in the browser, or connect the Android app |
+| Web app | `/app2/` | **Talk** (chat, mic, Act on switch, pick-one cards), **Today** (agenda and what needs you), **You** (profile, memory facts, memory updates, devices with access, engines), **Activity** (live steps, scheduled reminders and tasks, approvals); **Trace** and **Evals** are developer pages |
+| PC bar | `/overlay?device=desktop` | compact bar: type or talk, see steps and the answer drop down, approve or decline |
+| Android app | `android/` | the same web app in a WebView plus native microphone, phone hands (accessibility), notifications, the floating head |
+| Live voice | LiveKit (optional) | a spoken call with the agent |
+| Hosted | the live URL | the same code on AWS behind HTTPS |
+
+### The tools the agent can call (49, over MCP)
+- **Know and remember:** `ask_memory`, `remember`, `about_me`, `update_about_me`, `update_profile`, `update_memory`, `session_recap`, `recent_activity`, `whats_due`, `pending_tasks`
+- **Time:** `add_reminder`, `schedule_task`, `list_schedules`, `cancel_schedule`, `reschedule`, `my_calendar`, `change_calendar_item`, `add_todo`
+- **The world:** `search_web`, `world_news`, `read_page`, `market_today`, `nearby`, and Groww: `groww_portfolio`, `groww_price`, `groww_orders`, `groww_place_order`, `groww_cancel_order`
+- **Mail and messages:** `read_inbox`, `summarize_inbox`, `message_someone` (always asks first)
+- **Devices:** `open_site`, `open_on_laptop`, `open_on_phone`, `do_on_device`, `do_on_phone`, `read_phone_screen`, `send_link_to_laptop`, `send_link_to_phone`, `my_devices`, `play_video` (shows the top results and plays only the one you pick), `play_latest_video`, `youtube_link`
+- **Jobs and asking:** `run_task` (a team of role agents), `browse_in_background`, `do_pending_tasks`, `task_status`, `answer_approval`, `ask_user` (2 to 3 options or one short question)
+
+### Verify without a browser (API journeys)
+Add `-H "X-Equal-Token: <token>"` only for a hosted copy. Replies are JSON.
+```bash
+curl localhost:8080/health                                   # {"ok":true,"llm":[...],"voice":...}  (llm is [] with no key)
+curl -X PUT localhost:8080/api/v1/profile -H 'content-type: application/json' -d '{"name":"Ada","call_me":"Ada"}'   # returns the saved profile
+curl localhost:8080/api/v1/profile                           # {"name":"Ada","call_me":"Ada","city":"","work":"","about":""}
+curl -X POST localhost:8080/api/v1/tasks -H 'content-type: application/json' -d '{"instruction":"hello","source":"text"}'   # result.spoken = a greeting (no key needed)
+curl -X POST localhost:8080/api/v1/devices/hello -H 'content-type: application/json' -d '{"device":"phone","info":{"model":"test"}}'
+curl localhost:8080/api/v1/target                            # {"target":"","online":{"desktop":false,"phone":true}}  (a peer is now online)
+curl localhost:8080/api/v1/providers                         # the Engines map: each part, API vs self-hosted, ready or planned
+curl localhost:8080/api/v1/clients                           # devices that have used this server
+curl localhost:8080/api/v1/schedules                         # reminders and scheduled tasks
+curl 'localhost:8080/api/v1/approvals?status=pending'        # open question cards
+# resolve one:  POST /api/v1/approvals/<id>/decision  {"approved":true,"choice":"<option id>"}   or {"approved":false}
+```
+With an `OPENAI_API_KEY`, `POST /api/v1/tasks` with `"remind me in 2 minutes to stretch"` returns a spoken confirmation and the reminder appears in `GET /api/v1/schedules`.
+
+### What you should see (expected results)
+- **Before a profile:** "who am I" answers that it does not know your name yet. **After** saving a profile it answers with it, because the profile is stored in memory and added to every request.
+- **`aidu vandalu rupayalu ante entha dollars`** → a Telugu answer in which the amount is exactly 500. **`mujhe paanch sau rupaye ka hisaab batao`** → a Hindi answer with 500.
+- **`play something relaxing on youtube`** → a pick-one card with the top results plus "Show all results"; nothing opens until a choice is made. **`what are the nearest coffee shops`** → a card asking which area (it never guesses a location).
+- **Anything that sends or pays** → an approval card first; "Not now", silence or a timeout cancels it.
+- **No key:** requests that need the model return "No language model is connected ... Add OPENAI_API_KEY"; everything listed under mock mode still works.
+
+### Design decisions (and why)
+- **Code decides how, the model decides what:** arguments are schema-validated, only read-only tools retry, there are loop, step and time limits, and an invented value (`<name>`, `example.com`) is blocked and turned into a question. This keeps a creative model from doing unsafe or silly things.
+- **Approvals are futures only a tap can resolve:** safety does not depend on a prompt. Silence cancels.
+- **Location is never stored or detected:** "nearby" asks the user, and uses a saved city only if the user typed one.
+- **One hosted copy per tester:** one shared token would give everyone one memory, so each person gets their own container and data.
+- **Peers, not a mesh:** the devices connect to a harness you host. A true network of different people's agents is the roadmap.
+- **Language is a code-level lock:** the reply language follows the current message, spoken numbers are converted to digits before the model sees them, and speech-to-text is never trusted on silence or implausible text.
+- **Two-speed memory:** nothing is embedded during a live call; afterwards memory is indexed, summarised and acted on, and edited facts supersede old ones while history is kept.
+
+### Data and privacy
+Everything lives in one SQLite database under `DATA_DIR` (tables include memories, profile, tasks, approvals, schedules, devices, clients, sessions). Secrets live only in `.env`
+(gitignored) or the host's environment. SMS and call-log sync are off by default; Groww orders are off by default; the home page QR carries no token.
+
+## 8. Working notes (for contributors and coding agents)
 
 - Several editors can work in this tree at once: re-read a file before editing it, commit often, do not revert changes you did not make.
 - Many files use CRLF; on Windows write multi-line Python to a file rather than a quoted heredoc.
