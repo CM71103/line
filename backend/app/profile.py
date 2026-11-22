@@ -33,6 +33,9 @@ def save(values: dict, source: str = "user") -> dict:
     clean = {k: " ".join(str(values[k]).split())[:MAX_LEN] for k in FIELDS if k in values and values[k] is not None}
     if not clean:
         return get()
+    have = get()
+    if clean.get("call_me") and not (clean.get("name") or have["name"]):
+        clean["name"] = clean["call_me"]              # a nickname is still a name: "what is my name" must not answer "I don't know"
     knowledge.update_user_model({"identity": clean}, source=source)
     for key, value in clean.items():
         db.set_profile(key, value, source)

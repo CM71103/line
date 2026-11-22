@@ -387,22 +387,6 @@ def memory_history(memory_id: str):
     return memory.history(memory_id)
 
 
-class UnderstandIn(BaseModel):
-    text: str = Field(min_length=1, max_length=2000)
-
-
-@app.post(f"{API}/understand", dependencies=[Depends(auth)])
-def understand(body: UnderstandIn):
-    """The India understanding layer as an API: names -> contacts, money/dates normalised, ambiguity flagged."""
-    from . import indic_itn, names as nm
-    corrected, hits = nm.find_names(body.text)
-    itn = indic_itn.annotate(corrected)
-    people = [{"span": h.span, "candidates": h.names, "entity_ids": h.entity_ids, "ambiguous": h.ambiguous,
-               "corrected_to": h.replacement} for h in hits]
-    return {"text": body.text, "corrected": corrected, "people": people, "entities": itn["entities"],
-            "needs_clarification": [p for p in people if p["ambiguous"]] + itn["needs_clarification"]}
-
-
 @app.get(f"{API}/memory", dependencies=[Depends(auth)])
 def memory_list(status: str = "active", category: str | None = None):
     return {"profile": db.get_profile(), "memories": memory.list_memories(status, category),
@@ -768,23 +752,6 @@ def knowledge_export():
     return PlainTextResponse("\n".join(out), media_type="text/markdown; charset=utf-8")
 
 
-@app.post(f"{API}/call/start", dependencies=[Depends(auth)])
-def call_start():
-    """A live voice call began (also sent as a heartbeat). Embedding/indexing is paused until it ends."""
-    from . import embeddings
-    embeddings.set_live(True)
-    return {"live": True}
-
-
-@app.post(f"{API}/call/end", dependencies=[Depends(auth)])
-def call_end():
-    """The call is over: resume vector work and consolidate the conversation (facts, commitments, summary, then act)."""
-    from . import consolidate, embeddings
-    embeddings.set_live(False)
-    consolidate.end_session()
-    return {"live": False, "consolidating": True}
-
-
 @app.post(f"{API}/session/consolidate", dependencies=[Depends(auth)])
 async def session_consolidate(session_id: str | None = None, force: bool = False):
     from . import consolidate, sessions
@@ -815,88 +782,6 @@ def session_turn(body: TurnIn):
 
 
 # ---- AG-UI: the open agent-UI protocol (CopilotKit reads this) -------------------------------------------------
-class AguiIn(BaseModel):
-    model_config = {"extra": "allow"}
-    threadId: str = ""
-    runId: str = ""
-    messages: list[dict] = []
-    state: dict = {}
-
-
-def _agui_text(messages: list[dict]) -> str:
-    for m in reversed(messages):
-        if m.get("role") == "user":
-            c = m.get("content")
-            if isinstance(c, list):
-                c = " ".join(p.get("text", "") for p in c if isinstance(p, dict))
-            return (c or "").strip()
-    return ""
-
-
-def _agui_snapshot(task_id: str) -> dict:
-    t = task_detail(task_id)
-    return {"task": {"id": t["id"], "instruction": t["instruction"], "status": t["status"]},
-            "agents": [{"id": a["id"], "role": a["role"], "title": a["title"], "status": a["status"],
-                        "operation": a.get("current_operation") or "", "summary": ((a.get("output") or {}).get("summary")
-                                                                                   if isinstance(a.get("output"), dict) else "") or "",
-                        "error": a.get("error") or ""} for a in t["agents"]],
-            "approvals": [{"id": a["id"], "kind": a["kind"], "title": a["title"], "target": a.get("target") or "",
-                           "risk": a.get("risk") or "", "payload": a.get("payload") or {}, "options": a.get("options") or []}
-                          for a in t["approvals"] if a["status"] == "pending"],
-            "artifacts": [{"name": a.get("name") or a.get("title") or "file", "url": a["url"]} for a in t["artifacts"]]}
-
-
-@app.post(f"{API}/agui", dependencies=[Depends(auth)])
-async def agui(body: AguiIn, request: Request):
-    """Run one Unequal turn and stream it as AG-UI events: RUN_STARTED, STATE_SNAPSHOT (agents + approvals, updated
-    live), the reply as a text message, RUN_FINISHED. Same router/supervisor/approval gates as every other surface."""
-    from fastapi.responses import StreamingResponse
-    terminal = {"COMPLETED", "FAILED", "CANCELLED"}
-
-    def ev(d: dict) -> str:
-        return "data: " + json.dumps(d, ensure_ascii=False) + "\n\n"
-
-    async def gen():
-        tid_, rid = body.threadId or "thread", body.runId or db.new_id("run")
-        yield ev({"type": "RUN_STARTED", "threadId": tid_, "runId": rid})
-        text = _agui_text(body.messages)
-        if not text:
-            yield ev({"type": "RUN_FINISHED", "threadId": tid_, "runId": rid})
-            return
-        try:
-            st = body.state or {}
-            device = st.get("device") or request.headers.get("x-equal-device") or ""
-            surface = st.get("surface") or request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")
-            task = await _run_task(TaskIn(instruction=text[:4000], source="text"), device, surface)
-            task_id = task["id"]
-            last = None
-            for _ in range(1800):                               # up to ~12 min (approvals can wait)
-                snap = _agui_snapshot(task_id)
-                if snap != last:
-                    yield ev({"type": "STATE_SNAPSHOT", "snapshot": snap})
-                    last = snap
-                if snap["task"]["status"] in terminal and not snap["approvals"]:
-                    break
-                await asyncio.sleep(0.4)
-            final = db.get("tasks", "id", task_id) or {}
-            res = final.get("result") or {}
-            reply = (res.get("spoken") or res.get("details_markdown") or final.get("error") or "").strip()
-            if reply:
-                mid = db.new_id("msg")
-                yield ev({"type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant"})
-                words = reply.split(" ")
-                for i in range(0, len(words), 4):                # stream in small chunks so it types out
-                    yield ev({"type": "TEXT_MESSAGE_CONTENT", "messageId": mid,
-                              "delta": " ".join(words[i:i + 4]) + (" " if i + 4 < len(words) else "")})
-                    await asyncio.sleep(0.03)
-                yield ev({"type": "TEXT_MESSAGE_END", "messageId": mid})
-            yield ev({"type": "RUN_FINISHED", "threadId": tid_, "runId": rid})
-        except Exception as e:
-            log.exception("agui run failed")
-            yield ev({"type": "RUN_ERROR", "message": str(e)[:300]})
-
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 class ScheduleIn(BaseModel):
@@ -1167,42 +1052,6 @@ async def phone_result(body: PhoneResult):
 
 
 # ---- desktop on your phone ------------------------------------------------------------
-class DesktopControlIn(BaseModel):
-    kind: str
-    x: float | None = None
-    y: float | None = None
-    text: str | None = None
-    key: str | None = None
-
-
-@app.get(f"{API}/desktop/view", response_class=HTMLResponse, dependencies=[Depends(auth)])
-def desktop_view(token: str = "", fps: float = 4):
-    if not settings.desktop_view:
-        raise HTTPException(403, "Desktop view is disabled on this machine")
-    from . import desktop
-    from html import escape
-    return (desktop.VIEWER_HTML.replace("__TOKEN__", escape(token)).replace("__FPS__", str(fps))
-            .replace("__CTRL__", "flex" if settings.desktop_control else "none"))
-
-
-@app.get(f"{API}/desktop/stream", dependencies=[Depends(auth)])
-def desktop_stream(fps: float = 4, monitor: int = 1):
-    if not settings.desktop_view:
-        raise HTTPException(403, "Desktop view is disabled on this machine")
-    from fastapi.responses import StreamingResponse
-    from . import desktop
-    return StreamingResponse(desktop.frames(fps, monitor), media_type="multipart/x-mixed-replace; boundary=frame")
-
-
-@app.post(f"{API}/desktop/control", dependencies=[Depends(auth)])
-def desktop_control(body: DesktopControlIn):
-    from . import desktop
-    try:
-        return desktop.control(body.kind, body.x, body.y, body.text, body.key)
-    except PermissionError as e:
-        raise HTTPException(403, str(e))
-    except ValueError as e:
-        raise HTTPException(400, str(e))
 
 
 # ---- artifacts & demo surfaces ---------------------------------------------------------
@@ -1244,11 +1093,8 @@ def overlay_greeting():
 
 @app.get("/app", response_class=HTMLResponse)
 def web_app(request: Request):
-    q = request.query_params
-    if (REPO_DIR / "web" / "dist" / "index.html").is_file() and "native" not in q and "classic" not in q:
-        from fastapi.responses import RedirectResponse
-        return RedirectResponse("/app2/" + (("?" + str(request.url.query)) if request.url.query else ""))
-    return FileResponse(STATIC / "app.html")
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse("/app2/" + (("?" + str(request.url.query)) if request.url.query else ""))
 
 
 @app.get("/download/unequal.apk", dependencies=[Depends(auth)])
@@ -1258,37 +1104,6 @@ def download_apk():
     if not apk.is_file():
         raise HTTPException(404, "No APK built yet (run android/gradlew.bat assembleDebug).")
     return FileResponse(apk, media_type="application/vnd.android.package-archive", filename="unequal.apk")
-
-
-@app.api_route("/copilotkit", methods=["GET", "POST", "OPTIONS"], dependencies=[Depends(auth)])
-@app.api_route("/copilotkit/{rest:path}", methods=["GET", "POST", "OPTIONS"], dependencies=[Depends(auth)])
-async def copilotkit_proxy(request: Request, rest: str = ""):
-    """The React app talks to CopilotKit's runtime through this backend, so one address (and one token) works on the
-    laptop, the phone and a hosted server. The runtime itself (web/runtime) only listens locally."""
-    import httpx
-    from fastapi.responses import StreamingResponse
-    url = f"http://127.0.0.1:{os.getenv('COPILOT_PORT', '4000')}/copilotkit" + (f"/{rest}" if rest else "")
-    if request.url.query:
-        url += "?" + request.url.query
-    client = httpx.AsyncClient(timeout=None)
-    req = client.build_request(request.method, url, content=await request.body(),
-                               headers={k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")})
-    try:
-        r = await client.send(req, stream=True)
-    except httpx.HTTPError:
-        await client.aclose()
-        raise HTTPException(503, "The CopilotKit runtime isn't running (start it with web/runtime/server.mjs).")
-
-    async def body_iter():
-        try:
-            async for chunk in r.aiter_raw():
-                yield chunk
-        finally:
-            await r.aclose()
-            await client.aclose()
-    drop = {"content-length", "transfer-encoding", "content-encoding", "connection"}
-    return StreamingResponse(body_iter(), status_code=r.status_code,
-                             headers={k: v for k, v in r.headers.items() if k.lower() not in drop})
 
 
 # The React + CopilotKit version of the Talk screen (built from /web). Served only when it has been built.

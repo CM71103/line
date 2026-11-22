@@ -1,7 +1,9 @@
-# Unequal AI
+# Unequal AI: a peer-to-peer agent harness
 
-**One private agent for your phone and your PC.** Talk to it in Telugu, Hindi or English (mixed in one sentence). It remembers you,
-works on both your devices, reads your mail and the news, keeps your reminders, and **asks before it sends anything or moves money.**
+**One private agent whose peers are your own devices.** Your phone, your PC and any laptop you add are equal peers of the same agent: each can ask
+it things, and it can act on each of them, because they are the devices you are already signed in on. Scan one QR and a new device joins the same agent
+and the same memory. Inside the harness a supervisor runs a team of role agents in parallel. It speaks Telugu, Hindi and English (mixed in one
+sentence), remembers you, reads mail and the news, keeps reminders, and **asks before it sends anything or moves money.**
 
 Built solo for the **Equal AI BUILDERS '26** hackathon by Suggala Sai Preetham. Equal builds the voice of India; Unequal is the harness around it.
 

@@ -27,3 +27,11 @@ def test_the_agent_can_save_the_profile_by_voice_and_ignores_empty_calls():
     out = json.loads(tools_ext.update_profile(name="Ravi", work="designer"))
     assert out["saved"]["name"] == "Ravi" and out["saved"]["work"] == "designer"
     assert "error" in json.loads(tools_ext.update_profile())
+
+
+def test_a_nickname_alone_counts_as_the_name():
+    profile.save({"name": "", "call_me": ""})           # start from blank
+    profile.save({"call_me": "Boss"})
+    assert profile.get()["name"] == "Boss"
+    profile.save({"name": "Sai Preetham"})              # a real name replaces it
+    assert profile.get()["name"] == "Sai Preetham" and profile.get()["call_me"] == "Boss"
