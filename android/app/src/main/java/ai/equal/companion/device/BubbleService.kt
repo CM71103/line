@@ -48,6 +48,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -261,8 +262,24 @@ class BubbleService : Service() {
                     if (ok) request.grant(request.resources) else request.deny()
                 }
             }
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            // The microphone (getUserMedia, AudioWorklet) only works on a secure origin, and the server is plain http on the
+            // hotspot. So the page is loaded under an https name and talks to the server with absolute urls (CORS is open).
             val token = if (prefs.token.isNotEmpty()) "&token=" + URLEncoder.encode(prefs.token, "UTF-8") else ""
-            loadUrl("${prefs.server}/overlay?device=phone&head=1&v=${System.currentTimeMillis()}$token")
+            val server = prefs.server.trimEnd('/')
+            val self = this
+            scope.launch {
+                val html = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val c = java.net.URL("$server/overlay?device=phone&head=1$token").openConnection() as java.net.HttpURLConnection
+                        c.connectTimeout = 6000; c.readTimeout = 8000
+                        c.inputStream.bufferedReader().use { it.readText() }
+                    }.getOrNull()
+                }
+                if (html == null || web !== self) { if (html == null) { android.widget.Toast.makeText(this@BubbleService, "Can't reach Unequal", android.widget.Toast.LENGTH_SHORT).show(); stopVoice() }; return@launch }
+                val page = html.replaceFirst("<head>", "<head><script>window.__API=" + org.json.JSONObject.quote(server) + ";</script>")
+                self.loadDataWithBaseURL("https://appassets.androidplatform.net/overlay?device=phone&head=1$token", page, "text/html", "utf-8", null)
+            }
         }
         val lp = WindowManager.LayoutParams(
             1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

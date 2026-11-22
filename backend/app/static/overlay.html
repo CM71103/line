@@ -90,6 +90,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 <script>
 "use strict";
 const $ = (selector) => document.querySelector(selector);
+if (window.__API) { const f = window.fetch.bind(window); window.fetch = (u, o) => f(typeof u === "string" && u.startsWith("/") ? window.__API + u : u, o); }   // phone head: page is served under https, the server is elsewhere
 const token = new URLSearchParams(location.search).get("token") || "";
 const IN_BUBBLE = !!window.UnequalBubble;
 const HEAD = IN_BUBBLE && new URLSearchParams(location.search).has("head");   // the floating head's hidden voice page: no UI, hands-free                       // loaded inside the Android floating panel
@@ -853,7 +854,7 @@ $("#hideLine").onclick = async (event) => {
 
 function connect() {
   const suffix = token ? "?token=" + encodeURIComponent(token) : "";
-  const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/v1/stream" + suffix);
+  const ws = new WebSocket((window.__API || location.origin).replace(/^http/, "ws") + "/api/v1/stream" + suffix);
   ws.onopen = async () => {
     try {
       const tasks = await (await api("/api/v1/tasks?current_session=true&limit=12")).json();
