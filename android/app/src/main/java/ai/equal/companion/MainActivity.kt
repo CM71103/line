@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
         }
         askContextPermissions()
         handleTaskNotification(intent)
+        handlePair(intent)
         handleShare(intent)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -272,7 +273,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleTaskNotification(intent)
+        handlePair(intent)
         handleShare(intent)
+    }
+
+    /** unequal://pair?server=http://192.168.1.5:8080&token=...  (from the QR page): save the server and reconnect. */
+    private fun handlePair(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "unequal" || data.host != "pair") return
+        val server = data.getQueryParameter("server")?.trim()?.trimEnd('/') ?: return
+        if (!(server.startsWith("http://") || server.startsWith("https://"))) return
+        vm.saveSettings(server, data.getQueryParameter("token").orEmpty(), vm.prefs.speakReplies)
+        intent.data = null
+        reload()
+        vm.toast("Connected to $server")
     }
 
     private fun handleTaskNotification(intent: Intent?) {

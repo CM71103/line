@@ -48,6 +48,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- unequal://pair?server=...&token=... : the QR on the home page connects this phone to that server -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="unequal" android:host="pair" />
+            </intent-filter>
             <!-- Share anything with Equal (PRD 2.2) -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

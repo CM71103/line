@@ -1290,8 +1290,21 @@ def demo_tracker():
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
-    return FileResponse(STATIC / "app.html")
+def index(request: Request):
+    from . import pair
+    return HTMLResponse(pair.home_html(request), headers={"Cache-Control": "no-store"})      # home page with the pairing QR
+
+
+@app.get("/pair", response_class=HTMLResponse)
+def pair_page(request: Request):
+    from . import pair
+    return pair.pair_page(request)
+
+
+@app.get(f"{API}/pair/qr.svg")
+def pair_qr(request: Request):
+    from . import pair
+    return pair.qr_response(request)
 
 
 def run() -> None:
