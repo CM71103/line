@@ -38,6 +38,8 @@ def main() -> None:
     parser.add_argument("--key", type=Path, default=STATE / "unequal-operator")
     parser.add_argument("--domain", default="", help="serve on ports 80 and 443 with HTTPS under this name (for example 1-2-3-4.sslip.io)")
     parser.add_argument("--rotate-token", action="store_true", help="make a new access token: every device that had the old one is signed out")
+    parser.add_argument("--tester", action="append", default=[], metavar="NAME",
+                        help="give NAME their own private copy (own data, own link and token); repeat the flag for more people")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     if not os.getenv("OPENAI_API_KEY"):
@@ -59,6 +61,14 @@ def main() -> None:
     if args.domain:                                # the owner's one-click link (with the token; gitignored, never share it)
         (STATE / "Unequal Cloud (public).url").write_text(
             "[InternetShortcut]" + chr(10) + "URL=https://" + args.domain + "/?token=" + state["app_token"] + chr(10), encoding="utf-8")
+    # One private copy per tester (see testers.py): remembered across deploys so adding a person never removes another.
+    import testers as tester_tools
+    state.setdefault("testers", {})
+    for name in args.tester:
+        state["testers"].setdefault(tester_tools.slug(name), secrets.token_hex(24))
+    if args.tester:
+        state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    names = sorted(state["testers"]) if args.domain else []
     known = STATE / "known_hosts"
     target = f"ec2-user@{args.host}"
     options = ["-F", os.devnull, "-i", str(args.key.resolve()), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
@@ -77,6 +87,12 @@ def main() -> None:
     with tarfile.open(bundle, "w:gz") as archive:
         for path in MANIFEST:
             archive.add(ROOT / path, arcname=path, filter=bundle_filter)
+        if names:
+            compose_text, caddy_text = tester_tools.render(names, args.domain, (ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8"))
+            for arcname, text in (("deploy/compose.testers.yaml", compose_text), ("deploy/Caddyfile", caddy_text)):
+                generated = STATE / arcname.split("/")[-1]
+                generated.write_text(text, encoding="utf-8")
+                archive.add(generated, arcname=arcname)
     subprocess.run(["scp", *options, str(bundle), target + ":unequal-cloud.tar.gz"], check=True)
     subprocess.run([*ssh, "mkdir -p ~/unequal && tar -xzf ~/unequal-cloud.tar.gz -C ~/unequal"], check=True)
 
@@ -88,6 +104,8 @@ def main() -> None:
         "OPENAI_FAST_MODEL": os.getenv("OPENAI_FAST_MODEL", "gpt-6-luna"),
         "VOICE_LIVE_ENABLED": "0", "LIVEKIT_PUBLIC_URL": "ws://127.0.0.1:17880",
     }
+    for name in names:
+        variables[tester_tools.env_name(name)] = state["testers"][name]
     if args.domain:
         variables["APP_DOMAIN"] = args.domain
         variables["LIVEKIT_DOMAIN"] = "livekit." + args.domain
@@ -107,11 +125,17 @@ def main() -> None:
     subprocess.run([*ssh, "cd ~/unequal && umask 077 && cat > deploy/stack.env.tmp && mv deploy/stack.env.tmp deploy/stack.env"],
                    input=dotenv, check=True)
 
-    compose = "docker compose --progress plain --env-file deploy/stack.env -f deploy/compose.yaml --profile live" + (" --profile public" if args.domain else "")
+    compose = "docker compose --progress plain --env-file deploy/stack.env -f deploy/compose.yaml --profile live" + (" --profile public" if args.domain else "") + (" -f deploy/compose.testers.yaml" if names else "")
     up = f"{compose} up -d --build --wait"
     subprocess.run([*ssh, f"cd ~/unequal && ({up} > ~/unequal-deploy.log 2>&1 || "
                     "{ tail -60 ~/unequal-deploy.log; exit 1; }) && " + f"{compose} ps"], check=True)
+    if args.domain:                                # a replaced Caddyfile is not seen by the running gateway: recreate it (certificates are kept)
+        subprocess.run([*ssh, f"cd ~/unequal && {compose} up -d --force-recreate --no-deps gateway"], check=True)
     subprocess.run([*ssh, "curl --fail --silent http://127.0.0.1:8080/health"], check=True)
+    if names:                                      # one link per person, with their own token: local file, gitignored, send each person only theirs
+        links = STATE / "Tester links.txt"
+        links.write_text("".join(f"{n}: https://{tester_tools.host(n, args.domain)}/?token={state['testers'][n]}\n" for n in names), encoding="utf-8")
+        print(f"\nTester links (one private copy each) are in {links}", flush=True)
     print("\nThe stack is reachable from the VM. Workstation access settings are saved locally.", flush=True)
 
 
