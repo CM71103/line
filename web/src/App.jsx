@@ -6,6 +6,7 @@ import You from "./pages/You.jsx";
 import Activity from "./pages/Activity.jsx";
 import Trace from "./pages/Trace.jsx";
 import Evals from "./pages/Evals.jsx";
+import Theme from "./Theme.jsx";
 
 const LINKS = [["Today", "today"], ["You", "you"], ["Activity", "activity"], ["Trace", "trace"], ["Evals", "evals"]];
 const DEV_ONLY = new Set(["trace", "evals"]);       // developer pages: shown on the PC, hidden in the phone app / on small screens
@@ -36,6 +37,7 @@ export default function App() {
             {l}
           </button>
         ))}
+        <Theme />
         <div className="foot">
           <span className="dot" /> Unequal
         </div>

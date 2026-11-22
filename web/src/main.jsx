@@ -4,6 +4,8 @@ import App from "./App.jsx";
 import "./styles.css";
 import "./pages.css";
 import "./steps.css";
+import { initTheme } from "./Theme.jsx";
+initTheme();
 
 // Some Android WebViews resolve vh/dvh to 0; the real window height is always right.
 const fit = () => {
