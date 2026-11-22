@@ -78,3 +78,49 @@ async def latest(name: str, count: int = 1) -> dict:
     if not same_name(name, channel):
         return {"error": f"The closest channel I found was {channel}, which doesn't look like {name}, so I didn't open it."}
     return {"channel": channel, "channel_id": cid, "videos": videos} if videos else {"error": f"{channel} has no videos I can see."}
+
+
+async def search(query: str, count: int = 4) -> list[dict]:
+    """The top YouTube results for a query, best match first: [{"video_id","title","channel","length","url"}]. Empty when
+    YouTube does not return a readable page. Nothing here picks a video: the caller shows the list to the user."""
+    import json
+    q = (query or "").strip()
+    if not q:
+        return []
+    try:
+        async with httpx.AsyncClient(timeout=8, follow_redirects=True, headers=HEADERS) as c:
+            page = await _get(c, f"https://www.youtube.com/results?search_query={quote(q)}")
+    except httpx.HTTPError:
+        return []
+    if not page:
+        return []
+    at = page.find("ytInitialData")
+    start = page.find("{", at) if at >= 0 else -1
+    if start < 0:
+        return []
+    try:
+        data, _ = json.JSONDecoder().raw_decode(page[start:])
+    except ValueError:
+        return []
+    found: list[dict] = []
+
+    def walk(node) -> None:
+        if len(found) >= count:
+            return
+        if isinstance(node, dict):
+            r = node.get("videoRenderer")
+            if isinstance(r, dict) and VIDEO_ID.match(str(r.get("videoId", ""))):
+                title = "".join(x.get("text", "") for x in (r.get("title") or {}).get("runs", []))
+                owner = "".join(x.get("text", "") for x in (r.get("ownerText") or {}).get("runs", []))
+                length = (r.get("lengthText") or {}).get("simpleText", "")
+                if title:
+                    found.append({"video_id": r["videoId"], "title": title, "channel": owner, "length": length,
+                                  "url": f"https://www.youtube.com/watch?v={r['videoId']}"})
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(data)
+    return found[:count]

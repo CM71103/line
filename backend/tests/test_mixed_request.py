@@ -88,28 +88,28 @@ def test_opens_youtube_before_starting_background_inbox_work(monkeypatch):
     assert result["plan_task"] == {"id": "background"}
 
 
-def test_line_returns_a_youtube_watch_url_and_starts_an_inbox_job(monkeypatch):
+def test_play_asks_the_user_to_pick_and_still_starts_the_inbox_job(monkeypatch):
     actions = []
     monkeypatch.setattr(agent, "available", lambda: True)
     monkeypatch.setattr(router.bus, "publish", lambda *args, **kwargs: None)
 
-    async def video(query, play):
-        actions.append(("video", query, play))
-        return "https://www.youtube.com/watch?v=abcdefghijk"
+    async def play_video(query, device=""):
+        actions.append(("play_video", query, device))       # the real tool shows the top results and plays only the user's pick
+        return '{"status": "playing", "message": "Playing it: you picked it."}'
 
     def submit(instruction, *, source, plan, **kwargs):
         actions.append((source, plan.steps[0].agent, instruction))
         return {"id": "inbox", "source": source}
 
-    monkeypatch.setattr(mcp_tools, "youtube_link", video)
+    monkeypatch.setattr("app.tools_ext.play_video", play_video)
     monkeypatch.setattr(supervisor, "submit", submit)
     result = asyncio.run(router.handle(
         "Open MrBeast and play a YT video and summarise all the mails",
         source="voice", device="desktop", desktop_links_on_client=True,
     ))
-    assert ("video", "mrbeast", True) in actions
+    assert ("play_video", "mrbeast", "desktop") in actions
     assert ("background", "email", "summarise all the mails") in actions
-    assert result["desktop_urls"] == ["https://www.youtube.com/watch?v=abcdefghijk"]
+    assert result["desktop_urls"] == []                          # nothing is opened without the user's choice
     assert result["plan_task"]["id"] == "inbox"
 
 

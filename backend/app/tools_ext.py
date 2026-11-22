@@ -64,6 +64,95 @@ async def play_latest_video(channel: str, device: str = "") -> str:
     return _j({**info, "status": "playing" if ok else "failed"})
 
 
+async def _choose(title: str, target: str, lines: list[str], options: list[dict], *, free_text: bool = False,
+                  placeholder: str = "", timeout: float = 75) -> dict | None:
+    """Ask the user and wait (human in the loop). Returns the decision, or None when they decline or say nothing."""
+    from . import approvals
+    from .groww import _anchor_task
+    try:
+        return await approvals.request(
+            task_id=_anchor_task(title), agent_id=None, kind="clarification", action_type="choose." + ("text" if free_text else "option"),
+            risk="low", title=title, target=target, payload={"message": "\n".join(lines), "placeholder": placeholder},
+            options=[] if free_text else options, timeout=timeout)
+    except approvals.ApprovalRejected:
+        return None
+
+
+@tool
+async def play_video(query: str, device: str = "") -> str:
+    """Play something on YouTube WITHOUT guessing: searches, shows the user the top results as a pick-one question (best match
+    first, with channel and length), and plays only the one they choose. If they do not choose, nothing plays. Use this for any
+    "play <topic/song/video> on YouTube". For a channel's newest upload use play_latest_video instead. `device` is "phone" or
+    "desktop" (default: where the user is). Tell the user which video you played and that they chose it."""
+    from . import devices, line, phone, youtube
+    results = await youtube.search(query, 4)
+    where = (device or devices.active() or "desktop").lower()
+    where = "phone" if "phone" in where else "desktop"
+    from urllib.parse import quote as _q
+    page = "https://www.youtube.com/results?search_query=" + _q(query)
+
+    async def open_on(url: str) -> bool:
+        if where == "phone":
+            if not devices.is_online("phone"):
+                return False
+            await phone.command("open_url", {"url": url})
+            return True
+        return line.open_url(url)
+
+    if not results:
+        ok = await open_on(page)
+        return _j({"status": "results_page" if ok else "failed", "message": f"I couldn't read YouTube's results for {query}, so I opened the results page for you to pick."})
+    lines = [f"{i + 1}. {r['title']} ({r['channel']}, {r['length'] or 'live'})" for i, r in enumerate(results)]
+    options = [{"id": r["video_id"], "label": f"{r['title']} · {r['channel']}"[:90]} for r in results[:3]]
+    options.append({"id": "search", "label": "Show all results"})
+    decision = await _choose(f"Which video should I play for \u201c{query}\u201d?", "YouTube results, best match first. I will play only the one you pick.",
+                             lines, options)
+    choice = (decision or {}).get("choice") if decision and decision.get("approved") else None
+    if not choice:
+        return _j({"status": "not_played", "message": "I did not play anything because you did not pick a video."})
+    if choice == "search":
+        await open_on(page)
+        return _j({"status": "results_page", "message": f"Opened the YouTube results for {query}."})
+    pick = next((r for r in results if r["video_id"] == choice), results[0])
+    ok = await open_on(pick["url"])
+    webintel.announce("play_video", ["youtube.com"])
+    return _j({"status": "playing" if ok else "failed", "title": pick["title"], "channel": pick["channel"], "device": where,
+               "message": (f"Playing \u201c{pick['title']}\u201d by {pick['channel']} on your {where}: you picked it from YouTube's top results for {query}."
+                           if ok else f"I couldn't open it on your {where}.")})
+
+
+@tool
+async def nearby(what: str, area: str = "") -> str:
+    """Find places near the user (restaurants, pharmacies, petrol pumps, ATMs...). Unequal does NOT know where the user is: it
+    never stores their location or looks it up from their connection. If `area` is empty this asks the user which area or city
+    they are in, then searches that place. Give the two or three best options with what they are known for, name the source, and
+    include the maps link. Only save the area to memory if the user asks you to remember it."""
+    from urllib.parse import quote
+
+    from . import devices, line, phone
+    place = (area or "").strip()
+    if not place:
+        decision = await _choose(f"Which area are you in, to find {what}?", "I don't track your location, so tell me a neighbourhood or city.",
+                                 ["For example: Banjara Hills, Hyderabad"], [], free_text=True, placeholder="Area and city")
+        value = ((decision or {}).get("payload") or {}).get("value", "").strip() if decision and decision.get("approved") else ""
+        if not value:
+            return _j({"status": "no_area", "message": "I need to know your area to look for places near you, and I don't store your location."})
+        place = value[:120]
+    found = await webintel.search(f"best {what} near {place}", max_results=5)
+    maps = f"https://www.google.com/maps/search/{quote(what + ' near ' + place)}"
+    webintel.announce("nearby", [r.get("source", "") for r in found.get("results", [])])
+    target = devices.active() or "desktop"
+    try:
+        if "phone" in target and devices.is_online("phone"):
+            await phone.command("open_url", {"url": maps})
+        else:
+            line.open_url(maps)
+    except Exception:
+        pass
+    return _j({"area": place, "summary": found.get("answer"), "results": found.get("results", [])[:5], "maps_url": maps,
+               "note": "Distances are not known: the area was typed by the user, not detected."})
+
+
 @tool
 async def open_site(site: str, device: str = "") -> str:
     """Open a WEBSITE in the user's browser right away (about a second): "open Bloomberg", "open the NDTV site", or a

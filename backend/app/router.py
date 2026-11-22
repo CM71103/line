@@ -134,6 +134,10 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                                "I’m here, boss. I don’t have any tasks running right now.")
             elif route == "plan":
                 plan_parts.append(c)
+            elif route in ("tool:open_on_phone", "tool:open_on_laptop") and slots.get("app") == "youtube" and slots.get("play") and slots.get("query"):
+                from .tools_ext import play_video             # never a blind pick: the user chooses from the top results
+                out = json.loads(await play_video(slots["query"], device="phone" if route == "tool:open_on_phone" else "desktop"))
+                replies.append(out["message"])
             elif route == "tool:open_on_phone":
                 if not phone.status()["online"]:
                     replies.append(json.loads(mcp_tools.do_on_device(device="phone", instruction=c["text"])).get("note", "Queued for your phone."))
