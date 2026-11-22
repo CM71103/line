@@ -5,14 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "runtime": "node runtime/server.mjs"
+    "build": "vite build"
   },
   "dependencies": {
-    "@ag-ui/client": "1.0.5",
-    "@copilotkit/react-core": "1.90.0",
-    "@copilotkit/runtime": "1.90.0",
-    "@copilotkit/runtime-client-gql": "1.90.0",
     "@hono/node-server": "^1.13.5",
     "hono": "^4.11.4",
     "react": "^18.3.1",

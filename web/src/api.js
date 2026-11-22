@@ -9,8 +9,6 @@ export const SURFACE = NATIVE ? "phone" : "web";
 export const BASE = qs.get("api") || "";
 const clientId = () => { let id = store("client"); if (!id) { id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); store("client", id); } return id; };
 export const CLIENT = clientId();
-// Same origin as the backend (it proxies to the CopilotKit runtime): works on the laptop, the phone and a hosted server.
-export const RUNTIME = qs.get("runtime") || `${BASE || location.origin}/copilotkit`;
 export const headers = (extra = {}) => ({ "X-Equal-Surface": SURFACE, "X-Equal-Device": DEVICE, "X-Equal-Mic": "2", "X-Equal-Client": CLIENT, ...(TOKEN ? { "X-Equal-Token": TOKEN } : {}), ...extra });
 
 export async function api(path, opt = {}) {
