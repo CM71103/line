@@ -44,21 +44,32 @@ export function ApprovalCards({ state }) {
       <h3>{a.title}</h3>
       {a.target && <p className="muted">{a.target}</p>}
       {p.subject && <p className="subject">{p.subject}</p>}
-      {p.message && <pre>{p.message}</pre>}
+      {p.message && !options.length && <pre>{p.message}</pre>}
       {a.kind === "clarification" && !options.length && (
         <input autoFocus placeholder={p.placeholder || "Type your answer"} value={text[a.id] || ""} onChange={(e) => setText({ ...text, [a.id]: e.target.value })}
           onKeyDown={(e) => e.key === "Enter" && decide(a, true)} />
       )}
-      <div className="row">
-        {options.length ? options.map((o) => (
-          <button key={o.id} disabled={busy === a.id} onClick={() => decide(a, true, o.id)} className={o.id === options[0].id ? "primary" : ""}>{o.label}</button>
-        )) : (
-          <>
-            <button className="primary" disabled={busy === a.id} onClick={() => decide(a, true)}>{a.kind === "clarification" ? "Send answer" : money ? "Yes, do it" : "Approve"}</button>
-            <button disabled={busy === a.id} onClick={() => decide(a, false)}>{a.kind === "clarification" ? "Skip" : money ? "No, cancel" : "Decline"}</button>
-          </>
-        )}
-      </div>
+      {options.length ? (
+        // Choices are horizontal bars, one per line: the title on top, the detail (channel, length) underneath, and the
+        // catch-all ("Show all results", "Something else") lighter at the end. Never a row of cramped columns.
+        <div className="bars" role="group" aria-label="Choices">
+          {options.map((o) => {
+            const [title, detail] = String(o.label).split(" · ");
+            const other = ["search", "other"].includes(o.id);
+            return (
+              <button key={o.id} type="button" className={`bar ${other ? "other" : ""}`} disabled={busy === a.id} onClick={() => decide(a, true, o.id)}>
+                <b>{title}</b>{detail && <small>{detail}</small>}
+              </button>
+            );
+          })}
+          <button type="button" className="barskip" disabled={busy === a.id} onClick={() => decide(a, false)}>Not now</button>
+        </div>
+      ) : (
+        <div className="row">
+          <button className="primary" disabled={busy === a.id} onClick={() => decide(a, true)}>{a.kind === "clarification" ? "Send answer" : money ? "Yes, do it" : "Approve"}</button>
+          <button disabled={busy === a.id} onClick={() => decide(a, false)}>{a.kind === "clarification" ? "Skip" : money ? "No, cancel" : "Decline"}</button>
+        </div>
+      )}
     </section>
     </div>
   );
