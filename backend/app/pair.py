@@ -38,9 +38,19 @@ def base_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 
+def authed(request: Request) -> bool:
+    """True when this request itself carries the right token (or the server has none). Only then may a page hand the token on."""
+    if not settings.app_token:
+        return True
+    given = request.headers.get("x-equal-token") or request.query_params.get("token") or ""
+    return given == settings.app_token
+
+
 def pair_url(request: Request) -> str:
+    """What the QR holds. The token is included ONLY for a viewer who already has it: the home page is public on a hosted server,
+    so a QR with the token in it would hand the key to anyone who opens the page."""
     url = base_url(request) + "/pair"
-    return url + "?t=" + quote(settings.app_token) if settings.app_token else url
+    return url + "?t=" + quote(settings.app_token) if settings.app_token and authed(request) else url
 
 
 def qr_svg(text: str) -> str:
@@ -72,6 +82,7 @@ a{color:inherit}.btn{display:inline-block;padding:13px 20px;border-radius:12px;b
 def home_html(request: Request) -> str:
     link = pair_url(request)
     shown = base_url(request)
+    tokq = f"?token={quote(settings.app_token)}" if settings.app_token and authed(request) else ""
     qr = qr_svg(link)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Unequal</title>{FONTS}<style>{STYLE}
@@ -101,7 +112,7 @@ footer{{margin-top:36px;color:var(--muted);font-size:13px}}
 <li><b>Tools over MCP</b><span>Mail, web, Groww, calendar, phone and PC.</span></li>
 <li><b>Your choice</b><span>Run on APIs or on your own server.</span></li>
 </ul>
-<div class="row"><a class="btn" href="/app2/">Open on this PC</a><a class="btn ghost" href="/download/unequal.apk">Android app</a></div>
+<div class="row"><a class="btn" href="/app2/{tokq}">Open on this PC</a><a class="btn ghost" href="/download/unequal.apk">Android app</a></div>
 <footer>Built by Suggala Sai Preetham &middot; Equal AI BUILDERS '26</footer>
 </section>
 <section class="card">
@@ -116,6 +127,13 @@ footer{{margin-top:36px;color:var(--muted);font-size:13px}}
 def pair_html(request: Request, token: str) -> str:
     base = base_url(request)
     tq = f"?token={quote(token)}" if token else ""
+    ask = ""
+    if settings.app_token and not token:        # no valid code came with the link: ask for it
+        ask = ('<div class="step"><b>Enter your access code</b><p>This Unequal is private. Type the code you were given.</p>'
+               '<form onsubmit="location.href=&quot;/app2/?token=&quot;+encodeURIComponent(this.c.value);return false">'
+               '<input name="c" type="password" autocomplete="off" placeholder="Access code" '
+               'style="width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;font:inherit">'
+               '<button class="btn" style="width:100%;margin-top:10px;cursor:pointer">Continue</button></form></div>')
     deep = f"unequal://pair?server={quote(base, safe='')}" + (f"&token={quote(token, safe='')}" if token else "")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect to Unequal</title>{FONTS}<style>{STYLE}
@@ -124,7 +142,7 @@ p{{color:var(--muted);line-height:1.5}}.step{{border:1px solid var(--line);borde
 .step b{{display:block;margin-bottom:4px;font-weight:600;color:var(--ink)}}.btn{{margin-top:10px;display:block;text-align:center}}
 </style></head><body><main>
 <h1>You are connected.</h1><p>This phone can now use the Unequal at <b>{escape(base)}</b>. Pick how you want to use it.</p>
-<div class="step"><b>1. Use it in the browser</b><p>No install. Talk, type, and see steps and approvals.</p><a class="btn" href="/app2/{tq}">Open Unequal</a></div>
+{ask}<div class="step"><b>1. Use it in the browser</b><p>No install. Talk, type, and see steps and approvals.</p><a class="btn" href="/app2/{tq}">Open Unequal</a></div>
 <div class="step"><b>2. Install the Android app</b><p>Adds the floating head: hold it for 3 seconds to talk from any app, tap to mute.</p>
 <a class="btn ghost" href="/download/unequal.apk{tq}">Download the app</a><a class="btn" href="{escape(deep)}">I have the app: connect it</a></div>
 </main></body></html>"""
