@@ -94,7 +94,7 @@ class Settings:
     groww_api_secret = _env("GROWW_API_SECRET")
     groww_totp_token = _env("GROWW_TOTP_TOKEN")         # optional no-expiry flow
     groww_totp_secret = _env("GROWW_TOTP_SECRET")
-    groww_orders_enabled = _bool("GROWW_ORDERS_ENABLED", True)    # master switch; every order still needs the user's Yes
+    groww_orders_enabled = _bool("GROWW_ORDERS_ENABLED", False)   # master switch, OFF until you set it to 1; every order still needs your Yes
     groww_max_order_value = float(_env("GROWW_MAX_ORDER_VALUE", "25000") or 25000)    # rupees per order, hard cap
     agent_mode = _bool("AGENT_MODE", True)             # typed requests go through the tool-calling agent
     max_active_agents = _int("AGENT_MAX_CONCURRENCY", 3)   # at most 3 agents run at once; others queue for a slot
