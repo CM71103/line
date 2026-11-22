@@ -93,8 +93,10 @@ class LineApi:
             _shape(self.win, self.sections)
             self.win.run_js("void window.resumeLine?.()")
         else:
-            self.win.run_js("void window.pauseLine?.()")
-            self.win.hide()
+            try:
+                self.win.run_js("void window.pauseLine?.()")
+            finally:
+                self.win.hide()
         self.visible = visible
 
 
@@ -153,7 +155,7 @@ def main() -> None:
         api.screen_w, api.screen_h = webview.screens[0].width, webview.screens[0].height
     except Exception:
         pass
-    url = f"{BACKEND}/overlay" + (f"?token={TOKEN}" if TOKEN else "")
+    url = f"{BACKEND}/overlay?v={int(time.time())}" + (f"&token={TOKEN}" if TOKEN else "")      # fresh each start: no stale bar
     win = webview.create_window("Unequal", url, width=W, height=H_COLLAPSED,
                                 x=(api.screen_w - W) // 2, y=4, frameless=True, on_top=True, transparent=False, background_color="#FFFFFF",   # shape = SetWindowRgn, never a black backdrop
 

@@ -6,6 +6,7 @@ so "Raj", "Priya garu", "Ankit" are transcribed as the actual people in their li
 from __future__ import annotations
 
 import asyncio
+import re
 import base64
 import json
 import logging
@@ -72,14 +73,50 @@ ASSISTANT_TERMS = ["mails", "emails", "my last 5 mails", "inbox", "Gmail", "Frid
                    "Zomato", "WhatsApp", "calendar", "reminder", "latest video", "world news", "summarize"]
 
 
-def keyterms(limit: int = 50) -> list[str]:
-    terms: list[str] = list(ASSISTANT_TERMS)
-    for e in memory.list_entities():
-        for n in [e["canonical_name"], *e["aliases"]]:
-            n = n.strip()
-            if n and len(n) <= 64 and n not in terms:
-                terms.append(n)
-    return terms[:limit]
+def keyterms(limit: int = 30) -> list[str]:
+    """Hints for the speech recognizer: the assistant's own words only. Contact names were tried and removed: with hints the
+    recognizer invents text on silence (measured: 3 of 6 silent clips), and a long list of names came back as a "message"."""
+    return list(ASSISTANT_TERMS)[:limit]
+
+
+def wav_stats(audio: bytes) -> tuple[float, float] | None:
+    """(seconds, loudness 0..1) of a 16-bit WAV, or None if it isn't one we can read."""
+    import io, wave
+    from array import array
+    try:
+        with wave.open(io.BytesIO(audio)) as w:
+            if w.getsampwidth() != 2:
+                return None
+            n, rate, ch = w.getnframes(), w.getframerate(), w.getnchannels()
+            samples = array("h"); samples.frombytes(w.readframes(n))
+    except (wave.Error, EOFError):
+        return None
+    if not samples or not rate:
+        return None
+    step = samples[:: max(1, len(samples) // 20000)]
+    rms = (sum(x * x for x in step) / len(step)) ** 0.5 / 32768
+    return n / rate, rms
+
+
+MIN_LOUDNESS = 0.0015        # below this the clip is silence (a quiet room is about 0.003-0.01): do not ask the recognizer
+MAX_WORDS_PER_S = 6          # fast speech is ~4 words a second; more than this from a short clip is invented text
+
+
+def implausible(text: str, seconds: float) -> bool:
+    words = len(re.findall(r"\w+", text or ""))
+    return seconds > 0 and words > 8 and words / seconds > MAX_WORDS_PER_S
+
+
+def echoes_hints(text: str, terms: list[str]) -> bool:
+    """True when a transcript is just the hint list read back (a recognizer hallucination on silence or noise): most of its
+    words belong to the hints and it names several of them. Real speech with one or two names in it is fine."""
+    words = re.findall(r"\w+", (text or "").lower())
+    if len(words) < 4:
+        return False
+    hint_words = {w for t in terms for w in re.findall(r"\w+", t.lower()) if len(w) > 2}
+    hit = sum(1 for w in words if w in hint_words)
+    named = {t for t in terms if t and t.lower() in text.lower() and len(t) > 3}
+    return hit / len(words) >= 0.6 and len(named) >= 3
 
 
 async def transcribe(audio: bytes, filename: str, content_type: str, language: str | None = None,
@@ -104,9 +141,19 @@ async def transcribe(audio: bytes, filename: str, content_type: str, language: s
         return _transcript(raw, detected, None, len(terms), settings.openai_stt_model, correct)
 
     terms = keyterms() if use_keyterms and settings.sarvam_stt_model.endswith("v4") else []
+    stats = wav_stats(audio) if "wav" in (content_type or "") or (filename or "").endswith(".wav") else None
+    if stats and stats[1] < MIN_LOUDNESS:                          # silence: nothing to transcribe, nothing to invent
+        return _transcript("", language if language and language.lower() not in {"auto", "unknown"} else lang.primary(),
+                           None, 0, settings.sarvam_stt_model, correct)
     pinned = bool(language and language.lower() not in {"auto", "unknown"})
     body = await _sarvam_stt(audio, filename, content_type, language if pinned else "unknown", terms, timeout)
     raw = body.get("transcript", "").strip()
+    if raw and stats and implausible(raw, stats[0]):                # far more words than the clip could hold
+        log.warning("speech recognizer returned %d words for %.1f s of audio; discarded", len(raw.split()), stats[0])
+        raw = ""
+    if raw and terms and echoes_hints(raw, terms):               # the recognizer read our hint list back: not something you said
+        log.warning("speech recognizer echoed its hint list; transcript discarded")
+        raw = ""
     heard = transcript_language(raw, body.get("language_code"))
     corrected = False
     if pinned:

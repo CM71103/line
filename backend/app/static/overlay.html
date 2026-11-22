@@ -554,9 +554,11 @@ $("#keyboardForm").onsubmit = (event) => {
 // Only act on speech meant for Unequal ("Hey Friday, ..."), or a follow-up shortly after it answered. A script you are
 // recording or a conversation in the room is ignored and never saved.
 let lastExchange = 0;
-const WAKE_NAME = /(friday|unequal|\bun equal\b|ఫ్రైడే|అన్ ఈక్వల్|अनइक्वल|फ्राइडे|फ्राईडे|फ्रायडे)/i;
+const WAKE_NAMES = "friday|unequal|un equal|ఫ్రైడే|అన్ ఈక్వల్|అనిక్వల్|फ्राइडे|फ्राईडे|अनइक्वल";
+const WAKE_GREET = "hey|hi|hello|ok|okay|yo|hai|హే|హాయ్|ఓకే|హలో|हे|हाय|ओके";
+const WAKE = new RegExp(String.raw`^\s*(?:(?:${WAKE_GREET})[\s,.!-]*(?:${WAKE_NAMES})(?![\p{L}\p{M}])|(?:friday|unequal|ఫ్రైడే|फ्राइडे)\s*,)`, "iu");   // "Hey Friday" / "Friday, ..." only
 function addressed(text) {
-  if (WAKE_NAME.test(text.trim().split(/\s+/).slice(0, 6).join(" "))) return true;
+  if (WAKE.test(text.trim())) return true;                       // at the very start; talking ABOUT Unequal does not count
   return Date.now() - lastExchange < 25000;
 }
 async function runTurn(input, spoken) {

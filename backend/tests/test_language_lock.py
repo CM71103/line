@@ -94,3 +94,37 @@ def test_a_telugu_question_does_not_get_a_hindi_answer(monkeypatch):
     seen.clear()
     assert asyncio.run(voice.keep_language("This is English", "నాకు మెయిల్స్ చూపించు")) == "This is English"      # English answer: untouched
     assert asyncio.run(voice.keep_language("यह हिंदी जवाब है", "show my mails")) == "यह हिंदी जवाब है" and not seen   # English question: model's choice
+
+
+def test_hint_list_is_short_and_an_echo_of_it_is_thrown_away():
+    terms = ["mails", "Friday", "Raj", "Lasyani", "Harshitha Eddi", "Venkat Laxmi", "Junaid", "Vanitha"]
+    echo = "Lasyani, Harshitha Eddi, Venkat Laxmi, Junaid, Vanitha"
+    assert voice.echoes_hints(echo, terms)                                           # the hint list read back: discard
+    assert not voice.echoes_hints("Hey Friday, message Raj that I will be late", terms)   # real speech with a name: keep
+    assert not voice.echoes_hints("open YouTube", terms)
+    assert voice.keyterms() == voice.ASSISTANT_TERMS[:30]                       # no contact names: they were echoed back as messages
+
+
+def test_silence_is_never_sent_to_the_recognizer_and_invented_text_is_dropped(monkeypatch):
+    import io, struct, wave
+    def clip(amp, seconds=1.0):
+        b = io.BytesIO(); w = wave.open(b, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(struct.pack("<h", amp) * int(16000 * seconds)); w.close(); return b.getvalue()
+    secs, loud = voice.wav_stats(clip(0))
+    assert secs == 1.0 and loud < voice.MIN_LOUDNESS                              # pure silence
+    assert voice.wav_stats(clip(3000))[1] > voice.MIN_LOUDNESS                    # a real signal
+    assert voice.wav_stats(b"not a wav") is None
+    assert voice.implausible(" ".join(["word"] * 60), 2.0)                        # 60 words from 2 s of audio
+    assert not voice.implausible("Hey Friday summarize my last five mails", 3.0)
+    called = []
+
+    async def fake_stt(*args, **kwargs):
+        called.append(1)
+        return {"transcript": "invented text", "language_code": "en-IN"}
+    monkeypatch.setattr(voice, "_sarvam_stt", fake_stt)
+    monkeypatch.setattr(voice, "configured", lambda: True)
+    monkeypatch.setattr(voice.settings, "voice_provider", "sarvam")
+    out = asyncio.run(voice.transcribe(clip(0), "s.wav", "audio/wav", use_keyterms=True, correct=False))
+    assert out["text"] == "" and not called                                        # silence never reaches the recognizer
+    asyncio.run(voice.transcribe(clip(3000), "s.wav", "audio/wav", use_keyterms=True, correct=False))
+    assert called                                                                  # real sound does

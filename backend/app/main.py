@@ -1176,7 +1176,7 @@ def evals():
 @app.get("/overlay", response_class=HTMLResponse)
 def overlay():
     """The Line: the floating desktop bar (shown by desktop/the_line.py)."""
-    return FileResponse(STATIC / "overlay.html")
+    return FileResponse(STATIC / "overlay.html", headers={"Cache-Control": "no-store, max-age=0"})   # never a stale bar
 
 
 @app.get("/overlay/greeting.wav", include_in_schema=False)
