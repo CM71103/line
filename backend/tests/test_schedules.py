@@ -170,3 +170,13 @@ def test_reschedule_moves_time_and_keeps_the_item():
     assert "error" in json.loads(tools_ext.reschedule("nothing like this", in_minutes=5))
     schedules.cancel(row["id"])
     assert "error" in json.loads(tools_ext.reschedule("standup", in_minutes=5))      # a cancelled one stays cancelled
+
+
+def test_change_calendar_item_moves_and_removes():
+    a = db.insert("memories", {"id": db.new_id("mem"), "content": "Deep build test", "category": "calendar", "status": "active",
+                               "due_at": db.now() + 7200, "created_at": db.now(), "updated_at": db.now(), "source": "test"})
+    out = json.loads(tools_ext.change_calendar_item("deep build test", in_minutes=135))
+    assert out["status"] == "moved"
+    assert abs(db.query("SELECT due_at FROM memories WHERE id = ?", [a["id"]])[0]["due_at"] - (db.now() + 135 * 60)) < 5
+    assert json.loads(tools_ext.change_calendar_item("deep build test", remove=True))["status"] == "removed"
+    assert "error" in json.loads(tools_ext.change_calendar_item("deep build test", in_minutes=5))

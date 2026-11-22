@@ -187,6 +187,34 @@ def reschedule(which: str, when_iso: str = "", in_minutes: float = 0) -> str:
 
 
 @tool
+def change_calendar_item(which: str, when_iso: str = "", in_minutes: float = 0, remove: bool = False) -> str:
+    """MOVE or REMOVE an item on the user's own schedule shown on Today ("remove my 11 am thing", "change the 11 am to
+    11:15", "move deep build to noon"). `which` is its id or words from its name (call my_calendar first to see the items
+    and ids). To move: give the new time (when_iso with +05:30, or in_minutes). To drop it: remove=true. Items that come from
+    Google Calendar cannot be changed here: tell the user to change them in Google Calendar. For reminders use reschedule."""
+    import time
+
+    from . import db, schedules
+    now = time.time()
+    rows = db.query("SELECT id, content, due_at FROM memories WHERE category = 'calendar' AND status = 'active' "
+                    "AND invalid_at IS NULL AND due_at BETWEEN ? AND ? ORDER BY due_at", [now - 6 * 3600, now + 14 * 86400])
+    w = which.strip().lower()
+    hits = [r for r in rows if r["id"] == which or (w and w in r["content"].lower())]
+    if len(hits) != 1:
+        return _j({"error": "I couldn't tell which item you mean." if hits else "I couldn't find that on your schedule.",
+                   "candidates": [{"id": r["id"], "what": r["content"], "at": r["due_at"]} for r in (hits or rows)[:6]]})
+    item = hits[0]
+    if remove:
+        db.update("memories", "id", item["id"], {"invalid_at": now, "updated_at": now})      # kept as history, no longer shown
+        return _j({"status": "removed", "what": item["content"]})
+    due = _when(when_iso, in_minutes)
+    if due is None:
+        return _j({"error": "I need the new time."})
+    db.update("memories", "id", item["id"], {"due_at": due, "updated_at": now})
+    return _j({"status": "moved", "what": item["content"], "to": schedules.describe({"due_at": due, "repeat": "", "kind": "reminder", "title": ""})["when"]})
+
+
+@tool
 def cancel_schedule(which: str) -> str:
     """Cancel a reminder or scheduled task, by its id or part of its title ("cancel the 6 pm reminder")."""
     from . import schedules

@@ -467,10 +467,10 @@ async def my_calendar(days: int = 7) -> str:
     'when is my X', 'what's on my calendar', 'am I free at...'. Calendar only; bills and deliveries are in whats_due."""
     from . import gcal
     now = db.now()
-    rows = db.query("SELECT content, due_at FROM memories WHERE category = 'calendar' AND status = 'active' "
+    rows = db.query("SELECT id, content, due_at FROM memories WHERE category = 'calendar' AND status = 'active' "
                     "AND invalid_at IS NULL AND due_at BETWEEN ? AND ? ORDER BY due_at LIMIT 25",
                     [now - 3600, now + max(1, min(days, 60)) * 86400])
-    events = [{"what": r["content"], "at": r["due_at"]} for r in rows]
+    events = [{"what": r["content"], "at": r["due_at"], "id": r["id"]} for r in rows]
     for e in (await gcal.events(max(1, min(days, 60))))[:25]:          # Google Calendar, read live (if connected)
         events.append({"what": f"{e['title']}" + (f" at {e['where']}" if e["where"] else ""), "at": e["start"]})
     return _j({"events": sorted(events, key=lambda x: x["at"])[:30]})
