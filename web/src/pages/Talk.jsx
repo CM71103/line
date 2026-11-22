@@ -141,7 +141,7 @@ export default function Talk({ visible }) {
       await syncTurns();
       if (id !== reqId.current) return;
       const reply = task.result?.spoken || task.error;
-      if ((byVoice || NATIVE) && !lineOwnsMic.current && reply && task.source !== "background") {
+      if (byVoice && !lineOwnsMic.current && reply && task.source !== "background") {
         setMood("speaking");
         setStatus("Speaking…");
         const audio = await new Promise((resolve) => speak(reply, (l) => (level.current = l), resolve, task.language || language));
