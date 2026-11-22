@@ -33,9 +33,10 @@ export function ApprovalCards({ state }) {
   const a = list[0];       // one decision at a time
   const p = a.payload || {};
   const options = a.options || [];
-  const money = a.risk === "high";
+  const money = a.risk === "high" && /trade|pay|order|money|transfer/i.test(a.action_type || "");   // "real money" only for payments and trades
   return (
-    <section className={`ask ${money ? "money" : ""}`} role="alertdialog" aria-label={a.title}>
+    <div className="modal-scrim">
+    <section className={`ask modal ${money ? "money" : ""}`} role="alertdialog" aria-modal="true" aria-label={a.title}>
       <div className="eyebrow">
         {a.logo ? <Logo brand={a.brand} src={a.logo} size={14} /> : null}
         {a.kind === "clarification" ? "Quick question" : money ? "Needs your OK · real money" : "Needs your OK"}{list.length > 1 ? ` · 1 of ${list.length}` : ""}
@@ -59,6 +60,7 @@ export function ApprovalCards({ state }) {
         )}
       </div>
     </section>
+    </div>
   );
 }
 

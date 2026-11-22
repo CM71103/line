@@ -251,17 +251,11 @@ export default function Talk({ visible }) {
       <Chats onChange={() => syncTurns().catch(() => {})} />
       <ModeSwitch onMode={onMode} />
       <Target />
-      <div className="stage" onClick={toggleMic} onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleMic(); }
-      }} role="button" tabIndex={0} aria-label="Tap to talk">
-        <Thread mood={mood} levelRef={level} />
-        <div className="state">{status}</div>
-      </div>
       <div className={`convo ${pending ? "blocked" : ""}`}>
         {!shown.length && (
           <div className="welcome">
             <h2>{greeting()}</h2>
-            <p>Tap the line and talk, or try:</p>
+            <p>Type below, tap the mic to talk, or try:</p>
             <div className="chips">
               {suggestions.map((q) => <button key={q} className="chip" onClick={() => send(q)}>{q}</button>)}
             </div>
@@ -280,7 +274,16 @@ export default function Talk({ visible }) {
         <ApprovalCards state={state} />
         <div ref={endRef} />
       </div>
-      <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+      {rec ? (
+        <section className="voicesheet" aria-label="Voice mode" aria-live="polite">
+          <Thread mood={mood} levelRef={level} />
+          <div className="state">{status}</div>
+          <button type="button" className="voiceclose" onClick={toggleMic} aria-label="Stop listening">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </section>
+      ) : null}
+      <form className={`composer ${rec ? "hidden" : ""}`} onSubmit={(e) => { e.preventDefault(); send(); }}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask Unequal anything…" aria-label="Message" />
         <button type="submit" className="go" aria-label="Send">→</button>
         <button type="button" className="mic" onClick={toggleMic} aria-label="Microphone"

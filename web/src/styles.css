@@ -133,3 +133,24 @@ main.embedded iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
 .target .dot { width: 7px; height: 7px; border-radius: 50%; background: #b9b9bf; display: inline-block; }
 .target .dot.up { background: #1f9d55; }
 .target button:disabled { opacity: .6; }
+
+/* Voice mode: a sheet at the bottom that exists only while the mic is on (like ChatGPT / Claude voice) */
+.composer.hidden { display: none; }
+.voicesheet { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(620px, calc(100% - 56px)); z-index: 12;
+  background: var(--surface); border-radius: 24px; box-shadow: 0 8px 30px rgba(0,0,0,.08), 0 0 0 1px var(--line); padding: 14px 52px 14px 20px; text-align: center; animation: rise .22s ease both; }
+.voicesheet .thread { width: 100%; max-width: 420px; height: 46px; }
+.voicesheet .state { margin-top: 2px; font-size: 14px; color: var(--ink); min-height: 20px; max-height: 3.2em; overflow: hidden; }
+.voiceclose { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+@media (max-width: 760px) { .voicesheet { position: fixed; left: 16px; right: 16px; bottom: calc(66px + env(safe-area-inset-bottom)); width: auto; transform: none; } }
+
+/* Approvals as a pop-up: centered, narrow, compact buttons side by side */
+.modal-scrim { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; background: rgba(10,10,10,.38); animation: fade .16s ease-out; }
+.ask.modal { width: min(420px, 100%); max-height: 86vh; overflow: auto; margin: 0; padding: 22px 22px 18px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: 0 24px 80px rgba(0,0,0,.25); animation: pop .2s ease both; }
+.ask.modal.money { border: 1.5px solid var(--ink); }
+.ask.modal h3 { font-size: 20px; }
+.ask.modal .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin-top: 16px; }
+.ask.modal .row button { padding: 11px 12px; border-radius: 12px; font-size: 14px; white-space: normal; line-height: 1.2; }
+.ask.modal .row .primary { order: 2; }
+@keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
+.convo.blocked > .modal-scrim { opacity: 1 !important; }
+.convo.blocked > :not(.modal-scrim) { opacity: 1 !important; }
