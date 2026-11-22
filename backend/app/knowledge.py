@@ -60,7 +60,7 @@ CREATE INDEX IF NOT EXISTS idx_commit_status ON commitments(status);
 SINGLE_VALUED = {"manager_of", "lives_in", "works_at", "phone", "email", "rent_amount", "role", "birthday"}
 
 DEFAULT_USER_MODEL: dict[str, Any] = {
-    "identity": {"name": "", "city": "", "languages": ["en-IN"], "work": ""},
+    "identity": {"name": "", "call_me": "", "city": "", "languages": ["en-IN"], "work": "", "about": ""},
     "priorities": {"work": 3, "family": 4, "health": 4, "money": 4, "personal": 2},
     "people_weights": {},             # entity id -> 1..5 (how much this person matters)
     "routines": [],                   # "gym 6 AM weekdays", "standup Tue 11 AM"

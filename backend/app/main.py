@@ -706,6 +706,19 @@ async def knowledge_run(device: str = "desktop"):
     return {"reply": router.run_pending(device)}
 
 
+@app.get(f"{API}/profile", dependencies=[Depends(auth)])
+def profile_get():
+    from . import profile
+    return profile.get()
+
+
+@app.put(f"{API}/profile", dependencies=[Depends(auth)])
+def profile_put(body: dict):
+    """Save who the user is (name, what to call them, city, work, about). The agent sees it on every request and memory holds it."""
+    from . import profile
+    return profile.save(body or {})
+
+
 @app.get(f"{API}/knowledge/user-model", dependencies=[Depends(auth)])
 def user_model_get():
     from . import knowledge

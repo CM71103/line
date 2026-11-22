@@ -78,6 +78,18 @@ async def _choose(title: str, target: str, lines: list[str], options: list[dict]
 
 
 @tool
+def update_profile(name: str = "", call_me: str = "", city: str = "", work: str = "", about: str = "") -> str:
+    """Save who the user is when THEY tell you ("my name is Preetham", "call me boss", "I live in Hyderabad", "I work as an
+    engineer"). Give only the fields they said. This is how Unequal learns the user's name; do not use it for anyone else. After
+    saving, say what you saved in one short sentence."""
+    from . import profile
+    given = {k: v for k, v in {"name": name, "call_me": call_me, "city": city, "work": work, "about": about}.items() if (v or "").strip()}
+    if not given:
+        return _j({"error": "Nothing to save. Ask the user what they would like Unequal to know."})
+    return _j({"saved": profile.save(given, source="user")})
+
+
+@tool
 async def ask_user(question: str, options: list[str] | None = None) -> str:
     """Ask the user something you need before you can act: use it whenever a detail is missing or the request could mean two or
     three things (which person, which video, which place, which time or amount, what 'it' refers to). Give 2 or 3 short concrete
@@ -153,6 +165,11 @@ async def nearby(what: str, area: str = "") -> str:
 
     from . import devices, line, phone
     place = (area or "").strip()
+    saved_city = ""
+    if not place:
+        from . import profile as _profile
+        saved_city = _profile.get().get("city", "")
+        place = saved_city                               # the city the user typed in About you, never a guess
     if not place:
         decision = await _choose(f"Which area are you in, to find {what}?", "I don't track your location, so tell me a neighbourhood or city.",
                                  ["For example: Banjara Hills, Hyderabad"], [], free_text=True, placeholder="Area and city")
@@ -172,7 +189,8 @@ async def nearby(what: str, area: str = "") -> str:
     except Exception:
         pass
     return _j({"area": place, "summary": found.get("answer"), "results": found.get("results", [])[:5], "maps_url": maps,
-               "note": "Distances are not known: the area was typed by the user, not detected."})
+               "note": ("Using the city saved in the user's profile; tell them which city you used. " if saved_city else "")
+                       + "Distances are not known: the area was typed by the user, not detected."})
 
 
 def _origin(url: str) -> str:

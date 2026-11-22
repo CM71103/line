@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { Card, Empty, Page, ago, useApi } from "../ui.jsx";
 import { Devices, MemoryUpdates, Providers } from "../Providers.jsx";
+import { AboutYou } from "../AboutYou.jsx";
 
 const AREAS = [["family", "Family"], ["health", "Health"], ["money", "Money"], ["work", "Work"], ["personal", "Personal"]];
 const native = typeof window !== "undefined" ? window.UnequalNative : null;
@@ -105,6 +106,7 @@ export default function You() {
 
   return (
     <Page title="You" sub="What Unequal knows, where it came from, and how to change it. Old versions are kept, never overwritten.">
+      <AboutYou />
       <Ask />
       <MemoryUpdates onDone={() => mem.reload()} />
       {native && (
