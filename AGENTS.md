@@ -80,3 +80,12 @@ Desktop: browser work on the PC works (visible: `open_on_laptop`, headless: `bro
 - **Memory consolidation is incremental** (`consolidate.py`): one long session is processed in chunks by a timestamp watermark (`sessions.consolidated_at`).
 - **Fast mail**: `email_client.latest(n)` (one fetch, reused IMAP session); the agent no longer sees the slow `summarize_inbox` tool.
 - Speech text is cleaned before TTS (`textutil.speakable`); the bar shows the full answer in a dropdown (`#answer`), square-ish 12 px corners (`desktop/the_line.py RADIUS`).
+
+## Added 2026-11-22 (later)
+- Docs: [README.md](README.md) (what it is, how to run) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (request flow, safety rules, module map from the code's docstrings).
+- **Stage logging**: `clientlog.py`, `GET /api/v1/client-log`, `backend/data/client.log`; bar and web post `mic.*`, `speech.*`, `stt.*`, `wake.*`, `task.*`, `tts.*`.
+- **Wake phrase** is fuzzy (`web/src/wake.js`, copied into `overlay.html`; keep both in sync). Ignored speech is shown to the user, not saved.
+- **Speech**: no contact-name hints (the recognizer echoed them back as messages); silence is never sent for transcription; implausible transcripts are dropped.
+- **Privacy defaults**: SMS and call-log sync OFF (`CONTEXT_SYNC_SMS/CALLS`), Groww orders OFF (`GROWW_ORDERS_ENABLED`). `groww_check.py` tests a Groww connection read-only.
+- **Chats**: `/api/v1/chats` (new / open); the current chat and the "Act on" target are account-wide.
+- **Not done**: PC access token (the PC backend has no `APP_TOKEN`, so anyone on the hotspot can open it), QR device pairing, per-user accounts, GPU hosting (AWS GPU quota is 0).

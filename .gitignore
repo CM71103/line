@@ -22,3 +22,8 @@ deploy/stack.env
 # web (React) build
 web/node_modules/
 web/dist/
+
+# editor and runtime leftovers
+.vscode/
+.pytest_cache/
+backend/data/client.log*
