@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <queries>
@@ -59,7 +62,7 @@
         <service
             android:name=".context.NotificationCatcher"
             android:exported="false"
-            android:label="Equal Companion context"
+            android:label="Unequal context"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -67,6 +70,16 @@
         </service>
 
         <receiver android:name=".device.ReminderReceiver" android:exported="false" />
+
+        <!-- The floating head (like Messenger chat heads): a small button over other apps showing what Unequal is doing -->
+        <service
+            android:name=".device.BubbleService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="floating assistant bubble the user turned on" />
+        </service>
 
         <service
             android:name=".device.PhoneHands"

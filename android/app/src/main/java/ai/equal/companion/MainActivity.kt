@@ -1,6 +1,7 @@
 package ai.equal.companion
 
 import ai.equal.companion.context.ContextSync
+import ai.equal.companion.device.BubbleService
 import ai.equal.companion.device.PhoneHands
 import ai.equal.companion.device.TaskNotifications
 import ai.equal.companion.ui.SettingsScreen
@@ -237,6 +238,18 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun syncNow() = runOnUiThread { askContextPermissions(); this@MainActivity.syncNow() }
         @JavascriptInterface fun openSettings() = runOnUiThread { showSettings = true }
         @JavascriptInterface fun exportMemory() = runOnUiThread { memoryExport.launch("MEMORY.md") }
+        @JavascriptInterface fun bubbleState(): String = JSONObject()
+            .put("enabled", vm.prefs.bubble)
+            .put("permission", Settings.canDrawOverlays(this@MainActivity))
+            .put("running", BubbleService.running)
+            .toString()
+        @JavascriptInterface fun setBubble(on: Boolean) = runOnUiThread {
+            if (on) {
+                if (!Settings.canDrawOverlays(this@MainActivity)) {     // only the user can grant this: send them to the right screen
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                } else { vm.prefs.bubble = true; BubbleService.start(this@MainActivity) }
+            } else { vm.prefs.bubble = false; BubbleService.stop(this@MainActivity) }
+        }
         @JavascriptInterface fun status(): String = JSONObject()
             .put("hands", PhoneHands.isOn)
             .put("notifications", NotificationManagerCompat.getEnabledListenerPackages(this@MainActivity).contains(packageName))
@@ -244,6 +257,17 @@ class MainActivity : ComponentActivity() {
     }
 
     // ---- share sheet: anything shared becomes context, and agents act on it ----------------------------
+    override fun onResume() {
+        super.onResume()
+        BubbleService.appVisible = true                            // the head is for other apps: hide it while Unequal is on screen
+        if (vm.prefs.bubble && Settings.canDrawOverlays(this) && !BubbleService.running) BubbleService.start(this)
+    }
+
+    override fun onPause() {
+        BubbleService.appVisible = false
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleTaskNotification(intent)

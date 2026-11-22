@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { Card, Empty, Page, ago, useApi } from "../ui.jsx";
 import { MemoryUpdates, Providers } from "../Providers.jsx";
@@ -61,6 +61,27 @@ function Chips({ title, field, values, reload }) {
   );
 }
 
+// Messenger-style floating head over other apps (Android app only). Turning it on needs "Display over other apps",
+// which only you can grant; the toggle takes you to that screen and picks up the change when you come back.
+function FloatingBubble() {
+  const read = () => { try { return JSON.parse(native.bubbleState()); } catch { return null; } };
+  const [st, setSt] = useState(read);
+  useEffect(() => { const t = setInterval(() => setSt(read()), 1500); return () => clearInterval(t); }, []);
+  if (!st || typeof native.setBubble !== "function") return null;
+  const on = st.enabled && st.permission;
+  const flip = () => { native.setBubble(!on); setTimeout(() => setSt(read()), 600); };
+  return (
+    <div className="bubblerow">
+      <div>
+        <strong>Floating bubble</strong>
+        <small>{on ? (st.running ? "On: a round button stays over your apps. Tap it to open Unequal; drag it to the × to turn it off." : "On, starting…")
+          : st.enabled && !st.permission ? "Allow “Display over other apps” for Unequal, then come back." : "A small round button that stays over other apps and shows what Unequal is doing."}</small>
+      </div>
+      <button className={`chip ${on ? "" : "primary"}`} onClick={flip}>{on ? "Turn off" : st.enabled && !st.permission ? "Open settings" : "Turn on"}</button>
+    </div>
+  );
+}
+
 export default function You() {
   const um = useApi("/api/v1/knowledge/user-model");
   const mem = useApi("/api/v1/memory/timeline?limit=60&skip_calendar=true", { every: 30000 });
@@ -80,6 +101,7 @@ export default function You() {
             <button className="chip" onClick={() => native.syncNow()}>Sync now</button>
             <button className="chip" onClick={() => native.openSettings()}>Server</button>
           </div>
+          <FloatingBubble />
         </Card>
       )}
       {model && (

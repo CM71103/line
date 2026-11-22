@@ -19,6 +19,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("speak", true)
         set(v) = sp.edit().putBoolean("speak", v).apply()
 
+    /** The floating bubble over other apps: off until the user turns it on (and grants "Display over other apps"). */
+    var bubble: Boolean
+        get() = sp.getBoolean("bubble", false)
+        set(v) = sp.edit().putBoolean("bubble", v).apply()
+
     var lastSmsSync: Long
         get() = sp.getLong("last_sms_sync", 0L)
         set(v) = sp.edit().putLong("last_sms_sync", v).apply()

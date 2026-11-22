@@ -151,3 +151,7 @@ select { border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
 .tag { padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); }
 .tag.own { color: var(--ink); border-color: var(--ink); }
 .memrow { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+
+.bubblerow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.bubblerow div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bubblerow small { color: var(--muted); font-size: 12px; }
