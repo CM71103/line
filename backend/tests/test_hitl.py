@@ -85,3 +85,38 @@ def test_where_follows_act_on_then_the_device_in_use(monkeypatch):
     with devices.request_device("phone"):
         assert devices.where() == "phone"                               # follow where they are
     assert devices.where("laptop") == "desktop"
+
+
+def test_placeholder_values_are_caught_but_dictated_text_is_not():
+    from app.agent import placeholder_in
+    assert placeholder_in({"who": "<recipient name>"}) == "<recipient name>"
+    assert placeholder_in({"url": "https://example.com/page"}) == "example.com"
+    assert placeholder_in({"to": "john doe"}) == "john doe"
+    assert placeholder_in({"to": "Ravi", "items": ["[insert date]"]}) == "[insert date]"
+    # the user's own words in a free-text field are never second-guessed
+    assert placeholder_in({"what": "tell him <name> is coming"}) is None
+    assert placeholder_in({"site": "bloomberg.com", "query": "kotlin tutorial", "to": "Raj <raj@mail.com>"}) is None
+
+
+def test_ask_user_returns_the_choice_a_typed_answer_or_no_answer(monkeypatch):
+    async def pick(title, target, lines, options, **kw):
+        return {"approved": True, "choice": "o2"}
+    monkeypatch.setattr(tools_ext, "_choose", pick)
+    assert json.loads(_run(tools_ext.ask_user("Which Raj?", ["Raj Kumar", "Raj Sharma"]))) == {"answered": True, "answer": "Raj Sharma"}
+
+    async def typed(title, target, lines, options, **kw):
+        return {"approved": True, "payload": {"value": "the one from college"}}
+    monkeypatch.setattr(tools_ext, "_choose", typed)
+    assert json.loads(_run(tools_ext.ask_user("Which Raj?")))["answer"] == "the one from college"
+
+    async def silence(*a, **k):
+        return None
+    monkeypatch.setattr(tools_ext, "_choose", silence)
+    out = json.loads(_run(tools_ext.ask_user("Which Raj?", ["Raj Kumar", "Raj Sharma"])))
+    assert out["answered"] is False and "Do not guess" in out["note"]
+
+
+def test_both_prompts_carry_the_ask_policy():
+    from app import persona
+    assert "ask_user" in persona.ASK_POLICY and "placeholder" in persona.ASK_POLICY
+    assert "play_video" in persona.ROUTING_RULES and "nearby" in persona.ROUTING_RULES

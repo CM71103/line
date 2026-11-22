@@ -29,6 +29,8 @@ import json
 import logging
 import time
 
+import re
+
 import jsonschema
 
 from . import context, devices, lang, sessions
@@ -126,6 +128,31 @@ async def _invoke(name: str, args: dict) -> str:
     return text[:RESULT_CHARS] or "(no output)"
 
 
+_PLACEHOLDER = re.compile(
+    r"<[A-Za-z_ ]{2,30}>|\[(?:insert|your|enter|recipient|name)[^\]]{0,40}\]|\{\{[^{}\n]{1,30}\}\}|\bxxx+\b|\blorem ipsum\b|"
+    r"@example\.(?:com|org)\b|\bexample\.com\b|\bjohn doe\b|\byour[_ ](?:name|email|address)\b", re.I)
+_FREE_TEXT = frozenset({"message", "what", "text", "body", "content", "fact", "instruction", "task", "note", "title"})
+
+
+def placeholder_in(args) -> str | None:
+    """The first placeholder-looking value in a tool call's arguments, or None. Free-text fields (a message the user dictated)
+    are exempt: only values the model had to choose, such as a name, a site or a place, are checked."""
+    def walk(value, key=""):
+        if isinstance(value, str):
+            if key not in _FREE_TEXT and (m := _PLACEHOLDER.search(value)):
+                return m.group(0)
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                if (found := walk(v, k)):
+                    return found
+        elif isinstance(value, list):
+            for v in value:
+                if (found := walk(v, key)):
+                    return found
+        return None
+    return walk(args)
+
+
 async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str, int]) -> dict:
     """One tool call under the failure policy. Returns {name, args, ok, result, ms, failure}."""
     spec = specs.get(name)
@@ -137,6 +164,9 @@ async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str,
 
     if spec is None:
         return done(False, json.dumps({"error": f"no such tool: {name}"}), "schema_violation")
+    if (fake := placeholder_in(args)):              # a made-up value never reaches a tool: the model must ask the user
+        return done(False, json.dumps({"error": f"'{fake}' looks like a placeholder, not something the user said. Do not invent "
+                                                "values: call ask_user with 2 or 3 options, or one short question."}), "schema_violation")
     try:                                            # structured arguments: validated before anything runs
         jsonschema.validate(args, spec["schema"])
     except jsonschema.ValidationError as e:
@@ -237,12 +267,13 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
         specs = {name: spec for name, spec in specs.items() if name not in devices.PC_TOOLS}
     tools = openai_tools(specs)
     if spoken:
-        from .persona import SPOKEN_STYLE, TOOL_RULES
-        system = SPOKEN_STYLE + "\n" + TOOL_RULES
+        from .persona import ASK_POLICY, ROUTING_RULES, SPOKEN_STYLE, TOOL_RULES
+        system = SPOKEN_STYLE + "\n" + TOOL_RULES + "\n" + ROUTING_RULES + "\n" + ASK_POLICY
     else:
         layers = context.build({"id": task_id or "", "instruction": text, "origin_device": device or None,
                                 "session_id": session_id or sessions.current_id()}, publish=False)
-        system = SYSTEM + "\n\n" + context.render(layers)
+        from .persona import ASK_POLICY
+        system = SYSTEM + "\n" + ASK_POLICY + "\n\n" + context.render(layers)
     messages: list[dict] = [{"role": "system", "content": system},
                             *_history(session_id, limit=6 if spoken else 8), {"role": "user", "content": numbers.normalize(text)}]
     messages[0]["content"] += "\n" + lang.prompt(text)      # language lock: the current message's language, named outright

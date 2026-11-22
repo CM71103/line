@@ -78,6 +78,30 @@ async def _choose(title: str, target: str, lines: list[str], options: list[dict]
 
 
 @tool
+async def ask_user(question: str, options: list[str] | None = None) -> str:
+    """Ask the user something you need before you can act: use it whenever a detail is missing or the request could mean two or
+    three things (which person, which video, which place, which time or amount, what 'it' refers to). Give 2 or 3 short concrete
+    `options` when you can, or leave options empty for one short open question. The user taps an option or types an answer. One
+    question at a time, and only when guessing wrong would waste their time or do something visible or hard to undo. Returns
+    their answer; if they do not answer, do NOT guess, tell them what you still need."""
+    opts = [o.strip()[:80] for o in (options or []) if o and o.strip()][:3]
+    if len(opts) >= 2:
+        choices = [{"id": f"o{i + 1}", "label": o} for i, o in enumerate(opts)] + [{"id": "other", "label": "Something else"}]
+        decision = await _choose(question[:140], "Pick one, or tell me something else.", [f"{i + 1}. {o}" for i, o in enumerate(opts)], choices)
+        pick = (decision or {}).get("choice") if decision and decision.get("approved") else None
+        if pick and pick != "other":
+            return _j({"answered": True, "answer": opts[int(pick[1:]) - 1]})
+        if pick != "other":
+            return _j({"answered": False, "note": "The user did not answer. Do not guess; say what you still need."})
+        question = "Tell me what you meant."
+    decision = await _choose(question[:140], "A short answer is fine.", [], [], free_text=True, placeholder="Your answer")
+    value = ((decision or {}).get("payload") or {}).get("value", "").strip() if decision and decision.get("approved") else ""
+    if not value:
+        return _j({"answered": False, "note": "The user did not answer. Do not guess; say what you still need."})
+    return _j({"answered": True, "answer": value[:300]})
+
+
+@tool
 async def play_video(query: str, device: str = "") -> str:
     """Play something on YouTube WITHOUT guessing: searches, shows the user the top results as a pick-one question (best match
     first, with channel and length), and plays only the one they choose. If they do not choose, nothing plays. Use this for any

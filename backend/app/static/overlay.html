@@ -354,7 +354,7 @@ async function usedNow() {                               // after the answer: lo
 function showAsk(a) {
   asking = a;
   const box = $("#ask");
-  const options = (a.options || []).slice(0, 2);
+  const options = (a.options || []).slice(0, 3);
   const free = a.kind === "clarification" && !(a.options || []).length;
   box.innerHTML = "";
   const label = document.createElement(free ? "input" : "span");
@@ -362,7 +362,7 @@ function showAsk(a) {
   else { label.id = "askText"; label.textContent = clip(a.title, 64); label.title = a.title; }
   if (!options.length || free) box.append(label);          // with options the question is the status line: the row is for buttons
   const btn = (text, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; if (cls) b.className = cls; b.onclick = fn; box.append(b); };
-  if (options.length) { options.forEach((o, i) => btn(clip(o.label, 22), i ? "" : "yes", () => decideAsk(true, o.id))); btn("Later", "", () => decideAsk(false)); }
+  if (options.length) { options.forEach((o, i) => btn(clip(o.label, options.length > 2 ? 14 : 22), i ? "" : "yes", () => decideAsk(true, o.id))); btn("Later", "", () => decideAsk(false)); }
   else if (free) { btn("Send", "yes", () => decideAsk(true, null, label.value.trim())); btn("Skip", "", () => decideAsk(false)); }
   else { btn("Decline", "", () => decideAsk(false)); btn("Approve", "yes", () => decideAsk(true)); }
   if (a.logo) {                                             // whose approval it is: the service's logo and its light
