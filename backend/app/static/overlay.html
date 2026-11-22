@@ -407,7 +407,10 @@ const FRAME_MS = 30;
 // Mic sensitivity, in the middle: not so low that room noise starts a capture (latency, junk to STT), not so high you must shout.
 let lastVoice = Date.now();
 setInterval(() => {                                      // an open mic never stays open on its own: off after a quiet minute and a half
-  if (micOn && !busy && !playback && !capture && Date.now() - lastVoice > 90000) { muteLine(); status("Mic off after a quiet minute", "idle"); }
+  if (micOn && !busy && !playback && !capture && Date.now() - lastVoice > (HEAD ? 45000 : 90000)) {
+    muteLine(); status("Mic off after a quiet minute", "idle");
+    if (HEAD) { try { UnequalBubble.collapse(); } catch { /* old app */ } }          // the floating head: a quiet session ends by itself
+  }
 }, 5000);
 const MIN_LEVEL = 0.012, NOISE_MULT = 3.5, ONSET_MS = 120, MIN_SPEECH_MS = 260, END_SILENCE_MS = 600;
 function audio() { return context ||= new AudioContext({ sampleRate: 16000 }); }
@@ -500,7 +503,10 @@ async function toggleCall() {
 }
 window.toggleCall = toggleCall;
 window.headTap = () => { if (micOn) { playback?.stop(); muteLine(); } else toggleCall(); };   // tap the floating head: mute / unmute
-if (HEAD) { document.documentElement.style.visibility = "hidden"; addEventListener("load", () => setTimeout(() => toggleCall(), 300)); }
+if (HEAD) {
+  document.documentElement.style.visibility = "hidden";
+  addEventListener("load", () => setTimeout(() => { speakReply("Hello boss. I am listening.", "en-IN"); toggleCall(); }, 300));      // it greets you out loud, then listens
+}
 window.muteLine = muteLine;
 if (IN_BUBBLE && !HEAD) {
   // Phone panel: HOLD the mic to talk, release to send. A quick tap only explains how.

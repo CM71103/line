@@ -132,7 +132,7 @@ class BubbleService : Service() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun addHead() {
-        val size = dp(58)
+        val size = dp(88)          // the disc is ~57dp in the middle; the rest is room for the purple glow
         val saved = getSharedPreferences("equal", MODE_PRIVATE)
         val view = HeadView(this)
         val params = WindowManager.LayoutParams(
@@ -141,7 +141,7 @@ class BubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = saved.getInt("bubble_x", resources.displayMetrics.widthPixels - size - dp(8))
+            x = saved.getInt("bubble_x", resources.displayMetrics.widthPixels - size + dp(4))
             y = saved.getInt("bubble_y", resources.displayMetrics.heightPixels / 3)
         }
         view.setOnTouchListener(Drag(params, size))
@@ -178,7 +178,7 @@ class BubbleService : Service() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!moved && hypot(dx, dy) > dp(8)) { moved = true; ui.removeCallbacks(longPress); showDismiss(true) }
+                    if (!moved && hypot(dx, dy) > dp(16)) { moved = true; ui.removeCallbacks(longPress); showDismiss(true) }
                     if (moved) {
                         params.x = (startX + dx).toInt(); params.y = (startY + dy).toInt()
                         runCatching { wm.updateViewLayout(v, params) }
@@ -205,7 +205,7 @@ class BubbleService : Service() {
     /** Glide to the nearest left or right edge, then remember the spot. */
     private fun settle(v: View, params: WindowManager.LayoutParams, size: Int) {
         val dm = resources.displayMetrics
-        val target = if (params.x + size / 2 < dm.widthPixels / 2) dp(4) else dm.widthPixels - size - dp(4)
+        val target = if (params.x + size / 2 < dm.widthPixels / 2) -dp(3) else dm.widthPixels - size + dp(4)
         params.y = params.y.coerceIn(dp(24), dm.heightPixels - size - dp(96))
         ValueAnimator.ofInt(params.x, target).apply {
             duration = 180
@@ -333,27 +333,34 @@ class BubbleService : Service() {
 
     enum class State { IDLE, WORKING, NEEDS, OFFLINE, LISTENING, MUTED, TALKING }
 
-    /** The round head: a white disc, the Unequal mark, a ring in the state's colour, and a dot when you are needed. */
+    /** The round head: a white disc, the Unequal mark, a ring in the state's colour, and a purple glow while it listens or talks. */
     private class HeadView(context: Context) : View(context) {
         private var state = State.IDLE
         private var pulse = 0f
+        private val purple = Color.parseColor("#7464E9")
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; setShadowLayer(10f, 0f, 4f, Color.argb(70, 0, 0, 0)) }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val logo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#0A0A0A") }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E23744") }
+        private val slash = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0A0A0A"); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
         private var animator: ValueAnimator? = null
 
         init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
         fun currentState() = state
 
+        private fun glowing(s: State) = s == State.LISTENING || s == State.TALKING || s == State.WORKING || s == State.NEEDS
+
         fun set(s: State) {
             if (s == state) return
             state = s
             animator?.cancel()
-            if (s == State.WORKING || s == State.NEEDS || s == State.LISTENING || s == State.TALKING) {
+            fill.setShadowLayer(if (s == State.LISTENING || s == State.TALKING || s == State.WORKING) 26f else 10f, 0f, if (glowing(s)) 0f else 4f,
+                if (s == State.NEEDS) Color.argb(160, 226, 55, 68) else if (glowing(s)) Color.argb(230, 116, 100, 233) else Color.argb(70, 0, 0, 0))
+            if (glowing(s)) {
                 animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 900; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE
+                    duration = if (s == State.TALKING) 900 else 1500; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.RESTART
                     addUpdateListener { pulse = it.animatedValue as Float; invalidate() }
                     start()
                 }
@@ -364,30 +371,32 @@ class BubbleService : Service() {
         override fun onDetachedFromWindow() { animator?.cancel(); super.onDetachedFromWindow() }
 
         override fun onDraw(c: Canvas) {
-            val w = width.toFloat(); val cx = w / 2; val r = w / 2 - 9f
+            val w = width.toFloat(); val cx = w / 2; val r = w * 0.325f
+            val accent = if (state == State.NEEDS) Color.parseColor("#E23744") else purple
+            if (glowing(state)) {                                   // three soft waves moving outward
+                for (i in 0..2) {
+                    val t = (pulse + i / 3f) % 1f
+                    glow.color = Color.argb((150 * (1f - t)).toInt(), Color.red(accent), Color.green(accent), Color.blue(accent))
+                    c.drawCircle(cx, cx, r + (w / 2 - r) * t, glow)
+                }
+            }
             c.drawCircle(cx, cx, r, fill)
-            ring.strokeWidth = 4f + pulse * 3f
+            ring.strokeWidth = if (glowing(state)) 7f else 4f
             ring.color = when (state) {
                 State.IDLE -> Color.parseColor("#D4D4D8")
                 State.OFFLINE -> Color.parseColor("#E9E9EC")
-                State.WORKING -> Color.parseColor("#7464E9")
-                State.NEEDS -> Color.parseColor("#E23744")
-                State.LISTENING -> Color.parseColor("#0A0A0A")
-                State.TALKING -> Color.parseColor("#7464E9")
                 State.MUTED -> Color.parseColor("#A1A1AA")
+                else -> accent
             }
             c.drawCircle(cx, cx, r - 2f, ring)
             logo.alpha = if (state == State.OFFLINE) 90 else 255
             // The app's own logo (ic_fg: three bars, two long and one short), drawn black on the white disc
-            val k = (w * 0.50f) / 36f                              // the bars are 36 units wide in the 108-unit icon
+            val k = (r * 2f * 0.50f) / 36f                          // the bars are 36 units wide in the 108-unit icon
             c.save(); c.translate(cx, cx); c.scale(k, k); c.translate(-54f, -54.5f)
             c.drawRect(36f, 40f, 72f, 47f, logo); c.drawRect(36f, 51f, 72f, 58f, logo); c.drawRect(36f, 62f, 60f, 69f, logo)
             c.restore()
-            if (state == State.MUTED) {                            // a slash through the mark: the mic is off
-                val sl = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0A0A0A"); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
-                c.drawLine(cx - r * 0.55f, cx - r * 0.55f, cx + r * 0.55f, cx + r * 0.55f, sl)
-            }
-            if (state == State.NEEDS) c.drawCircle(w - 14f, 14f, 9f + pulse * 2f, dot)
+            if (state == State.MUTED) c.drawLine(cx - r * 0.55f, cx - r * 0.55f, cx + r * 0.55f, cx + r * 0.55f, slash)
+            if (state == State.NEEDS) c.drawCircle(cx + r * 0.72f, cx - r * 0.72f, 9f, dot)
         }
     }
 
