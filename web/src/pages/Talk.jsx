@@ -177,6 +177,7 @@ export default function Talk({ visible }) {
     if (convoOn.current && !busy.current) { setMood("listening"); setStatus("Listening…"); }
   };
 
+  const toggleRef = useRef(null);
   const toggleMic = async () => {
     if (lineOwnsMic.current) { setStatus("Switch to Web app to use this microphone"); return; }
     if (micOpening.current) return;              // the mic works while a request runs; speaking replaces it
@@ -200,6 +201,7 @@ export default function Talk({ visible }) {
             onLevel: (l) => (level.current = l),
             onHeard: () => { if (!busy.current) setStatus("Hearing you…"); },
             onUtterance: heard,
+            onIdle: (why) => { if (convoOn.current) { setStatus(why === "hidden" ? "Mic off while the app is in the background" : "Mic off after a quiet minute"); toggleRef.current?.(); } },
           });
           if (lineOwnsMic.current) { await stop(false); return; }
           convoOn.current = true;
@@ -245,6 +247,8 @@ export default function Talk({ visible }) {
       micOpening.current = false;
     }
   };
+
+  toggleRef.current = toggleMic;
 
   return (
     <main style={{ display: visible ? "flex" : "none" }}>

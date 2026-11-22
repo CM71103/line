@@ -20,6 +20,20 @@ RISKY = re.compile(r"\b(send|pay|payment|transfer|call|delete|remove|buy|purchas
                    r"submit|post|share|book|subscribe|unsubscribe|log ?out|uninstall|approve|accept)\b", re.I)
 SENSITIVE = re.compile(r"(password|otp|pin|cvv|card number|upi pin|passcode)", re.I)
 MAX_STEPS = 14
+SELF_PACKAGE = "ai.equal.companion"          # this very app: the phone agent must never tap inside it (it would approve its own approvals)
+
+
+def app_name(package: str) -> str:
+    """A name a person recognises: 'Unequal', 'PhonePe', never 'ai.equal.companion' or 'com.phonepe.app'."""
+    if package == SELF_PACKAGE:
+        return "Unequal"
+    for name, pkg in KNOWN_APPS.items():
+        if pkg == package:
+            return {"gpay": "Google Pay", "phonepe": "PhonePe", "play store": "Play Store"}.get(name, name.title())
+    last = (package or "").split(".")[-1]
+    return last.replace("_", " ").title() if last and last not in ("android", "app", "mobile") else "the app"
+
+
 
 KNOWN_APPS = {
     "youtube": "com.google.android.youtube", "whatsapp": "com.whatsapp", "maps": "com.google.android.apps.maps",
@@ -91,6 +105,10 @@ async def run(ctx: WorkerContext) -> dict:
         if act.action == "note":
             notes.append(act.text or "")
             continue
+        if act.action in ("tap", "type") and snap.get("package") == SELF_PACKAGE:
+            notes.append("I don't operate Unequal itself, so I stopped here.")
+            ctx.tool("phone.guard", SELF_PACKAGE, "blocked: never tap inside Unequal", status="blocked")
+            break
         args: dict = {}
         if act.action in ("open_app", "search_in_app"):
             app = (act.app or "").strip()
@@ -109,8 +127,8 @@ async def run(ctx: WorkerContext) -> dict:
                 continue
             if act.action == "tap" and RISKY.search(label):
                 d = await ctx.request_approval(action_type="phone.tap", risk="high",
-                                               title=f"Tap “{label.strip()[:60]}” in {snap.get('package', 'the app')}",
-                                               target=snap.get("package", ""), payload={"element": label.strip()[:80],
+                                               title=f"Tap “{label.strip()[:60]}” in {app_name(snap.get('package', ''))}",
+                                               target=app_name(snap.get("package", "")), payload={"element": label.strip()[:80],
                                                                                         "reason": act.thought})
                 if not d.get("approved"):
                     notes.append(f"User declined tapping '{label.strip()[:40]}'.")

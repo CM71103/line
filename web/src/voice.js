@@ -70,7 +70,9 @@ function wav(frames, rate) {
   return new Blob([view], { type: "audio/wav" });
 }
 
-export async function startConversation({ onLevel = () => {}, onHeard = () => {}, onUtterance }) {
+const IDLE_OFF_MS = 90 * 1000;       // no speech for this long: the mic switches itself off
+
+export async function startConversation({ onLevel = () => {}, onHeard = () => {}, onUtterance, onIdle = () => {} }) {
   const c = ctx();
   await c.resume();
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -82,6 +84,12 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
   src.connect(proc); proc.connect(quiet); quiet.connect(c.destination);
   const frameMs = (1024 / c.sampleRate) * 1000;
   let preroll = [], capture = null, onset = 0, noise = 0.003, talkOver = 0, echo = 0, wasSpeaking = false, speakStart = 0, alive = true;
+  let lastActivity = Date.now();
+  const idleTimer = setInterval(() => {                     // the mic never stays open on its own
+    if (alive && !capture && !isSpeaking() && Date.now() - lastActivity > IDLE_OFF_MS) onIdle("quiet");
+  }, 5000);
+  const hide = () => { if (document.hidden && alive) onIdle("hidden"); };    // the app or tab went to the background
+  document.addEventListener("visibilitychange", hide);
   proc.onaudioprocess = (e) => {
     if (!alive) return;
     const x = new Float32Array(e.inputBuffer.getChannelData(0));
@@ -101,6 +109,7 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
       return;
     }
     const voiced = level >= Math.max(MIN_LEVEL, noise * NOISE_MULT);
+    if (voiced) lastActivity = Date.now();
     if (!capture) {
       preroll.push(x); if (preroll.length > 10) preroll.shift();
       onset = voiced ? onset + frameMs : 0;
@@ -120,6 +129,8 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
     }
   };
   const stop = async (flush = true) => {
+    clearInterval(idleTimer);
+    document.removeEventListener("visibilitychange", hide);
     if (flush && capture && capture.speech >= MIN_SPEECH_MS) onUtterance(wav(capture.frames, c.sampleRate));   // spoke then muted: still send it
     capture = null;
     alive = false;

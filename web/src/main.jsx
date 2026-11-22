@@ -6,7 +6,10 @@ import "./pages.css";
 import "./steps.css";
 
 // Some Android WebViews resolve vh/dvh to 0; the real window height is always right.
-const fit = () => document.documentElement.style.setProperty("--app-h", `${window.innerHeight}px`);
+const fit = () => {
+  document.documentElement.style.setProperty("--app-h", `${window.innerHeight}px`);
+  document.documentElement.style.setProperty("--app-w", `${window.innerWidth}px`);
+};
 fit();
 addEventListener("resize", fit);
 

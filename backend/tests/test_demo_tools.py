@@ -59,3 +59,10 @@ def test_newest_count_reads_last_n_mails():
     assert newest_count("show the latest ten messages") == 10
     assert newest_count("what did the bank send this week") == 0
     assert newest_count("last 5 minutes of the video") == 0
+
+
+def test_phone_apps_get_human_names():
+    from app.agents.phone_agent import app_name
+    assert app_name("ai.equal.companion") == "Unequal" and app_name("com.phonepe.app") == "PhonePe"
+    assert app_name("com.google.android.youtube") == "Youtube"
+    assert "." not in app_name("com.some.unknownthing")

@@ -366,6 +366,10 @@ const oldTasks = new Set();                              // tasks of earlier req
 let preroll = [], noiseFloor = 0.003, onset = 0;
 const FRAME_MS = 30;
 // Mic sensitivity, in the middle: not so low that room noise starts a capture (latency, junk to STT), not so high you must shout.
+let lastVoice = Date.now();
+setInterval(() => {                                      // an open mic never stays open on its own: off after a quiet minute and a half
+  if (micOn && !busy && !playback && !capture && Date.now() - lastVoice > 90000) { muteLine(); status("Mic off after a quiet minute", "idle"); }
+}, 5000);
 const MIN_LEVEL = 0.012, NOISE_MULT = 3.5, ONSET_MS = 120, MIN_SPEECH_MS = 260, END_SILENCE_MS = 600;
 function audio() { return context ||= new AudioContext({ sampleRate: 16000 }); }
 function loadSampler(ctx) {
@@ -420,6 +424,7 @@ function muteLine() {
 }
 async function toggleCall() {
   if (paused) return;
+  lastVoice = Date.now();
   if (micOn && interrupt()) return;                      // Ctrl+Space while it talks: stop talking, keep listening
   if (micOn) { muteLine(); return; }
   const epoch = ++micEpoch;
@@ -485,6 +490,7 @@ function listen(samples) {
   }
   th.target = Math.min(1, level * 4);
   const voiced = level >= Math.max(MIN_LEVEL, noiseFloor * NOISE_MULT);
+  if (voiced) lastVoice = Date.now();
   if (!capture) {
     preroll.push(samples);
     if (preroll.length > 10) preroll.shift();
