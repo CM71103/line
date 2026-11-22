@@ -63,6 +63,20 @@ function Chips({ title, field, values, reload }) {
 
 // Messenger-style floating head over other apps (Android app only). Turning it on needs "Display over other apps",
 // which only you can grant; the toggle takes you to that screen and picks up the change when you come back.
+// "Sync now": says what it is doing and what it found (the phone reports back through window.__native.syncDone).
+function SyncNow() {
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    window.__native = { ...(window.__native || {}), syncDone: (m) => setNote(String(m || "Done")) };
+  }, []);
+  return (
+    <>
+      <button className="chip" onClick={() => { setNote("Syncing…"); native.syncNow(); }}>Sync now</button>
+      {note && <small className="muted" role="status" style={{ flexBasis: "100%" }}>{note}</small>}
+    </>
+  );
+}
+
 function FloatingBubble() {
   const read = () => { try { return JSON.parse(native.bubbleState()); } catch { return null; } };
   const [st, setSt] = useState(read);
@@ -74,7 +88,7 @@ function FloatingBubble() {
     <div className="bubblerow">
       <div>
         <strong>Floating bubble</strong>
-        <small>{on ? (st.running ? "On: a round button stays over your apps. Tap it to open Unequal; drag it to the × to turn it off." : "On, starting…")
+        <small>{on ? (st.running ? "On: a round button stays over your apps. Hold it 3 seconds to talk hands-free, tap it to mute, drag it to the × to turn it off." : "On, starting…")
           : st.enabled && !st.permission ? "Allow “Display over other apps” for Unequal, then come back." : "A small round button that stays over other apps and shows what Unequal is doing."}</small>
       </div>
       <button className={`chip ${on ? "" : "primary"}`} onClick={flip}>{on ? "Turn off" : st.enabled && !st.permission ? "Open settings" : "Turn on"}</button>
@@ -98,7 +112,7 @@ export default function You() {
           <div className="actions">
             <button className="chip" onClick={() => native.openAccessibility()}>Phone hands</button>
             <button className="chip" onClick={() => native.openNotificationAccess()}>Notifications</button>
-            <button className="chip" onClick={() => native.syncNow()}>Sync now</button>
+            <SyncNow />
             <button className="chip" onClick={() => native.openSettings()}>Server</button>
           </div>
           <FloatingBubble />

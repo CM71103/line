@@ -212,7 +212,8 @@ class MainActivity : ComponentActivity() {
             val msg = runCatching { ContextSync(this@MainActivity, vm.api, vm.prefs).syncAll().message }
                 .getOrElse { "Sync failed: ${it.message}" }
             vm.toast(msg)
-            js("window.__native.refresh()")
+            js("window.__native && window.__native.syncDone && window.__native.syncDone(${JSONObject.quote(msg)})")
+            js("window.__native && window.__native.refresh && window.__native.refresh()")
         }
     }
 
