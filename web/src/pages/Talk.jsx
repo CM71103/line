@@ -268,9 +268,13 @@ export default function Talk({ visible }) {
 
   return (
     <main style={{ display: visible ? "flex" : "none" }}>
-      <Chats onChange={() => syncTurns().catch(() => {})} />
-      <ModeSwitch onMode={onMode} />
-      <Target />
+      <div className="talkbar">
+        <Chats onChange={() => syncTurns().catch(() => {})} />
+        <div className="talkctl">
+          <Target />
+          <ModeSwitch onMode={onMode} />
+        </div>
+      </div>
       <div className={`convo ${pending ? "blocked" : ""}`}>
         {!shown.length && (
           <div className="welcome">

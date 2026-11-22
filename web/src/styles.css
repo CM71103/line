@@ -154,3 +154,16 @@ main.embedded iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
 .convo.blocked > .modal-scrim { opacity: 1 !important; }
 .convo.blocked > :not(.modal-scrim) { opacity: 1 !important; }
+
+/* Talk toolbar: chats on the left, where-to-act and where-to-talk on the right, all in one row aligned with the chat column */
+.talkbar { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; width: min(680px, 100%); margin: 0 auto 6px; }
+.talkbar .chats { margin: 0; }
+.talkctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.talkctl .target { margin: 0; }
+.talkctl .mode { align-self: auto; }
+.chatnow { display: none; }
+.talkbar .chatlist { top: 42px; }
+@media (max-width: 760px) {
+  .talkbar { flex-direction: column; align-items: stretch; gap: 6px; }
+  .talkctl { justify-content: flex-start; }
+}
