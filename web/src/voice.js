@@ -94,10 +94,10 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
     wasSpeaking = speaking;
     if (speaking && !capture) {                               // barge-in: learn its own leak, cut in when you are clearly louder
       preroll.push(x); if (preroll.length > 14) preroll.shift();
-      const loud = performance.now() - speakStart > 450 && level >= Math.max(MIN_LEVEL + 0.003, echo * 1.6, noise * 4);
-      talkOver = loud ? talkOver + frameMs : 0;
+      const loud = performance.now() - speakStart > 120 && level >= Math.max(MIN_LEVEL + 0.003, echo * 1.35, noise * 2.8);
+      talkOver = loud ? talkOver + frameMs : Math.max(0, talkOver - frameMs);
       if (!loud) echo = Math.max(level, echo * 0.97);
-      if (talkOver >= 180) { talkOver = 0; stopSpeaking(); capture = { frames: [...preroll], speech: 180, silence: 0 }; onHeard(); }
+      if (talkOver >= 115) { talkOver = 0; stopSpeaking(); capture = { frames: [...preroll], speech: 180, silence: 0 }; onHeard(); }
       return;
     }
     const voiced = level >= Math.max(MIN_LEVEL, noise * NOISE_MULT);
@@ -119,8 +119,8 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
       onUtterance(wav(trim ? frames.slice(0, -trim) : frames, c.sampleRate));
     }
   };
-  const stop = async () => {
-    if (capture && capture.speech >= MIN_SPEECH_MS) onUtterance(wav(capture.frames, c.sampleRate));   // spoke then muted: still send it
+  const stop = async (flush = true) => {
+    if (flush && capture && capture.speech >= MIN_SPEECH_MS) onUtterance(wav(capture.frames, c.sampleRate));   // spoke then muted: still send it
     capture = null;
     alive = false;
     proc.onaudioprocess = null;
@@ -173,6 +173,7 @@ export async function speak(text, onLevel, onEnd, lang = "en-IN") {
     let on = true;
     src.onended = () => {
       on = false;
+      if (playing === src) playing = null;
       onLevel(0);
       onEnd();
     };
@@ -186,11 +187,6 @@ export async function speak(text, onLevel, onEnd, lang = "en-IN") {
     })();
     src.start();
   } catch {
-    if ("speechSynthesis" in window) {
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = lang;
-      u.onend = u.onerror = onEnd;
-      speechSynthesis.speak(u);
-    } else onEnd();
+    onEnd(false);
   }
 }
