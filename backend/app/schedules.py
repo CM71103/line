@@ -133,6 +133,21 @@ def cancel(ref: str) -> dict | None:
     return {**row, "status": "cancelled"}
 
 
+def reschedule(ref: str, due_at: float, repeat: str | None = None) -> dict | None:
+    """Move an active reminder or task to a new time (same id, title and instruction)."""
+    row = find(ref)
+    if not row or row["status"] != "active":
+        return None
+    if due_at < db.now() - 60:
+        raise ValueError("That time has already passed.")
+    if repeat is not None and repeat not in REPEATS:
+        raise ValueError("repeat must be daily, weekdays, weekly or empty")
+    changes = {"due_at": due_at, **({"repeat": repeat} if repeat is not None else {})}
+    db.update("schedules", "id", row["id"], changes)
+    bus.publish("schedule.moved", {"id": row["id"], "title": row["title"], "due_at": due_at}, actor="schedules")
+    return {**row, **changes}
+
+
 def due(now: float | None = None) -> list[dict]:
     _ensure()
     return db.query("SELECT * FROM schedules WHERE status = 'active' AND due_at <= ? ORDER BY due_at", [now or db.now()])

@@ -52,7 +52,7 @@ TOOLS: dict[str, tuple[str, str | None]] = {
     "browse_in_background": ("Browsing in the background", "laptop"), "do_on_device": ("Handing work to your {device}", None),
     "run_task": ("Starting a team of agents", "agents"), "task_status": ("Checking on a task", "agents"),
     "my_devices": ("Checking your devices", "unequal"), "answer_approval": ("Recording your answer", "unequal"),
-    "market_today": ("Checking the market on Groww", "groww"), "groww_portfolio": ("Checking your Groww portfolio", "groww"), "groww_price": ("Getting prices from Groww", "groww"),
+    "market_today": ("Checking the market on Groww", "groww"), "reschedule": ("Changing the reminder time", "googlecalendar"), "groww_portfolio": ("Checking your Groww portfolio", "groww"), "groww_price": ("Getting prices from Groww", "groww"),
     "groww_orders": ("Reading your Groww orders", "groww"), "groww_place_order": ("Preparing your Groww order", "groww"),
     "groww_cancel_order": ("Preparing to cancel a Groww order", "groww"),
 }

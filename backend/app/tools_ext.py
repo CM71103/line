@@ -169,6 +169,24 @@ def list_schedules() -> str:
 
 
 @tool
+def reschedule(which: str, when_iso: str = "", in_minutes: float = 0) -> str:
+    """CHANGE THE TIME of an existing reminder or scheduled task ("move my 11 am reminder to 11:15", "make it 6:30 instead").
+    `which` is its id or part of its title (call list_schedules first if unsure). Time as in add_reminder (in_minutes, or
+    when_iso with +05:30). To remove one, use cancel_schedule. A calendar event (Google Calendar) cannot be changed here."""
+    from . import schedules
+    due = _when(when_iso, in_minutes)
+    if due is None:
+        return _j({"error": "I need the new time."})
+    try:
+        row = schedules.reschedule(which, due)
+    except ValueError as e:
+        return _j({"error": str(e)})
+    if not row:
+        return _j({"error": "I couldn't find exactly one active reminder like that."})
+    return _j({"status": "moved", "id": row["id"], "title": row["title"], "at": schedules.describe(row)["when"]})
+
+
+@tool
 def cancel_schedule(which: str) -> str:
     """Cancel a reminder or scheduled task, by its id or part of its title ("cancel the 6 pm reminder")."""
     from . import schedules

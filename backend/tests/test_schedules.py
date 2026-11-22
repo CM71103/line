@@ -159,3 +159,14 @@ def test_update_memory_tool_saves_new_turns_and_reports_honestly():
     finally:
         mp.undo()
     assert out["updated"] is True and out["new_memories"] == 1 and out["facts"] == 1
+
+
+def test_reschedule_moves_time_and_keeps_the_item():
+    row = schedules.add("Standup", db.now() + 3600)
+    out = json.loads(tools_ext.reschedule("standup", in_minutes=75))
+    assert out["status"] == "moved" and out["id"] == row["id"]
+    moved = schedules.find(row["id"])
+    assert abs(moved["due_at"] - (db.now() + 75 * 60)) < 5 and moved["title"] == "Standup" and moved["status"] == "active"
+    assert "error" in json.loads(tools_ext.reschedule("nothing like this", in_minutes=5))
+    schedules.cancel(row["id"])
+    assert "error" in json.loads(tools_ext.reschedule("standup", in_minutes=5))      # a cancelled one stays cancelled
