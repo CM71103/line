@@ -16,7 +16,7 @@ export default function Today() {
   const next = events.find((e) => e.start > Date.now() / 1000 - 1800);
   const reminders = (sched.data || []).filter((r) => dayKey(new Date(r.when).getTime() / 1000) === today);
   const items = pending.data?.pending || [];
-  const due = (att.data?.due || []).filter((m) => m.source !== "calendar" && (m.overdue || m.due_in_days < 1));   // events live in the agenda above
+  const due = (att.data?.due || []).filter((m) => m.source !== "calendar" && dayKey(m.due_at) === today);          // only what falls on today: no overdue pile   // events live in the agenda above
   const proposals = att.data?.proposals || [];
   const blocked = att.data?.quarantined || [];
 
@@ -77,7 +77,7 @@ export default function Today() {
         ))}
         {due.map((m) => (
           <div className="row" key={m.id}>
-            <span className={`when ${m.overdue ? "late" : ""}`}>{m.overdue ? "Overdue" : "Today"}</span>
+            <span className={`when ${m.overdue ? "late" : ""}`}>{"Today"}</span>
             <div><strong>{m.content}</strong><small>{m.source}</small></div>
           </div>
         ))}
