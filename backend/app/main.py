@@ -781,9 +781,6 @@ def session_turn(body: TurnIn):
     return sessions.add_turn(body.role, body.text, body.device, body.meta)
 
 
-# ---- AG-UI: the open agent-UI protocol (CopilotKit reads this) -------------------------------------------------
-
-
 class ScheduleIn(BaseModel):
     title: str = ""
     instruction: str = ""            # empty = a reminder; otherwise Unequal does this at the time
@@ -1106,7 +1103,7 @@ def download_apk():
     return FileResponse(apk, media_type="application/vnd.android.package-archive", filename="unequal.apk")
 
 
-# The React + CopilotKit version of the Talk screen (built from /web). Served only when it has been built.
+# The web app (built from /web). Served only when it has been built.
 _WEB_DIST = REPO_DIR / "web" / "dist"
 if _WEB_DIST.is_dir():
     from fastapi.staticfiles import StaticFiles
