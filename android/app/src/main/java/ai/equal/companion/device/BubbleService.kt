@@ -112,7 +112,7 @@ class BubbleService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val n: Notification = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(ai.equal.companion.R.drawable.ic_fg)
             .setContentTitle("Unequal bubble is on")
             .setContentText("Tap to open Unequal. Turn it off in You > This phone.")
             .setContentIntent(open).setOngoing(true).setPriority(NotificationCompat.PRIORITY_MIN).build()
