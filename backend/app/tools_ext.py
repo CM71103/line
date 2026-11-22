@@ -182,6 +182,36 @@ def _groww_guard() -> str | None:
 
 
 @tool(readonly=True)
+async def market_today(topic: str = "") -> str:
+    """How the Indian stock market is doing TODAY (Sensex, Nifty, what moved and why), looked up on Groww. Use this for
+    'how is the stock market today', 'is the market up or down', 'how is Nifty', 'what's happening in the markets'. It
+    tries Groww's own index prices first, then reads Groww's market pages. Say the figures and name Groww as the source;
+    if it is the web fallback, say there were no live index prices."""
+    out: dict = {"source": "groww"}
+    if groww.configured():
+        try:
+            raw = await groww.call("get_ltp", exchange_trading_symbols=("NSE_NIFTY", "BSE_SENSEX"), segment="CASH")
+            idx = {k: v for k, v in (raw or {}).items() if isinstance(v, (int, float))}
+            if idx:
+                out["indices"] = idx
+        except Exception:
+            pass
+    try:
+        found = await webintel.search(f"{topic} Sensex Nifty stock market today India".strip(), topic="finance", period="day",
+                                      max_results=5, domains=["groww.in"])
+        if not found.get("results"):
+            found = await webintel.search(f"{topic} Sensex Nifty stock market today India Groww".strip(), topic="news", period="day", max_results=5)
+        out["summary"] = found.get("answer")
+        out["pages"] = found.get("results", [])[:5]
+    except Exception as e:
+        out["note"] = f"Couldn't read the market pages ({type(e).__name__})."
+    webintel.announce("market_today", ["groww.in"])
+    if not out.get("indices"):
+        out["note"] = out.get("note") or "Groww gave no live index prices on this plan, so this is from Groww's market pages."
+    return _j(out)
+
+
+@tool(readonly=True)
 async def groww_portfolio() -> str:
     """The user's Groww holdings with current price and profit or loss, totals, and available cash. For 'how is my
     portfolio', 'what stocks do I hold', 'how much cash do I have'. Read-only."""
