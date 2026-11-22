@@ -27,7 +27,10 @@ async def request(*, task_id: str, agent_id: str | None, kind: str, action_type:
     db.insert("approvals", row)
     fut: asyncio.Future = asyncio.get_running_loop().create_future()
     _waiters[row["id"]] = fut
-    bus.publish("approval.requested", row, task_id=task_id, agent_id=agent_id)
+    from . import brands                                    # the card shows whose approval it is: a logo and a color
+    brand = brands.approval_brand(action_type, title)
+    look = brands.style(brand) if brand else {"color": None, "logo": None}
+    bus.publish("approval.requested", {**row, "brand": brand, **look}, task_id=task_id, agent_id=agent_id)
     try:
         decision = await asyncio.wait_for(fut, timeout or settings.approval_timeout_s)
     except asyncio.TimeoutError:

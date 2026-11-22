@@ -27,6 +27,7 @@ def isolated_phone_database(tmp_path, monkeypatch):
 
 
 SCREENS = {
+    "self": {"package": "ai.equal.companion", "nodes": [{"i": 0, "cls": "Button", "text": "Approve", "clickable": True}]},
     "home": {"package": "com.android.launcher", "nodes": [{"i": 0, "cls": "TextView", "text": "YouTube", "clickable": True}]},
     "results": {"package": "com.google.android.youtube", "nodes": [
         {"i": 0, "cls": "EditText", "text": "arijit singh songs", "editable": True},
@@ -53,6 +54,8 @@ class FakePhone:
             self.log.append(d["op"])
             if d["op"] == "snapshot":
                 data = SCREENS[self.screen]
+            elif d["op"] == "home":
+                self.screen = "home" if not getattr(self, "stuck", False) else self.screen; data = {}
             elif d["op"] == "search_in_app":
                 self.screen = "results"; data = {}
             elif d["op"] == "tap" and self.screen == "results" and d["args"]["index"] == 1:
@@ -146,3 +149,37 @@ def test_offline_phone_fails_cleanly():
         raise AssertionError("should fail")
     except WorkerError as e:
         assert "isn't connected" in str(e)
+
+
+def test_phone_agent_never_taps_inside_unequal_but_leaves_it_and_carries_on():
+    async def go():
+        fp = FakePhone(); fp.screen = "self"                     # every phone task starts on the Unequal app itself
+        server = asyncio.create_task(fp.serve())
+        await asyncio.sleep(0)
+        phone.hello({"model": "Pixel sim", "hands": True})
+        llm_pkg.llm.providers = [ScriptLLM([
+            {"thought": "Tap on screen", "action": "tap", "index": 0},                      # would be inside Unequal
+            {"thought": "Now on the home screen: done for this test", "action": "done", "text": "Left Unequal, carried on"},
+        ])]
+        out = await phone_agent.run(make_ctx("call dad"))
+        server.cancel()
+        assert "home" in fp.log and "tap" not in fp.log                                     # it left; it never tapped inside
+        assert out["summary"] == "Left Unequal, carried on"
+    run(go())
+
+
+def test_phone_agent_fails_honestly_if_it_cannot_leave_unequal():
+    async def go():
+        fp = FakePhone(); fp.screen = "self"; fp.stuck = True     # home does nothing: still inside Unequal
+        server = asyncio.create_task(fp.serve())
+        await asyncio.sleep(0)
+        phone.hello({"model": "Pixel sim", "hands": True})
+        llm_pkg.llm.providers = [ScriptLLM([
+            {"thought": "Tap", "action": "tap", "index": 0},
+            {"thought": "Tap again", "action": "tap", "index": 0},
+        ])]
+        with pytest.raises(WorkerError) as e:
+            await phone_agent.run(make_ctx("call dad"))
+        server.cancel()
+        assert "Nothing was done" in str(e.value) and "tap" not in fp.log
+    run(go())

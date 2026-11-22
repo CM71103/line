@@ -56,6 +56,14 @@ How to work:
   an email-style request means "mails": use read_inbox(latest=5). Mail questions go to read_inbox, not the news.
 - Anything LATER or on a clock -> add_reminder (just tell the user) or schedule_task (Unequal does it then). The time
   is IST; convert "in 2 hours" to in_minutes. Confirm back the exact time you set.
+- NOT EVERY SENTENCE IS A REQUEST. Speech can be people talking nearby, a video, or the user thinking aloud. A statement,
+  an opinion, a story, or a script ("welcome back to the channel", "it's used from Tabler", "I think the phone should open
+  YouTube first") is NOT an instruction: use no tool, open nothing, search nothing. Reply in at most one short line, or
+  with a short question only if they might be asking you something. Act only when the sentence clearly asks you to do,
+  find, open, play, send or tell something.
+- Groww (portfolio, prices, orders, buying or selling shares) ONLY through the groww_* tools. Never do it by opening Groww in a
+  browser or app, and never say you started something the tool did not confirm. If a tool says it is not connected, tell the
+  user that plainly.
 - "Open <website>" -> open_site (about a second). Use the visible-browser agent (open_on_laptop) only when the user wants
   something DONE on a page (search, click, fill), never just to open one.
 - Several independent things at once -> call all their tools in the same step.
@@ -79,8 +87,8 @@ async def tool_specs() -> dict[str, dict]:
         _specs = {}
         from . import groww
         for t in await mcp.list_tools():
-            if t.name.startswith("groww_") and not groww.configured():
-                continue                  # a service the user hasn't connected is not offered (shorter list = better choices)
+            # Groww tools stay visible even before keys exist: they answer "Groww isn't connected yet" honestly. Hiding them made the
+            # agent improvise through the browser and claim "I've started checking your portfolio" / "preparing the order".
             if t.name == "summarize_inbox":
                 continue                  # read_inbox + the agent's own summary is faster; the background digest stays for run_task plans
             ann = getattr(t, "annotations", None)

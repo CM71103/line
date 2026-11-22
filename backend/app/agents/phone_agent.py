@@ -41,6 +41,7 @@ KNOWN_APPS = {
     "spotify": "com.spotify.music", "phonepe": "com.phonepe.app", "gpay": "com.google.android.apps.nbu.paisa.user",
     "swiggy": "in.swiggy.android", "zomato": "com.application.zomato", "instagram": "com.instagram.android",
     "calendar": "com.google.android.calendar", "settings": "com.android.settings", "camera": "com.android.camera",
+    "phone": "com.samsung.android.dialer", "dialer": "com.samsung.android.dialer", "contacts": "com.samsung.android.app.contacts",
 }
 
 
@@ -78,6 +79,7 @@ def _render(snap: dict) -> str:
 async def run(ctx: WorkerContext) -> dict:
     goal = ctx.instruction
     notes: list[str] = []
+    left_self = False
     st = phone.status()
     if not st["online"]:
         raise WorkerError("Your phone isn't connected. Open Unequal on the phone and turn on Phone hands "
@@ -106,9 +108,19 @@ async def run(ctx: WorkerContext) -> dict:
             notes.append(act.text or "")
             continue
         if act.action in ("tap", "type") and snap.get("package") == SELF_PACKAGE:
-            notes.append("I don't operate Unequal itself, so I stopped here.")
+            # Every phone task starts on whatever is on screen, and that is Unequal itself. Never tap inside it (it could approve
+            # its own approvals): leave it first, once, and carry on from wherever that lands.
             ctx.tool("phone.guard", SELF_PACKAGE, "blocked: never tap inside Unequal", status="blocked")
-            break
+            if left_self:
+                raise WorkerError("I stayed inside the Unequal app and can't tap in it, so I couldn't do that. "
+                                  "Nothing was done on your phone.")
+            left_self = True
+            try:
+                await phone.command("home", {}, task_id=ctx.task_id, agent_id=ctx.agent_id)
+            except Exception as e:
+                raise WorkerError(f"I couldn't leave the Unequal app on your phone: {e}")
+            notes.append("Left the Unequal app first.")
+            continue
         args: dict = {}
         if act.action in ("open_app", "search_in_app"):
             app = (act.app or "").strip()
@@ -143,5 +155,7 @@ async def run(ctx: WorkerContext) -> dict:
             notes.append(f"{act.action} failed: {str(e)[:120]}")
             ctx.tool(f"phone.{act.action}", str(args)[:200], str(e)[:200], status="error")
     if final is None:
-        final = "; ".join(notes) or "Stopped after the step limit."
+        if not notes:                                   # ran out of steps with nothing to show: that is a failure, not "done"
+            raise WorkerError("I ran out of steps before finishing that on your phone, so it was not done.")
+        final = "; ".join(notes)
     return {"summary": final, "notes": notes}

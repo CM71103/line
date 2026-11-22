@@ -70,7 +70,7 @@ BRAND_COLOR = {
     "airbnb": "#FF5A5F", "bbc": "#000000",
 }
 LOGO_EXT = {"groww": "ico"}
-APPROVAL_BRAND = (("trade.groww", "groww"), ("message.whatsapp", "whatsapp"), ("message.email", "gmail"))
+APPROVAL_BRAND = (("trade.groww", "groww"), ("message.whatsapp", "whatsapp"), ("message.email", "gmail"), ("browser.", "googlechrome"))
 
 
 def style(brand: str) -> dict:
@@ -98,6 +98,8 @@ def style(brand: str) -> dict:
 
 def approval_brand(action_type: str, title: str = "") -> str | None:
     action = (action_type or "").lower()
+    if "groww" in (title or "").lower():                     # the site named in the title wins over the generic "browser" mark
+        return "groww"
     for prefix, brand in APPROVAL_BRAND:
         if action.startswith(prefix):
             return brand

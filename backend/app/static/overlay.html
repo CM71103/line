@@ -28,6 +28,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #askText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #askInput { border: 0; outline: 0; background: transparent; font: inherit; flex: 1; min-width: 0; }
 #ask button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid #e0e0e4; background: #fff; font-size: 13px; flex: none; }
+#ask .askmark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 #ask button.yes { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
 #message { border: 0; outline: 0; background: transparent; color: inherit; font: inherit; flex: 1; min-width: 0; }
 #answer { box-sizing: border-box; position: relative; margin-top: 8px; padding: 10px 34px 10px 14px; border: 1px solid #dedee4; border-radius: 12px; background: #fff; max-height: 220px; overflow: auto; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -332,6 +333,12 @@ function showAsk(a) {
   if (options.length) { options.forEach((o, i) => btn(clip(o.label, 22), i ? "" : "yes", () => decideAsk(true, o.id))); btn("Later", "", () => decideAsk(false)); }
   else if (free) { btn("Send", "yes", () => decideAsk(true, null, label.value.trim())); btn("Skip", "", () => decideAsk(false)); }
   else { btn("Decline", "", () => decideAsk(false)); btn("Approve", "yes", () => decideAsk(true)); }
+  if (a.logo) {                                             // whose approval it is: the service's logo and its light
+    const mark = document.createElement("span"); mark.className = "askmark";
+    const light = document.createElement("i"); light.className = "light running"; light.style.setProperty("--brand", a.color || "#111");
+    const img = new Image(); img.className = "logo"; img.alt = ""; img.src = logoSrc(a.logo);
+    mark.append(light, img); box.prepend(mark);
+  }
   box.hidden = false;
   sizeBar();
   status(options.length ? clip(a.title, 40) : "Needs your OK", "needs");
