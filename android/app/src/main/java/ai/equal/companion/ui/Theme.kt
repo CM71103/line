@@ -23,7 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,30 +36,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object C {
-    val Bg = Color(0xFF0E1116)
-    val Surface = Color(0xFF171B22)
-    val Surface2 = Color(0xFF1F2530)
-    val Line = Color(0xFF2A313D)
-    val Ink = Color(0xFFE8EBF0)
-    val Muted = Color(0xFF8B94A5)
-    val Blue = Color(0xFF4C7DFF)
-    val Green = Color(0xFF2FBF71)
-    val Amber = Color(0xFFF2A93B)
-    val Red = Color(0xFFEF5350)
-    val Violet = Color(0xFF9B7BFF)
+    // Same palette as the web app: white, black ink, soft grey lines (see web/src/styles.css)
+    val Bg = Color(0xFFFFFFFF)
+    val Surface = Color(0xFFFFFFFF)
+    val Surface2 = Color(0xFFF4F4F5)
+    val Line = Color(0xFFECECEE)
+    val Ink = Color(0xFF0A0A0A)
+    val Muted = Color(0xFF6B6B6F)
+    val Blue = Color(0xFF0A0A0A)         // the accent is black, as in the web app
+    val Green = Color(0xFF1E8E5A)
+    val Amber = Color(0xFFB7791F)
+    val Red = Color(0xFFD32F2F)
+    val Violet = Color(0xFF6B6B6F)
 }
 
 @Composable
 fun UnequalTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
+        colorScheme = lightColorScheme(
             primary = C.Blue, onPrimary = Color.White, background = C.Bg, onBackground = C.Ink,
             surface = C.Surface, onSurface = C.Ink, surfaceVariant = C.Surface2, onSurfaceVariant = C.Muted,
             outline = C.Line, error = C.Red,
         ),
         typography = Typography(
-            headlineSmall = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.SemiBold),
-            titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+            headlineSmall = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontSize = 26.sp, fontWeight = FontWeight.Medium),
+            titleMedium = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontSize = 18.sp, fontWeight = FontWeight.Medium),
             bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
             bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
             labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),

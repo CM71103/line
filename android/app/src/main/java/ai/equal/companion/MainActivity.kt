@@ -64,7 +64,7 @@ import java.net.URLEncoder
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
     private var web: WebView? = null
-    private var showSettings by mutableStateOf(false)
+    private var showSettings by mutableStateOf(false)   // also opened by: adb shell am start --ez settings true
     private var recorder: Recorder? = null
     private var levelJob: Job? = null
     private var pendingTaskId: String? = null
@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
+        showSettings = intent?.getBooleanExtra("settings", false) == true
         setContent {
             UnequalTheme {
                 val s by vm.ui.collectAsState()
