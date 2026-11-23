@@ -134,6 +134,7 @@ export default function Talk({ visible }) {
     stopSpeaking();                              // a new request cuts off the old answer
     const id = ++reqId.current;                  // a new request is always accepted; the screen follows the newest one
     stick.current = true;                        // sending always jumps to the bottom
+    setShown((list) => [...list, { id: "pending-" + id, role: "user", content: v }]);   // show what you sent at once; the real turn replaces it on the next sync
     busy.current = true;
     setWorking(true);
     activityBegin();                  // live steps + approvals for this request, polled while the request runs
