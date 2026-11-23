@@ -939,7 +939,7 @@ def session_list(limit: int = 20):
 
 
 class TargetIn(BaseModel):
-    target: str = ""          # desktop | phone | "" (follow the device you ask from)
+    target: str = ""          # desktop | phone | hybrid (each part goes where the user says) | "" (follow the device you ask from)
 
 
 @app.get(f"{API}/target", dependencies=[Depends(auth)])
@@ -951,8 +951,8 @@ def target_get():
 @app.put(f"{API}/target", dependencies=[Depends(auth)])
 def target_set(body: TargetIn):
     from . import devices
-    if body.target not in ("desktop", "phone", ""):
-        raise HTTPException(422, "target must be desktop, phone or empty")
+    if body.target not in ("desktop", "phone", "hybrid", ""):
+        raise HTTPException(422, "target must be desktop, phone, hybrid or empty")
     return {"target": devices.set_target(body.target), "online": {d: devices.is_online(d) for d in ("desktop", "phone")}}
 
 

@@ -148,3 +148,26 @@ def test_open_site_opens_the_home_page_even_when_the_site_refuses_bots(monkeypat
     monkeypatch.setattr("app.line.open_url", lambda u: opened.append(u) or True)
     out = json.loads(_run(tools_ext.open_site("bloomberg", device="desktop")))
     assert opened == ["https://www.bloomberg.com/"] and out["status"] == "opened"
+
+
+def test_hybrid_is_a_valid_act_on_choice_and_lets_both_devices_run(monkeypatch):
+    from app import devices
+    assert devices.set_target("hybrid") == "hybrid" and devices.target() == "hybrid"
+    assert devices.set_target("") == ""
+    assert devices.where("phone") == "phone" and devices.where("laptop") == "desktop"      # a named device always wins
+
+
+def test_searching_a_non_native_app_opens_it_and_hands_the_search_to_the_phone_agent(monkeypatch):
+    from app import mcp_tools, phone
+    calls, plans = [], []
+
+    async def fake_command(op, args=None, **kw):
+        calls.append(op)
+        return {}
+    monkeypatch.setattr(phone, "command", fake_command)
+    monkeypatch.setattr(mcp_tools.supervisor, "submit", lambda goal, **kw: plans.append((goal, kw["plan"].steps[0].agent)) or {"id": "t"})
+    out = _run(mcp_tools.open_on_phone("zomato", search="pizza"))
+    assert calls == ["open_app"] and plans and plans[0][1] == "phone" and "pizza" in plans[0][0] and "searching" in out
+    calls.clear(); plans.clear()
+    out = _run(mcp_tools.open_on_phone("youtube", search="relaxing music"))       # a real deep link: unchanged
+    assert calls == ["search_in_app"] and not plans

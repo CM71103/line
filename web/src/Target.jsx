@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api, DEVICE } from "./api.js";
 
 // Where actions happen, for every surface: "Act on PC | Phone". Ask from the phone with PC chosen and it opens on the PC,
-// and the other way round. Until the user picks, requests follow the device they ask from.
+// and the other way round. "Both" is hybrid: each part of a request goes to the device the user names ("PC lo ..., phone lo ...").
+// Until the user picks, requests follow the device they ask from.
 export default function Target() {
   const [state, setState] = useState({ target: "", online: {} });
   const [busy, setBusy] = useState(false);
@@ -21,7 +22,7 @@ export default function Target() {
   };
   const Option = ({ id, label }) => (
     <button type="button" role="radio" aria-checked={effective === id} className={effective === id ? "on" : ""} onClick={() => pick(id)} disabled={busy}>
-      <i className={`dot ${state.online?.[id] ? "up" : ""}`} aria-hidden /> {label}
+      <i className={`dot ${(id === "hybrid" ? state.online?.desktop && state.online?.phone : state.online?.[id]) ? "up" : ""}`} aria-hidden /> {label}
     </button>
   );
   return (
@@ -29,6 +30,7 @@ export default function Target() {
       <span className="target-label">Act on</span>
       <Option id="desktop" label="PC" />
       <Option id="phone" label="Phone" />
+      <Option id="hybrid" label="Both" />
     </div>
   );
 }

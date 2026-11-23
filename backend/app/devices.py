@@ -44,14 +44,15 @@ PC_TOOLS = frozenset({"open_on_laptop", "send_link_to_laptop"})
 
 
 def target() -> str:
-    """Where the user chose actions to happen, for EVERY surface: "desktop", "phone", or "" (follow the device you ask from)."""
+    """Where the user chose actions to happen, for EVERY surface: "desktop", "phone", "hybrid" (each part of a request goes to the
+    device the user names in it: "on my PC play ..., on my phone open ..."), or "" (follow the device you ask from)."""
     row = db.get("app_settings", "key", "act_on")
     value = (row or {}).get("value", "")
-    return value if value in ("desktop", "phone") else ""
+    return value if value in ("desktop", "phone", "hybrid") else ""
 
 
 def set_target(value: str) -> str:
-    value = value if value in ("desktop", "phone") else ""
+    value = value if value in ("desktop", "phone", "hybrid") else ""
     db.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", ["act_on", value])
     return value
 

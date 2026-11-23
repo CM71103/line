@@ -260,7 +260,7 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
     send = chat or (lambda m, t: _chat(p, m, t, spoken=spoken))
     specs = await tool_specs()
     chosen = devices.target()
-    allow_phone = chosen == "phone" or (not chosen and devices.phone_requested(text))
+    allow_phone = chosen in ("phone", "hybrid") or (not chosen and devices.phone_requested(text))
     if device == "desktop" and not allow_phone:
         specs = {name: spec for name, spec in specs.items() if name not in devices.PHONE_TOOLS}
     if chosen == "phone":                              # the user chose the phone: nothing may open on the PC
@@ -277,6 +277,12 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
     messages: list[dict] = [{"role": "system", "content": system},
                             *_history(session_id, limit=6 if spoken else 8), {"role": "user", "content": numbers.normalize(text)}]
     messages[0]["content"] += "\n" + lang.prompt(text)      # language lock: the current message's language, named outright
+    if chosen == "hybrid":
+        messages[0]["content"] += ("\nHYBRID MODE: the user uses the PC and the phone together. Do each part of their request on the device THEY NAME in that "
+                                   "part, in any language (PC, laptop, computer, 'PC lo', 'PC par' mean the PC: device=\"desktop\"; phone, mobile, 'phone lo', "
+                                   "'mobile mein' mean the phone: device=\"phone\"). Pass device explicitly to every tool that takes one, and run the parts in "
+                                   "parallel. An app that only exists on a phone (Zomato, Swiggy, PhonePe, GPay, WhatsApp, Instagram, Ola, Uber...) goes to the phone without asking, "
+                                   "and a website or desktop task with no device named goes to the PC. Only when it could really be either, ask with ask_user (options: PC, phone).")
     if device == "desktop":
         messages[0]["content"] += "\nThe current device is the user's PC."
     used: list[dict] = []

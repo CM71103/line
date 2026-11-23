@@ -284,7 +284,18 @@ async def open_on_phone(app: str, search: str = "", play: bool = False) -> str:
     """Open an app on the user's PHONE. `search` opens it straight to results (YouTube, Maps, Play Store, Spotify...).
     play=true ALSO starts playing the best match (music/video): use it whenever the user says play. Opening and
     searching are instant; playing continues in the background."""
+    native = app.lower().strip() in {"youtube", "yt", "play store", "google play", "maps", "google maps", "spotify"}   # apps with a real search deep link
     try:
+        if search and not native:
+            # Most apps (Zomato, Swiggy, Amazon...) have no search deep link: open the app, then let the phone agent type the search
+            # on screen. Without this the app just opened and nothing was searched.
+            await phone.command("open_app", {"app": app, "package": None})
+            goal = (f"{app} is open on the phone. Use the app's own search: tap its search field or search icon, type “{search}”, submit it, "
+                    f"and stop on the results. Do not order, pay or send anything.")
+            plan = Plan(language="en-IN", intent_english=goal, steps=[PlanStep(id="s1", agent="phone", title=f"Search {app} for {search}", instruction=goal)])
+            supervisor.submit(goal, source="media", plan=plan, target_device="phone", session_id=sessions.current_id(),
+                              origin_device=devices.active() or None, record_reply=False)
+            return f"Opened {app} on the phone and I'm searching for “{search}” in it."
         if search:
             await phone.command("search_in_app", {"app": app, "package": None, "query": search})
             msg = f"Opened {app} on the phone and searched for “{search}”."

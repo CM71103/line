@@ -57,10 +57,10 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
     device = device or "desktop"
     _t0 = __import__("time").perf_counter()
     log.info("request in : surface=%s source=%s device=%s lang=%s | %r", "", source, device, language, text[:40])
-    chosen = devices.target()                      # the "act on PC | Phone" toggle: actions go there, wherever you asked from
-    if chosen:
+    chosen = devices.target()                      # the "act on PC | Phone | Both" toggle: actions go there, wherever you asked from
+    if chosen and chosen != "hybrid":
         device = chosen
-    allow = chosen == "phone" or (not chosen and devices.phone_requested(intent.to_latin(text)))
+    allow = chosen in ("phone", "hybrid") or (not chosen and devices.phone_requested(intent.to_latin(text)))   # Both: each part names its device
     try:
         with devices.request_device(device, allow_phone=allow):
             out = await _handle(text, device=device, source=source, language=language, session_id=session_id,

@@ -151,12 +151,12 @@ const targetBtn = $("#target");
 let targetNow = "";
 function showTarget(state) {
   targetNow = state.target || "desktop";
-  $("#targetName").textContent = targetNow === "phone" ? "Phone" : "PC";
-  targetBtn.dataset.up = String(Boolean(state.online?.[targetNow]));
+  $("#targetName").textContent = targetNow === "phone" ? "Phone" : targetNow === "hybrid" ? "Both" : "PC";
+  targetBtn.dataset.up = String(targetNow === "hybrid" ? Boolean(state.online?.desktop && state.online?.phone) : Boolean(state.online?.[targetNow]));
 }
 async function loadTarget() { try { showTarget(await (await api("/api/v1/target")).json()); } catch { /* offline */ } }
 targetBtn.addEventListener("click", async () => {
-  const next = targetNow === "phone" ? "desktop" : "phone";
+  const next = targetNow === "desktop" ? "phone" : targetNow === "phone" ? "hybrid" : "desktop";   // PC -> Phone -> Both -> PC
   try { showTarget(await (await api("/api/v1/target", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ target: next }) })).json()); }
   catch { /* keep the old choice */ }
 });
