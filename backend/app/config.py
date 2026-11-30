@@ -89,7 +89,7 @@ class Settings:
     browser_max_steps = _int("BROWSER_MAX_STEPS", 12)
 
     # ---- Concurrency / lifecycle (PRD 3.5) --------------------------------
-    voice_languages = [x.strip() for x in _env("VOICE_LANGUAGES", "te-IN,hi-IN,en-IN").split(",") if x.strip()]
+    voice_languages = [x.strip() for x in _env("VOICE_LANGUAGES", "te-IN,en-IN").split(",") if x.strip()]
     groww_api_key = _env("GROWW_API_KEY")               # Groww (broker): the user adds these to .env themselves
     groww_api_secret = _env("GROWW_API_SECRET")
     groww_totp_token = _env("GROWW_TOTP_TOKEN")         # optional no-expiry flow

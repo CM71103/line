@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from . import approvals, db, devices, memory
+from . import approvals, db, devices, lang, memory, voice
 from .agents import REGISTRY
 from .agents.base import WorkerContext, WorkerError
 from .config import settings
@@ -28,6 +28,11 @@ from .llm import LLMUnavailable, llm
 log = logging.getLogger("equal.supervisor")
 
 Role = Literal["memory", "research", "browser", "webjob", "phone", "document", "email", "comms", "reminder"]
+def _reply_language(code: str | None) -> str:
+    """Telugu or English only. While filming (DEMO_SHORTCUTS=1) a reply in any other Indian language becomes Telugu."""
+    return lang.clamp(code)
+
+
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "SKIPPED"}
 
 
@@ -60,7 +65,7 @@ class Synthesis(BaseModel):
 
 
 PLANNER_SYSTEM = """You are the Supervisor of Equal Companion, a voice-first personal AI agent for Indian users. Users
-speak Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi or English, often code-mixed (e.g. Tenglish/Hinglish).
+speak Telugu and English, often mixed in one sentence (Tenglish). Use only te-IN or en-IN as the language.
 
 Turn the user's request into an execution plan for specialised worker agents:
 {roles}
@@ -201,11 +206,13 @@ class Supervisor:
                 and (task["target_device"] == "phone" or any(s.agent == "phone" for s in plan.steps))):
             plan = Plan(language=plan.language, intent_english=plan.intent_english, steps=[],
                         direct_answer=devices.PC_ONLY_MESSAGE)
+        plan.language = _reply_language(plan.language)                   # Telugu or English only
         self._set_task(task, plan=plan.model_dump(), language=plan.language)
         bus.publish("plan.created", plan.model_dump(), task_id=task["id"])
 
         if not plan.steps:
             answer = plan.direct_answer or "I'm not sure what to do with that — could you rephrase?"
+            answer = await voice.only_allowed(answer, plan.language) or "Done."
             self._set_task(task, status="COMPLETED", result={"spoken": answer, "details_markdown": answer,
                                                              "follow_ups": [], "agents": [], "artifacts": []})
             if record_reply:
@@ -389,7 +396,10 @@ class Supervisor:
                 ent = cands[0]["id"] if len(cands) == 1 else None
             m = memory.propose_memory(p.content, source=f"task:{task['id']}", entity_id=ent)
             bus.publish("memory.proposed", m, task_id=task["id"], actor="memory")
-        return {"spoken": syn.spoken, "details_markdown": syn.details_markdown, "follow_ups": syn.follow_ups,
+        spoken = await voice.only_allowed(syn.spoken, plan.language)
+        if not spoken:                                                   # never speak a language outside Telugu and English
+            spoken = re.sub(r"[*_`#>-]+", "", syn.details_markdown).strip()[:400] or "Done."
+        return {"spoken": spoken, "details_markdown": syn.details_markdown, "follow_ups": syn.follow_ups,
                 "agents": agents, "artifacts": [{k: a[k] for k in ("id", "kind", "name", "url")} for a in artifacts],
                 "provider": llm.last_provider}
 

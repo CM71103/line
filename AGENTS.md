@@ -100,6 +100,30 @@ cd ..\web && npm install && npm run build
 Optional demo data: `SEED_DEMO=1 python -m app.seed` (adds invented people and bills; it refuses to touch a real database otherwise).
 Optional browser agent: `playwright install chromium` (only the visible-browser tool needs it).
 
+### How to run it: the clear breakdown
+Do these in order. Each step says what you should see.
+
+| Step | Do this | You should see |
+|---|---|---|
+| 1. Get the code | `git clone <repo>` and `cd` into it | folders `backend/`, `web/`, `android/`, `desktop/`, `deploy/` |
+| 2. Python environment | `cd backend`, create a venv with Python 3.11, `pip install -r requirements.txt` | no errors (about 800 MB) |
+| 3. Settings | copy `.env.example` to `.env`. Put `OPENAI_API_KEY` in it (and `OPENAI_SMART_MODEL` / `OPENAI_FAST_MODEL`). Every other key is optional | with no key the app still starts, in mock mode |
+| 4. Start the backend | `python -m app.main` (Windows: `.venv\Scripts\python -m app.main`) | the log says it is listening on port 8080 |
+| 5. Check it | open `http://localhost:8080/health` | `{"ok":true,...}` |
+| 6. Build the web app (once) | in a second terminal: `cd web`, `npm install`, `npm run build` | a `web/dist` folder; no backend restart needed |
+| 7. Open the app | `http://localhost:8080/app2/` | the Welcome sheet, then Talk, Today, You, Activity |
+| 8. Add the phone | on the home page `http://localhost:8080/` scan the QR with the phone (same Wi-Fi, VPN off), tap "Open Unequal" | **You > Devices with access** lists the phone |
+| 9. Pick where it acts | the **Act on** switch at the top of Talk: PC, Phone or Both | the dot is green for each device that is online |
+| 10. PC bar (optional) | Windows: run `start_unequal.bat`. Any OS: open `http://localhost:8080/overlay?device=desktop` | a narrow bar; type or talk to it |
+| 11. Android app (optional) | `cd android`, `gradlew assembleDebug`, install the APK, set the server address, or open `unequal://pair?server=http://<pc-ip>:8080` | the app opens with the same memory |
+| 12. Tests (optional) | `cd backend`, `python -m pytest -q tests` | all tests pass with every key blank |
+
+Common problems:
+- **Phone shows offline:** the phone and PC must be on the same Wi-Fi, with no VPN, and the app must be open. Re-scan the QR if the PC's address changed.
+- **Port 8080 busy:** set `PORT` in `.env`, or stop the other copy.
+- **Changes not showing:** backend code needs a restart; web code needs `npm run build`.
+- **Never** commit `.env`; it is gitignored.
+
 ### URLs and ports
 | URL | What |
 |---|---|

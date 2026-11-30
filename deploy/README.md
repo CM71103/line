@@ -58,7 +58,7 @@ For the initial private deployment, forward the app port to your workstation.
 ssh -N -i "$env:USERPROFILE\.ssh\unequal-ec2" -L 18080:127.0.0.1:8080 ec2-user@VM_IP
 ```
 
-Open `http://127.0.0.1:18080/app?token=APP_TOKEN` with the token from the VM environment file. Run the existing desktop companion with `UNEQUAL_URL=http://127.0.0.1:18080` and the same `APP_TOKEN` in its environment. The **The Line** switch is at the top left of Talk. It controls the connected Windows bar while keeping the same session on the server.
+Open `http://127.0.0.1:18080/app2/?token=APP_TOKEN` with the token from the VM environment file. Run the existing desktop companion with `UNEQUAL_URL=http://127.0.0.1:18080` and the same `APP_TOKEN` in its environment. The **The Line** switch is at the top left of Talk. It controls the connected Windows bar while keeping the same session on the server.
 
 ## Public HTTPS and live voice
 

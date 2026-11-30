@@ -31,6 +31,17 @@ def primary() -> str:
     return allowed()[0]
 
 
+def clamp(code: str | None) -> str:
+    """A language code forced into the allowed set: an Indian language the user does not speak becomes the primary one
+    (Marathi or Hindi -> Telugu when only Telugu and English are allowed); anything else becomes English if allowed."""
+    ok = allowed()
+    if code in ok:
+        return code
+    if code and code != "en-IN" and code not in ("unknown", "auto"):
+        return primary()
+    return "en-IN" if "en-IN" in ok else primary()
+
+
 def conform(detected: str | None, probability: float | None = None) -> tuple[str, bool]:
     """(language, corrected). A detection inside the allowed set is kept (unless it is a low-confidence guess for a
     language we would not expect); anything else becomes the primary language."""

@@ -230,6 +230,20 @@ async def keep_language(reply: str, instruction: str) -> str:
     return fixed or reply
 
 
+async def only_allowed(reply: str, language: str | None) -> str:
+    """Hard language filter for replies written by a model: if the reply's script is not one of the allowed languages
+    (for example Marathi or Hindi when only Telugu and English are allowed), rewrite it in `language` (clamped to the
+    allowed set). Returns "" when it still is not in an allowed language, so the caller can fall back to plain English."""
+    if not reply or transcript_language(reply) in lang.allowed():
+        return reply
+    target = lang.clamp(language)
+    fixed = await localize_reply(reply, "", target)
+    if fixed and transcript_language(fixed) in lang.allowed():
+        log.info("language filter: reply rewritten as %s", target)
+        return fixed
+    return ""
+
+
 async def localize_reply(text: str, utterance: str, language: str | None) -> str:
     """Localize rule-based voice replies when they were composed in a different language."""
     if not text or not language or language not in TTS_LANGS:

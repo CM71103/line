@@ -22,4 +22,4 @@ echo [5/5] The Line (desktop overlay)...
 start "The Line" cmd /c "desktop\.venv\Scripts\python desktop\the_line.py"
 
 echo.
-echo Unequal is starting. Open http://localhost:8080/app  |  Ctrl+Space anywhere to talk. Double-click the line to open the full app.
+echo Unequal is starting. Open http://localhost:8080/app2/  |  Ctrl+Space anywhere to talk. Double-click the line to open the full app.

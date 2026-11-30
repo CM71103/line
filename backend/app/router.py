@@ -80,6 +80,12 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
     from . import agent, mcp_tools, phone
     from .supervisor import Plan, PlanStep, supervisor
     app_routes = {"tool:open_on_phone", "tool:open_on_laptop"}
+    from . import demo_shortcuts
+    shortcut = await demo_shortcuts.try_handle(text)       # filming only (DEMO_SHORTCUTS=1); off otherwise
+    if shortcut:
+        bus.publish("intent.understood", {"text": text, "tier": "demo", "shortcut": shortcut["shortcut"]}, actor="router", session_id=session_id)
+        return {"understood": {"tier": "demo", "clauses": []}, "reply": shortcut["reply"], "task_ids": [], "plan_task": None,
+                "desktop_urls": [], "agent": None}
     concurrent = bool(re.search(intent.SIMULTANEOUS + r"|\band in the background\b", text, re.I))
 
     def mixed_request(clauses: list[dict]) -> bool:

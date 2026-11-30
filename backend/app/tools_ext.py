@@ -5,6 +5,8 @@ READ tools are free to call; anything that can move money is a WRITE tool that w
 
 from __future__ import annotations
 
+import re
+
 from . import groww, webintel
 from .mcp_tools import _j, tool
 
@@ -379,15 +381,17 @@ async def market_today(topic: str = "") -> str:
     try:
         found = await webintel.search(f"{topic} Sensex Nifty stock market today India".strip(), topic="finance", period="day",
                                       max_results=5, domains=["groww.in"])
-        if not found.get("results"):
-            found = await webintel.search(f"{topic} Sensex Nifty stock market today India Groww".strip(), topic="news", period="day", max_results=5)
+        about_index = lambda f: any(re.search(r"sensex|nifty", str(r), re.I) for r in f.get("results", []))
+        if not found.get("results") or not about_index(found):      # groww.in often answers with gold or fund pages: widen to the news
+            found = await webintel.search(f"{topic} Sensex Nifty closing stock market today India".strip(), topic="news", period="day", max_results=5)
         out["summary"] = found.get("answer")
         out["pages"] = found.get("results", [])[:5]
     except Exception as e:
         out["note"] = f"Couldn't read the market pages ({type(e).__name__})."
     webintel.announce("market_today", ["groww.in"])
     if not out.get("indices"):
-        out["note"] = out.get("note") or "Groww gave no live index prices on this plan, so this is from Groww's market pages."
+        out["note"] = out.get("note") or ("No live index prices on this plan. These figures come from news pages: say the date each figure is from, "
+                                          "exactly as the source gives it, and never call it today's unless the source says today.")
     return _j(out)
 
 

@@ -236,8 +236,10 @@ async def _run_task(body: TaskIn, device: str, surface: str):
     if out["plan_task"]:
         return {**out["plan_task"], **links}
     reply = out["reply"]
-    reply = await voice.keep_language(reply, body.instruction)       # never answer in a language the user does not speak
-    if body.source == "voice" and (out.get("agent") is None or language == "en-IN"):
+    demo = (out.get("understood") or {}).get("tier") == "demo"     # filming shortcuts: their Telugu lines are fixed
+    if not demo:
+        reply = await voice.keep_language(reply, body.instruction)   # never answer in a language the user does not speak
+    if body.source == "voice" and not demo and (out.get("agent") is None or language == "en-IN"):
         reply = await voice.localize_reply(reply, body.instruction, language)
     task = router.record_quick_task(body.instruction, reply, out["understood"], device,
                                     session_id=session_id, language=language)
@@ -1086,12 +1088,6 @@ def overlay():
 @app.get("/overlay/greeting.wav", include_in_schema=False)
 def overlay_greeting():
     return FileResponse(STATIC / "overlay-greeting.wav", media_type="audio/wav")
-
-
-@app.get("/app", response_class=HTMLResponse)
-def web_app(request: Request):
-    from fastapi.responses import RedirectResponse
-    return RedirectResponse("/app2/" + (("?" + str(request.url.query)) if request.url.query else ""))
 
 
 @app.get("/download/unequal.apk", dependencies=[Depends(auth)])

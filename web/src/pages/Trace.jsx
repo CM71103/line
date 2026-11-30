@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Empty, Page, fmtClock, useApi } from "../ui.jsx";
+import { api } from "../api.js";
 
 const FILTERS = [["all", "All"], ["voice", "Conversation"], ["tool", "Tools"], ["route", "Routing"], ["timing", "Timing"],
   ["agent", "Agents"], ["task", "Tasks"], ["approval", "Approvals"], ["device", "Devices"]];
@@ -79,6 +80,27 @@ function rows(tr) {
   return out;
 }
 
+// Human in the loop on decisions: flag a tool or routing choice and say what it should have done. The correction is saved as
+// one of your "Rules for me", which the agent reads on every request, so the next decision follows it.
+function Flag({ request, decision }) {
+  const [open, setOpen] = useState(false), [text, setText] = useState(""), [done, setDone] = useState(false);
+  if (done) return <small className="d" style={{ color: "#2b7a4b" }}>Saved as a rule. Unequal will follow it next time.</small>;
+  if (!open) return <button className="chip" style={{ marginLeft: 8, fontSize: 12, padding: "2px 10px" }} onClick={() => setOpen(true)}>Flag · correct this</button>;
+  const save = async (e) => {
+    e.preventDefault(); if (!text.trim()) return;
+    const rule = `When I ask "${clip(request || "something like this", 60)}", ${text.trim()} (instead of ${clip(decision, 40)})`;
+    await api("/api/v1/knowledge/user-model", { method: "PATCH", body: JSON.stringify({ constraints: [rule] }) });
+    setDone(true);
+  };
+  return (
+    <form onSubmit={save} style={{ display: "flex", gap: 8, marginTop: 8 }}>
+      <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="What should it have done?" aria-label="Correction"
+        style={{ flex: 1, padding: "7px 12px", border: "1px solid #DEDEE4", borderRadius: 10, font: "inherit", fontSize: 13 }} />
+      <button className="chip on" type="submit" style={{ fontSize: 12 }}>Save as a rule</button>
+    </form>
+  );
+}
+
 export default function Trace() {
   const list = useApi("/api/v1/sessions", { every: 4000 });
   const [sid, setSid] = useState(null);
@@ -88,6 +110,7 @@ export default function Trace() {
   const tr = useApi(id ? `/api/v1/sessions/${id}/trace` : "/api/v1/sessions", { every: id ? 4000 : 0 });
   const all = useMemo(() => tr.data?.session?.id === id && tr.data?.events ? rows(tr.data) : [], [tr.data, id]);
   const shown = all.filter((r) => cat === "all" || r.cat === cat || (cat === "timing" && r.ms != null));
+  const askedBefore = (key) => { let q = ""; for (const r of all) { if (r.key === key) break; if (r.kind === "You") q = r.title; } return q; };
 
   return (
     <Page title="Trace" sub="Conversation, routing decisions, tool calls and timings."
@@ -108,6 +131,7 @@ export default function Trace() {
                   <button className="t" aria-expanded={open === r.key} onClick={() => setOpen(open === r.key ? null : r.key)}>{clip(r.title, 160)}</button>
                   : <span className="t">{clip(r.title, 160)}</span>}
                 {(r.ms != null || r.device || r.ok === false) && <small> · {joined(r.ms != null && duration(r.ms), r.device, r.ok === false && "Failed")}</small>}
+                {(r.cat === "tool" || r.cat === "route") && <Flag request={askedBefore(r.key)} decision={r.title} />}
                 {r.detail && <small className="d">{clip(r.detail, 200)}</small>}
                 {open === r.key && (r.args || r.result) && <pre>{JSON.stringify({ args: r.args, result: r.result }, null, 1)}</pre>}
               </div>
