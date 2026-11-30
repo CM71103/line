@@ -9,6 +9,31 @@ Built solo for the **Equal AI BUILDERS '26** hackathon by Suggala Sai Preetham. 
 
 > Pitch deck: [docs/Unequal.pptx](docs/Unequal.pptx) &middot; Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
+## See it
+
+<p align="center">
+  <img src="docs/images/01-one-voice-every-device.png" alt="A laptop playing a YouTube video and a phone showing a Zomato pizza search, side by side, with app icons around them" width="100%">
+</p>
+
+**One sentence, every device.** Say it once, in Telugu, Hindi or English: *"play MrBeast on YouTube on my PC, and search pizza on Zomato on my phone."* YouTube plays on the laptop while Zomato opens on the phone, because both are devices you already own and are signed in on.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/02-say-it-once.png" alt="The Unequal bar opening on the PC with the spoken request"></td>
+    <td width="50%"><img src="docs/images/03-every-step-visible.png" alt="The bar showing live steps and an answer while the phone searches Zomato"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>The bar opens where you are.</b> On the PC, a small always-on-top bar takes the request by voice or text.</td>
+    <td valign="top"><b>Every step is visible.</b> You see what it is doing, with sources, while the phone works at the same time.</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/04-floating-bubble.png" alt="A phone with a purple floating head over a dark screen" width="75%">
+</p>
+
+**On Android, a floating head stays over any app.** Hold it to talk, tap to mute. Anything that sends a message or moves money still waits for your explicit Yes.
+
 ## What problem it solves
 
 Most "computer-use" agents rent you a cloud machine (a VM). Every site you want them to use needs a fresh login and logout inside that VM,
@@ -26,7 +51,7 @@ your devices and your server. Anything risky waits for your tap.
 | **Notification bar** | On the PC, "The Line" is a small always-on-top bar. On the phone, a floating head stays over every app: **hold it 3 seconds** and it buzzes, glows purple, says hello and listens; **tap** to mute or unmute. |
 | **Live steps** | Every step the agent takes shows up with the site's own logo, so you can see what it is doing. |
 | **Memory** | Facts you tell it, your calendar and conversation summaries. It updates by itself after you stop talking, on demand, or every night. Ask it in the You page or by voice. |
-| **Tools over MCP** | About 40 tools: mail, web and news, Groww, calendar, reminders, phone and PC. The model decides *what*; plain code decides *how* (validated arguments, safe retries, limits). |
+| **Tools over MCP** | 49 tools: mail, web and news, Groww, calendar, reminders, phone and PC. The model decides *what*; plain code decides *how* (validated arguments, safe retries, limits). |
 | **Approvals in code** | Sending a message or placing a Groww order waits for an explicit Yes. Silence cancels. This is enforced in code, not in a prompt. |
 | **Reminders and scheduled tasks** | "Remind me at 6", "move it to 6:15", "every morning summarize my mail". Tasks are run by the agent at the time. |
 | **One link, many devices** | The home page shows a QR code. Scan it from any phone or laptop and it joins the same agent and the same memory. |
@@ -112,7 +137,7 @@ cd backend
 .venv\Scripts\python -m pytest -q tests
 ```
 
-127 tests, on a temporary database with every credential blanked. Evals for memory, red-team prompts, intent routing and agent decisions live in [backend/eval/](backend/eval).
+153 tests, on a temporary database with every credential blanked. Evals for memory, red-team prompts, intent routing and agent decisions live in [backend/eval/](backend/eval).
 
 ## Tech stack
 
