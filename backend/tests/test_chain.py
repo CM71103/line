@@ -49,3 +49,11 @@ def test_reuse_title_hints():
     assert w._title_hints("https://www.youtube.com/results?search_query=Varun+Mayya") == ["varun mayya", "youtube"]
     assert w._title_hints("https://github.com/PHANTOMTONYT/line") == ["phantomtonyt/line", "github"]
     assert w._title_hints("https://www.google.com/maps/dir/Bangalore/Faridkot") == ["bangalore", "google maps"]
+
+
+def test_calculator_sum_anywhere():
+    from app.app_launch import calc_expr
+    assert calc_expr("use the calculator on screen to do 34 into 45") == "34*45"
+    assert calc_expr("Hey Line, open calculator and multiply 23 by 7") == "23*7"
+    assert calc_expr("subtract 18 from 56 on the calculator") == "56-18"
+    assert calc_expr("open the calculator") is None

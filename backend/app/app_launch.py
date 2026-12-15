@@ -161,6 +161,22 @@ def _value(expr: str) -> str:
         return ""
 
 
+_NUM = r"\d[\d,]*(?:\.\d+)?"
+_OP_WORDS = r"(?:plus|add|minus|less|times|into|x|×|multiplied by|divided by|over|÷|\+|-|\*|/)"
+
+
+def calc_expr(text: str) -> str | None:
+    """The sum anywhere in a sentence about the calculator: '34 into 45', 'multiply 23 by 7', 'add 5 and 9',
+    'subtract 18 from 56', 'divide 100 by 4', '(12 + 3) * 2'. None when there is no sum."""
+    t = (text or "").lower().replace(",", "")
+    verb = re.search(rf"\b(multiply|add|sum|subtract|divide)\s+({_NUM})\s+(by|and|with|from|to)\s+({_NUM})", t)
+    if verb:
+        v, a, _, b = verb.groups()
+        return {"multiply": f"{a}*{b}", "add": f"{a}+{b}", "sum": f"{a}+{b}", "subtract": f"{b}-{a}", "divide": f"{a}/{b}"}[v]
+    chain = re.search(rf"\(?\s*{_NUM}\s*\)?(?:\s*{_OP_WORDS}\s*\(?\s*{_NUM}\s*\)?)+", t)
+    return math_expr(chain.group(0)) if chain else None
+
+
 def calculator_type(expr: str) -> bool:
     """Type the sum into Calculator (opening it if needed) and press Enter, so the answer shows in the app."""
     from . import win_input
@@ -188,8 +204,13 @@ async def try_handle(text: str, device: str) -> str | None:
     calc_recent = _last_opened["name"] == "Calculator" and time.time() - _last_opened["at"] < 900
     math_m = _MATH_VERB.match(m.group(1)) if m else (_MATH_VERB.match(text) if calc_recent or "calculator" in text.lower() else None)
     expr = math_expr(math_m.group(1)) if math_m else (math_expr(m.group(1)) if m else None)
+    if not expr and (calc_recent or "calculator" in text.lower() or re.search(r"\bcalc\b", text, re.I)):
+        expr = calc_expr(text)                          # the sum anywhere in a sentence about the calculator
     if expr:
+        from .chain import _step
+        done = _step("open_app", {"app": "Calculator"})       # a "Calculator" row in the bar's steps
         ok = await asyncio.to_thread(calculator_type, expr)
+        done(ok)
         _last_opened.update(name="Calculator", at=time.time())
         value = _value(expr)
         return (f"{value}. It's on the calculator." if value else "Typed it into the calculator.") if ok else None
