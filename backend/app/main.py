@@ -42,6 +42,8 @@ async def lifespan(app: FastAPI):
     if settings.app_env == "production" and (len(settings.app_token) < 24 or settings.app_token.startswith("replace-with-")):
         raise RuntimeError("A random APP_TOKEN of at least 24 characters is required in production")
     keystore.load()                 # keys pasted on the Setup page win over .env
+    if os.getenv("LINE_SERVING") == "1":            # the real server only, never inside tests
+        threading.Thread(target=_loop_watchdog, args=(asyncio.get_running_loop(),), daemon=True, name="loop-watchdog").start()
     supervisor.start()
     db.conn()
     if settings.seed_demo and seed.seed():
@@ -1282,6 +1284,7 @@ def run() -> None:
     import uvicorn
     # loop="none": keep asyncio's default loop (Proactor on Windows) so Playwright can spawn the browser.
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets"))
+    os.environ["LINE_SERVING"] = "1"
     if sys.platform == "win32":
         _keep_accepting()
         threading.Thread(target=_listen_watchdog, daemon=True, name="listen-watchdog").start()
@@ -1330,6 +1333,44 @@ def _keep_accepting() -> None:
         self.call_soon(loop)
 
     pe.BaseProactorEventLoop._start_serving = _start_serving
+
+
+def _loop_watchdog(loop) -> None:
+    """Catch a frozen server. Every 5 s the main loop is asked to answer; if it doesn't within 10 s, every thread's stack
+    goes to data/hang-<time>.txt (that names the line that blocked) and Line restarts itself. The port-only watchdog
+    can't see this: Windows keeps accepting connections into a queue even when nothing is serving them."""
+    import faulthandler
+    import subprocess
+    import time as _time
+    hlog = logging.getLogger("equal.hang")
+    _time.sleep(40)                                   # let startup finish first
+    while True:
+        _time.sleep(5)
+        if loop.is_closed():
+            return
+        fut = asyncio.run_coroutine_threadsafe(asyncio.sleep(0), loop)
+        try:
+            fut.result(timeout=10)
+            continue
+        except Exception:
+            fut.cancel()
+        path = settings.data_dir / f"hang-{_time.strftime('%Y%m%d-%H%M%S')}.txt"
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("Line's main loop did not answer for 10 s. Stacks of every thread:\n\n")
+                faulthandler.dump_traceback(file=f, all_threads=True)
+        except OSError:
+            pass
+        hlog.error("SERVER FROZE: the main loop did not answer for 10 s; stacks saved to %s; restarting", path)
+        for h in logging.getLogger().handlers:
+            try:
+                h.flush()
+            except Exception:
+                pass
+        subprocess.Popen([sys.executable, "-m", "app.main"], cwd=str(Path(__file__).resolve().parent.parent),
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os._exit(1)
 
 
 def _listen_watchdog() -> None:
