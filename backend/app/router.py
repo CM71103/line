@@ -86,6 +86,13 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
         bus.publish("intent.understood", {"text": text, "tier": "demo", "shortcut": shortcut["shortcut"]}, actor="router", session_id=session_id)
         return {"understood": {"tier": "demo", "clauses": []}, "reply": shortcut["reply"], "task_ids": [], "plan_task": None,
                 "desktop_urls": [], "agent": None}
+    from . import tile_intent
+    tiled = await tile_intent.try_handle(text, device or devices.active())     # "open 4 browsers": ~2 s, no model
+    if tiled:
+        bus.publish("intent.understood", {"text": text, "tier": "rule", "tools": ["open_windows_side_by_side"]},
+                    actor="router", session_id=session_id)
+        return {"understood": {"tier": "rule", "clauses": []}, "reply": tiled, "task_ids": [], "plan_task": None,
+                "desktop_urls": [], "agent": None}
     concurrent = bool(re.search(intent.SIMULTANEOUS + r"|\band in the background\b", text, re.I))
 
     def mixed_request(clauses: list[dict]) -> bool:

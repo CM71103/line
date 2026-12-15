@@ -52,6 +52,23 @@ def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
         print("shape:", e)
 
 
+def _keep_on_top(win: "webview.Window") -> None:
+    """Re-assert always-on-top. Windows can drop it after a hide/show or when other apps raise themselves, which left
+    the bar under the user's windows; this runs every second and costs nothing when the flag is still set."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        try:
+            hwnd = int(win.native.Handle.ToInt64())
+        except Exception:                                   # not on the UI thread, or another GUI backend
+            hwnd = user32.FindWindowW(None, "Line")
+        if hwnd and user32.IsWindowVisible(hwnd) and not (user32.GetWindowLongW(hwnd, -20) & 0x8):     # WS_EX_TOPMOST
+            user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)    # HWND_TOPMOST, NOSIZE|NOMOVE|NOACTIVATE
+    except Exception:
+        pass
+
+
 class LineApi:
     def __init__(self) -> None:
         self.win: webview.Window | None = None
@@ -115,6 +132,8 @@ def _follow_visibility(api: LineApi) -> None:
             api._sync_visibility(visible)
         except (OSError, ValueError, KeyError):
             pass
+        if api.win and api.visible:
+            _keep_on_top(api.win)
         time.sleep(1)
 
 
@@ -163,8 +182,8 @@ def main() -> None:
         pass
     url = f"{BACKEND}/overlay?v={int(time.time())}" + (f"&token={TOKEN}" if TOKEN else "")      # fresh each start: no stale bar
     win = webview.create_window("Line", url, width=W, height=H_COLLAPSED,
-                                x=max(0, api.screen_w - W - RIGHT_GAP), y=TOP_GAP, frameless=True,   # top-right corner on_top=True, transparent=False, background_color="#FFFFFF",   # shape = SetWindowRgn, never a black backdrop
-
+                                x=max(0, api.screen_w - W - RIGHT_GAP), y=TOP_GAP, frameless=True,   # top-right corner
+                                on_top=True, transparent=False, background_color="#FFFFFF",   # shape = SetWindowRgn, never a black backdrop
                                 easy_drag=False, resizable=False, shadow=False, focus=True, min_size=(W, H_COLLAPSED))
     api.win = win
     win.expose(api.move_by, api.resize_sections, api.open_link)

@@ -454,3 +454,29 @@ async def groww_cancel_order(order_id: str) -> str:
         return _j(await groww.cancel_order(order_id))
     except groww.GrowwError as e:
         return _j({"status": "error", "message": str(e)})
+
+
+@tool
+async def open_windows_side_by_side(count: int, urls: list[str] | None = None, browser: str = "") -> str:
+    """Open several NEW browser windows on the PC and arrange them in an exact grid at once (about 2 seconds):
+    "open 4 browsers" -> four windows in quarters; 2 -> left and right halves; 3 -> three columns; up to 9.
+    `urls` optionally gives each window a site (full URLs, in order); `browser` is "chrome", "brave", "edge" or
+    "firefox" when the user names one (default: their default browser, in the profile they last used)."""
+    import asyncio
+    from . import windows_layout
+    if not windows_layout.available():
+        return _j({"status": "failed", "error": "Arranging windows needs Line running on the user's Windows PC."})
+    clean = [u if u.startswith(("http://", "https://")) else f"https://{u}" for u in (urls or []) if u and u.strip()]
+    return _j(await asyncio.to_thread(windows_layout.open_tiled, count, clean, browser))
+
+
+@tool
+async def arrange_windows(app: str = "", count: int = 0) -> str:
+    """Arrange windows that are ALREADY open into an exact grid (halves, thirds, quarters): "put my Chrome windows
+    side by side", "split my browsers into four". `app` is a browser name or an app's exe name (default: the default
+    browser); `count` limits it to the front-most N windows."""
+    import asyncio
+    from . import windows_layout
+    if not windows_layout.available():
+        return _j({"status": "failed", "error": "Arranging windows needs Line running on the user's Windows PC."})
+    return _j(await asyncio.to_thread(windows_layout.tile_existing, app, count))

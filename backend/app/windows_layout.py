@@ -1,0 +1,204 @@
+"""Open windows and arrange them in an exact grid on Windows: "open 4 browsers" -> four windows in quarters.
+
+Plain code, no model and no mouse: the default browser is read from the registry, N new windows are started with
+--new-window, the new top-level windows are found by process image, and each is placed with SetWindowPos on the
+monitor's work area (so the taskbar stays visible). Windows 11's invisible resize border is compensated, so the
+windows meet edge to edge."""
+from __future__ import annotations
+
+import ctypes
+import math
+import os
+import shutil
+import subprocess
+import time
+from ctypes import wintypes
+
+BROWSERS = {   # ProgId prefix in UrlAssociations -> exe name and usual install paths
+    "ChromeHTML": ("chrome.exe", [r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+                                  r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+                                  r"%LocalAppData%\Google\Chrome\Application\chrome.exe"]),
+    "BraveHTML": ("brave.exe", [r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe",
+                                r"%LocalAppData%\BraveSoftware\Brave-Browser\Application\brave.exe"]),
+    "MSEdgeHTM": ("msedge.exe", [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+                                 r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"]),
+    "FirefoxURL": ("firefox.exe", [r"%ProgramFiles%\Mozilla Firefox\firefox.exe"]),
+}
+NAMES = {"chrome": "ChromeHTML", "google chrome": "ChromeHTML", "brave": "BraveHTML", "edge": "MSEdgeHTM",
+         "microsoft edge": "MSEdgeHTM", "firefox": "FirefoxURL"}
+
+
+USER_DATA = {"chrome.exe": r"%LocalAppData%\Google\Chrome\User Data",
+             "brave.exe": r"%LocalAppData%\BraveSoftware\Brave-Browser\User Data",
+             "msedge.exe": r"%LocalAppData%\Microsoft\Edge\User Data"}
+
+
+def last_profile(exe: str) -> str | None:
+    """The Chromium profile the user last used (so new windows open signed in, and no 'Who's using?' picker)."""
+    base = USER_DATA.get(exe.lower())
+    if not base:
+        return None
+    try:
+        import json
+        state = json.load(open(os.path.join(os.path.expandvars(base), "Local State"), encoding="utf-8"))
+        return state.get("profile", {}).get("last_used") or "Default"
+    except Exception:
+        return None
+
+
+def available() -> bool:
+    return os.name == "nt"
+
+
+def _default_progid() -> str:
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice") as k:
+            return winreg.QueryValueEx(k, "ProgId")[0]
+    except OSError:
+        return "MSEdgeHTM"
+
+
+def browser_exe(name: str = "") -> str | None:
+    """Full path of the named browser, or of the default browser when name is empty."""
+    progid = NAMES.get(name.strip().lower(), "") if name else _default_progid()
+    for prefix, (exe, paths) in BROWSERS.items():
+        if progid.startswith(prefix):
+            for p in paths:
+                full = os.path.expandvars(p)
+                if os.path.isfile(full):
+                    return full
+            return shutil.which(exe)
+    return None
+
+
+# ---- Win32 ----
+_user32 = ctypes.WinDLL("user32", use_last_error=True) if os.name == "nt" else None
+_dwm = ctypes.WinDLL("dwmapi") if os.name == "nt" else None
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+SW_RESTORE, SWP_NOZORDER, SWP_SHOWWINDOW = 9, 0x0004, 0x0040
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
+
+
+def _exe_of(hwnd) -> str:
+    pid = wintypes.DWORD()
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = _kernel32.OpenProcess(0x1000, False, pid.value)          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(1024)
+        _kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
+        return os.path.basename(buf.value).lower()
+    finally:
+        _kernel32.CloseHandle(h)
+
+
+def windows_of(exe: str) -> list[int]:
+    """Visible, titled, top-level windows of a process image name (e.g. chrome.exe), in Z-order (front first)."""
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(hwnd, _):
+        if (_user32.IsWindowVisible(hwnd) and _user32.GetWindowTextLengthW(hwnd) > 0
+                and not _user32.GetWindow(hwnd, 4)                 # GW_OWNER: skip popups and dialogs
+                and _exe_of(hwnd) == exe.lower()):
+            found.append(hwnd)
+        return True
+    _user32.EnumWindows(cb, 0)
+    return found
+
+
+def _work_area() -> tuple[int, int, int, int]:
+    r = wintypes.RECT()
+    ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)      # SPI_GETWORKAREA, primary monitor
+    return r.left, r.top, r.right, r.bottom
+
+
+def _border(hwnd) -> tuple[int, int, int, int]:
+    """Invisible border widths (left, top, right, bottom) between GetWindowRect and what is drawn."""
+    outer, inner = wintypes.RECT(), wintypes.RECT()
+    _user32.GetWindowRect(hwnd, ctypes.byref(outer))
+    if _dwm.DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(inner), ctypes.sizeof(inner)) != 0:
+        return 0, 0, 0, 0
+    return inner.left - outer.left, inner.top - outer.top, outer.right - inner.right, outer.bottom - inner.bottom
+
+
+def grid(n: int) -> tuple[int, int]:
+    """(columns, rows): 1 -> 1x1, 2 -> 2x1, 3 -> 3x1, 4 -> 2x2, 5-6 -> 3x2, 7-9 -> 3x3."""
+    if n <= 3:
+        return max(n, 1), 1
+    cols = math.ceil(math.sqrt(n))
+    return cols, math.ceil(n / cols)
+
+
+def tile(hwnds: list[int]) -> list[dict]:
+    """Place the windows in a grid filling the primary monitor's work area, left to right, top to bottom."""
+    old = None
+    try:
+        old = _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))   # per-monitor v2: real pixels
+    except Exception:
+        pass
+    try:
+        left, top, right, bottom = _work_area()
+        cols, rows = grid(len(hwnds))
+        w, h = (right - left) // cols, (bottom - top) // rows
+        placed = []
+        for i, hwnd in enumerate(hwnds):
+            c, r = i % cols, i // cols
+            _user32.ShowWindow(hwnd, SW_RESTORE)
+            x, y = left + c * w, top + r * h
+            bl, bt, br, bb = _border(hwnd)
+            _user32.SetWindowPos(hwnd, None, x - bl, y - bt, w + bl + br, h + bt + bb, SWP_NOZORDER | SWP_SHOWWINDOW)
+            placed.append({"x": x, "y": y, "w": w, "h": h})
+        return placed
+    finally:
+        if old:
+            _user32.SetThreadDpiAwarenessContext(old)
+
+
+def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", timeout: float = 12.0) -> dict:
+    """Open `count` new browser windows (each with a URL if given) and tile them. Returns what happened."""
+    count = max(1, min(int(count), 9))
+    exe_path = browser_exe(browser)
+    if not exe_path:
+        return {"status": "failed", "error": f"Couldn't find {'the ' + browser if browser else 'the default browser'} on this PC."}
+    exe = os.path.basename(exe_path).lower()
+    before = set(windows_of(exe))
+    urls = [u for u in (urls or []) if u][:count]
+    profile = last_profile(exe)
+    t0 = time.monotonic()
+    order: list[int] = []                        # windows in the order they appeared
+    for i in range(count):
+        args = [exe_path, "--new-window"] + ([f"--profile-directory={profile}"] if profile else []) \
+            + ([urls[i]] if i < len(urls) else [])                    # no URL: the browser's new-tab page
+        subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        time.sleep(0.12 if i else 0.4)           # the first launch may start the browser; later ones are quick
+        order += [h for h in windows_of(exe) if h not in before and h not in order]
+    deadline = time.monotonic() + timeout
+    while len(order) < count and time.monotonic() < deadline:
+        time.sleep(0.1)
+        order += [h for h in windows_of(exe) if h not in before and h not in order]
+    if not order:
+        return {"status": "failed", "error": "The browser started but no new window appeared in time."}
+    order = order[:count]
+    tile(order)
+    time.sleep(0.5)                              # Chromium resizes itself once just after opening: place again after that
+    tile(order)
+    return {"status": "arranged", "browser": exe.replace(".exe", ""), "windows": len(order), "requested": count,
+            "layout": "{} x {}".format(*grid(len(order))), "seconds": round(time.monotonic() - t0, 1)}
+
+
+def tile_existing(app: str = "", count: int = 0) -> dict:
+    """Tile the open windows of an app (default: the default browser), front-most first."""
+    exe_path = browser_exe(app) if (not app or app.lower() in NAMES) else None
+    exe = os.path.basename(exe_path).lower() if exe_path else (app.lower() if app.lower().endswith(".exe") else app.lower() + ".exe")
+    hs = windows_of(exe)
+    if count:
+        hs = hs[:count]
+    if not hs:
+        return {"status": "failed", "error": f"No open {exe.replace('.exe', '')} windows to arrange."}
+    tile(hs[:9])
+    return {"status": "arranged", "app": exe.replace(".exe", ""), "windows": min(len(hs), 9), "layout": "{} x {}".format(*grid(min(len(hs), 9)))}
