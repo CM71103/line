@@ -76,7 +76,7 @@ def test_line_visibility_is_shared_and_only_local(monkeypatch):
     with TestClient(app, base_url=local_url, client=("127.0.0.1", 50000)) as local:
         local.post("/api/v1/line/heartbeat", headers=headers)
         hidden = local.put("/api/v1/line", json={"visible": False}, headers={**headers, "Origin": local_url})
-        assert hidden.json() == {"available": True, "visible": False}
+        assert hidden.json() == {"available": True, "visible": False, "style": "bar"}
         assert local.post("/api/v1/line/heartbeat", headers=headers).json() == {"visible": False, "commands": []}
         cross_origin = local.put("/api/v1/line", json={"visible": True}, headers={**headers, "Origin": "http://other.test"})
         assert cross_origin.status_code == 403
