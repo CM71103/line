@@ -159,6 +159,27 @@ def tile(hwnds: list[int]) -> list[dict]:
             _user32.SetThreadDpiAwarenessContext(old)
 
 
+LAST_TILED: list[int] = []                       # the windows of the last grid, left to right, top to bottom
+
+
+def cell_window(index: int) -> int:
+    """The window in grid cell `index` of the last grid, if it is still open."""
+    if 0 <= index < len(LAST_TILED) and _user32.IsWindow(LAST_TILED[index]):
+        return LAST_TILED[index]
+    return 0
+
+
+def navigate(hwnd: int, target: str) -> bool:
+    """Show a site (or search for words) in an open browser window: focus it, Ctrl+L, type, Enter."""
+    from . import win_input
+    if not win_input.focus(hwnd):
+        return False
+    win_input.key("ctrl", "l")
+    time.sleep(0.08)
+    win_input.type_text(target + "\n")
+    return True
+
+
 def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", timeout: float = 12.0) -> dict:
     """Open `count` new browser windows (each with a URL if given) and tile them. Returns what happened."""
     count = max(1, min(int(count), 9))
@@ -167,16 +188,21 @@ def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", tim
         return {"status": "failed", "error": f"Couldn't find {'the ' + browser if browser else 'the default browser'} on this PC."}
     exe = os.path.basename(exe_path).lower()
     before = set(windows_of(exe))
-    urls = [u for u in (urls or []) if u][:count]
+    urls = list(urls or [])[:count]              # by position (left to right, top to bottom); "" = a new tab
     profile = last_profile(exe)
     t0 = time.monotonic()
     order: list[int] = []                        # windows in the order they appeared
     for i in range(count):
         args = [exe_path, "--new-window"] + ([f"--profile-directory={profile}"] if profile else []) \
-            + ([urls[i]] if i < len(urls) else [])                    # no URL: the browser's new-tab page
+            + ([urls[i]] if i < len(urls) and urls[i] else [])        # no URL: the browser's new-tab page
         subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        time.sleep(0.12 if i else 0.4)           # the first launch may start the browser; later ones are quick
-        order += [h for h in windows_of(exe) if h not in before and h not in order]
+        wait_until = time.monotonic() + (6.0 if i == 0 else 3.0)
+        while time.monotonic() < wait_until:     # one window at a time, so window i is the i-th grid cell
+            new = [h for h in windows_of(exe) if h not in before and h not in order]
+            if new:
+                order += new[:1]
+                break
+            time.sleep(0.05)
     deadline = time.monotonic() + timeout
     while len(order) < count and time.monotonic() < deadline:
         time.sleep(0.1)
@@ -184,6 +210,7 @@ def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", tim
     if not order:
         return {"status": "failed", "error": "The browser started but no new window appeared in time."}
     order = order[:count]
+    LAST_TILED[:] = order
     tile(order)
     time.sleep(0.5)                              # Chromium resizes itself once just after opening: place again after that
     tile(order)

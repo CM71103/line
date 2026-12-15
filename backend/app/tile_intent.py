@@ -51,6 +51,40 @@ def _sites(chunk: str) -> list[str]:
     return urls
 
 
+_POS = re.compile(r"\b(top|upper|bottom|lower)[\s-]+(left|right)\b|\b(left|right)[\s-]+(top|upper|bottom|lower)\b", re.I)
+_LEAD = re.compile(r"^(?:\s|[,:;-]|\b(?:corner|browser|window|one|side|tab|screen|quarter|part|should|will|can|please|you|"
+                   r"open|opens|show|shows|load|with|have|has|go to|goes to|put|display|search(?: for)?|look up|play|is|be)\b)+", re.I)
+_TAIL = re.compile(r"(?:\s|[,.;:!-]|\b(?:and|then|on|in|at|the|a|for|browser|window|corner)\b)+$", re.I)
+CELL = {("top", "left"): 0, ("top", "right"): 1, ("bottom", "left"): 2, ("bottom", "right"): 3}
+
+
+def _target(chunk: str) -> str:
+    """A site's URL when the words name one; otherwise the words themselves (the browser searches them)."""
+    words = _TAIL.sub("", _LEAD.sub("", chunk)).strip()
+    if not words:
+        return ""
+    key = re.sub(r"^(?:the|a|an|my)\s+", "", words.lower())
+    if key in KNOWN:
+        return KNOWN[key]
+    if re.fullmatch(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?", key):
+        return key if key.startswith("http") else "https://" + key
+    return words
+
+
+def corners(text: str) -> dict[int, str]:
+    """{grid cell: site or search} for "top left YouTube, top right Gmail, bottom left ..., bottom right ..."."""
+    out: dict[int, str] = {}
+    marks = list(_POS.finditer(text))
+    for i, m in enumerate(marks):
+        v, h = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        v = "top" if v.lower() in ("top", "upper") else "bottom"
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        target = _target(text[m.end():end])
+        if target:
+            out[CELL[(v, h.lower())]] = target
+    return out
+
+
 def parse(text: str) -> dict | None:
     """{"count": n, "urls": [...], "browser": ""} when the request is clearly "open N windows tiled"; else None."""
     t = text.strip()
@@ -61,6 +95,10 @@ def parse(text: str) -> dict | None:
     if m:
         browser = (m.group(1) or m.group(2) or "").lower()
     m = _COUNTED.search(t)
+    cells = corners(t)
+    if m and cells:                       # "open 4 browsers, top left YouTube, top right Gmail, ..."
+        n = max(_count(m.group(1)), 4)
+        return {"count": n, "urls": [cells.get(i, "") for i in range(n)], "browser": browser}
     if m:
         n = _count(m.group(1))
         rest = t[m.end():]
@@ -81,6 +119,13 @@ def parse(text: str) -> dict | None:
     return None
 
 
+def _as_url(target: str) -> str:
+    if not target or target.startswith(("http://", "https://")):
+        return target
+    from urllib.parse import quote_plus
+    return "https://www.google.com/search?q=" + quote_plus(target)
+
+
 async def try_handle(text: str, device: str) -> str | None:
     """Spoken reply when handled, else None."""
     if sys.platform != "win32":
@@ -88,9 +133,22 @@ async def try_handle(text: str, device: str) -> str | None:
     from . import devices
     if devices.target() == "phone" or (device == "phone" and devices.target() != "desktop"):
         return None
+    import asyncio
+    from . import windows_layout
+    cells = corners(text)
+    if cells and not _COUNTED.search(text) and any(windows_layout.cell_window(i) for i in cells):
+        # a follow-up on the grid that is already open: "on the top left one open YouTube"
+        done = []
+        for i, target in sorted(cells.items()):
+            hwnd = windows_layout.cell_window(i)
+            if hwnd and await asyncio.to_thread(windows_layout.navigate, hwnd, target):
+                done.append(target)
+        names = ["top left", "top right", "bottom left", "bottom right"]
+        return ("Done: " + ", ".join(f"{names[i]} {_short(t)}" for i, t in sorted(cells.items()) if t in done) + ".") if done else None
     req = parse(text)
     if not req:
         return None
+    req["urls"] = [_as_url(u) for u in req["urls"]]
     import asyncio
     import json
     from .tools_ext import open_windows_side_by_side
@@ -100,5 +158,14 @@ async def try_handle(text: str, device: str) -> str | None:
     n = out.get("windows", 0)
     if not n:
         return "I couldn't open the windows."
+    if any(req["urls"]):
+        return f"Done: {n} windows, each with its own page, {'in quarters' if n == 4 else 'in a grid'}."
     shape = {2: "side by side", 3: "in three columns", 4: "in quarters"}.get(n, f"in a {out.get('layout', '')} grid")
     return f"Done: {n} {out.get('browser', 'browser').title()} windows, {shape}."
+
+
+def _short(target: str) -> str:
+    for name, url in KNOWN.items():
+        if url == target:
+            return name.title() if len(name) > 2 else name.upper()
+    return target.replace("https://", "").replace("www.", "").rstrip("/")

@@ -116,6 +116,57 @@ def open_app(name: str) -> dict:
     return {"status": "opened", "app": app["name"]}
 
 
+_last_opened = {"name": "", "at": 0.0}
+_CALC_OPEN = re.compile(r"^\s*(?:please\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?calculator(?:\s+app)?\s*(?:,|and|then)\s*(.+)$", re.I)
+_MATH_VERB = re.compile(r"^\s*(?:and\s+|then\s+)?(?:please\s+)?(?:search|calculate|compute|type|do|work out|enter|put|find|"
+                        r"what(?:'s| is)|how much is)\s+(?:for\s+|in\s+)?(.+?)\s*(?:(?:in|on|using)\s+(?:the\s+)?calculator)?[?.!]*\s*$", re.I)
+_OPS = [(r"\bmultiplied by\b|\btimes\b|\binto\b|\bx\b|×", "*"), (r"\bdivided by\b|\bover\b|÷", "/"),
+        (r"\bplus\b|\badd\b", "+"), (r"\bminus\b|\bless\b", "-"), (r"\bpoint\b", ".")]
+
+
+def math_expr(words: str) -> str | None:
+    """"30 plus 44" -> "30+44"; None when it isn't plain arithmetic."""
+    e = words.lower().replace(",", "")
+    for pattern, op in _OPS:
+        e = re.sub(pattern, op, e)
+    e = re.sub(r"\s+", "", e)
+    if re.fullmatch(r"[\d.()]+(?:[-+*/][\d.()]+)+", e):
+        return e
+    return None
+
+
+def _value(expr: str) -> str:
+    import ast
+    import operator
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+    def ev(n):
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return n.value
+        raise ValueError
+    try:
+        v = ev(ast.parse(expr, mode="eval").body)
+        return str(int(v)) if float(v).is_integer() else f"{v:.6g}"
+    except Exception:
+        return ""
+
+
+def calculator_type(expr: str) -> bool:
+    """Type the sum into Calculator (opening it if needed) and press Enter, so the answer shows in the app."""
+    from . import win_input
+    hwnd = win_input.find("Calculator")
+    if not hwnd:
+        open_app("calculator")
+        hwnd = win_input.wait_for("Calculator", 6.0)
+        time.sleep(0.6)                                   # the app draws its keypad a moment after the window appears
+    if not hwnd or not win_input.focus(hwnd):
+        return False
+    win_input.key("esc")
+    win_input.type_text(expr.replace("*", "*") + "\n")
+    return True
+
+
 async def try_handle(text: str, device: str) -> str | None:
     """Spoken reply when the request is "open <an installed app>", else None (the agent takes it)."""
     if not available():
@@ -123,12 +174,23 @@ async def try_handle(text: str, device: str) -> str | None:
     from . import devices
     if devices.target() == "phone" or (device == "phone" and devices.target() != "desktop"):
         return None
+    import asyncio
+    m = _CALC_OPEN.match(text)
+    calc_recent = _last_opened["name"] == "Calculator" and time.time() - _last_opened["at"] < 900
+    math_m = _MATH_VERB.match(m.group(1)) if m else (_MATH_VERB.match(text) if calc_recent or "calculator" in text.lower() else None)
+    expr = math_expr(math_m.group(1)) if math_m else (math_expr(m.group(1)) if m else None)
+    if expr:
+        ok = await asyncio.to_thread(calculator_type, expr)
+        _last_opened.update(name="Calculator", at=time.time())
+        value = _value(expr)
+        return (f"{value}. It's on the calculator." if value else "Typed it into the calculator.") if ok else None
     name = parse(text)
     if not name:
         return None
-    import asyncio
     key = _norm(name)
     if key not in FOLDERS and key.removesuffix(" folder") not in FOLDERS and not await asyncio.to_thread(find, name):
         return None
     out = await asyncio.to_thread(open_app, name)
+    if out["status"] == "opened":
+        _last_opened.update(name=out["app"], at=time.time())
     return f"Opening {out['app']}." if out["status"] == "opened" else None

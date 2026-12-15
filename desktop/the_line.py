@@ -77,13 +77,10 @@ def _keep_on_top(win: "webview.Window") -> None:
 #   "bar"   the notification bar in the top-right corner (the default);
 #   "round" a small circle in that corner, above every window; click it and it opens into the bar, close the bar and it
 #           goes back to the circle. Drag the circle to move it. Both live in this one app.
-HEAD_D = 58
+HEAD_D = 62
 HEAD_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:100%;height:100%;background:#fff;overflow:hidden;user-select:none;cursor:pointer}
-#b{position:absolute;left:0;top:0;width:__D__px;height:__D__px;border-radius:50%;background:#fff;box-sizing:border-box;border:2px solid #D4D4D8;
-display:flex;align-items:center;justify-content:center;transition:border-color .2s}
-#b.on{border-color:#1A1714}
-#b svg{width:78%;height:78%}
+#b{position:absolute;left:0;top:0;width:__D__px;height:__D__px;border-radius:50%;background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 0 9px rgba(140,130,255,.55)}#b::before{content:'';position:absolute;inset:-30%;background:conic-gradient(#7AA2FF,#B98CFF,#FF9EC4,#FFC98A,#8EE3D0,#7AA2FF);animation:spin 5s linear infinite;filter:blur(3px)}#b::after{content:'';position:absolute;inset:4px;border-radius:50%;background:#fff;box-shadow:0 0 6px 2px rgba(255,255,255,.9)}#b svg{position:relative;z-index:1;width:72%;height:72%}#b.on::before{animation-duration:1.6s}@keyframes spin{to{transform:rotate(360deg)}}
 </style></head><body><div id="b" title="Line: click to open, drag to move">__SVG__</div><script>
 let down=null, moved=false;
 addEventListener('pointerdown',e=>{down={x:e.screenX,y:e.screenY};moved=false;document.body.setPointerCapture(e.pointerId)});
