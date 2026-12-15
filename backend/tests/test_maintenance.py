@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_maint_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_maint_")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import db, maintenance, memory  # noqa: E402

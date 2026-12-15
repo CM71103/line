@@ -79,7 +79,7 @@ async def lifespan(app: FastAPI):
         await browser_runtime.shutdown()
 
 
-app = FastAPI(title="Unequal AI", version="1.0", lifespan=lifespan)
+app = FastAPI(title="Line", version="1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 try:  # MCP tools (FastMCP) in-process, so they share memory, the supervisor and the phone bridge
@@ -154,7 +154,7 @@ def line_state(request: Request):
 @app.post(f"{API}/line/heartbeat", dependencies=[Depends(auth)])
 async def line_heartbeat(request: Request):
     if not (line_local(request) or line_remote()):
-        raise HTTPException(403, "The Line runs on this computer.")
+        raise HTTPException(403, "Line bar runs on this computer.")
     return {"visible": line.heartbeat(), "commands": line.take_commands()}
 
 
@@ -164,16 +164,16 @@ async def line_visibility(request: Request, body: LineVisibility):
     local = line_local(request) and line.available()
     allowed_origins = {str(request.base_url).rstrip("/"), settings.public_base_url.rstrip("/")} - {""}
     if not (local or line_remote()) or (origin and origin not in allowed_origins):
-        raise HTTPException(403, "The Line must be controlled from your Unequal app.")
+        raise HTTPException(403, "Line bar must be controlled from your Line app.")
     if body.visible and not local and not line.running():
-        raise HTTPException(409, "Start The Line on your Windows desktop and connect it to this server.")
+        raise HTTPException(409, "Start Line bar on your Windows desktop and connect it to this server.")
     from . import embeddings
     if embeddings.live():
         raise HTTPException(409, "A call is in progress. Finish it before switching.")
     try:
         line.set_visible(body.visible, launch_local=local)
     except OSError as exc:
-        raise HTTPException(503, "The Line couldn't start.") from exc
+        raise HTTPException(503, "Line bar couldn't start.") from exc
     bus.publish("line.visibility", {"visible": body.visible}, actor="desktop")
     return {"available": True, "visible": body.visible}
 
@@ -566,7 +566,7 @@ def voice_token(request: Request, device: str = "desktop"):
     from . import devices
     devices.hello(device, {"name": device})
     devices.set_active(device)
-    room = f"unequal-{db.new_id('call')}"
+    room = f"line-{db.new_id('call')}"
     token = (lk_api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
              .with_identity(db.new_id("user")).with_name("You").with_attributes({"device": device})
              .with_grants(lk_api.VideoGrants(room_join=True, room=room)).to_jwt())
@@ -737,13 +737,13 @@ def context_preview(q: str, device: str = ""):
 
 @app.get(f"{API}/knowledge/export.md", dependencies=[Depends(auth)])
 def knowledge_export():
-    """Everything Unequal knows about you, as one readable Markdown file (yours to keep or edit)."""
+    """Everything Line knows about you, as one readable Markdown file (yours to keep or edit)."""
     from fastapi.responses import PlainTextResponse
 
     from . import knowledge
     knowledge.init()
     m = knowledge.user_model()
-    out = ["# What Unequal knows about you", "", "## You", "", "```json", json.dumps(m, ensure_ascii=False, indent=1), "```", ""]
+    out = ["# What Line knows about you", "", "## You", "", "```json", json.dumps(m, ensure_ascii=False, indent=1), "```", ""]
     out += ["## Pending, most important first", ""] + [f"- {x['title']} — {', '.join(x['why']) or 'normal'}"
                                                      for x in knowledge.prioritized(None)] + [""]
     rel = db.query("SELECT * FROM relations WHERE invalid_at IS NULL ORDER BY created_at")
@@ -785,7 +785,7 @@ def session_turn(body: TurnIn):
 
 class ScheduleIn(BaseModel):
     title: str = ""
-    instruction: str = ""            # empty = a reminder; otherwise Unequal does this at the time
+    instruction: str = ""            # empty = a reminder; otherwise Line does this at the time
     when_iso: str = ""
     in_minutes: float = 0
     repeat: str = ""
@@ -820,7 +820,7 @@ def schedules_cancel(schedule_id: str):
 
 @app.post(f"{API}/schedules/{{schedule_id}}/run", dependencies=[Depends(auth)])
 async def schedules_run_now(schedule_id: str):
-    """Fire it now (a task: Unequal does it right away). A repeating one keeps its schedule."""
+    """Fire it now (a task: Line does it right away). A repeating one keeps its schedule."""
     from . import schedules, sessions
     row = schedules.find(schedule_id)
     if not row or row["status"] != "active":
@@ -883,7 +883,7 @@ async def logo(domain: str = "", name: str = "", brand: str = ""):
 
 @app.get(f"{API}/session/activity", dependencies=[Depends(auth)])
 def session_activity(after: float = 0, window_s: int = 900):
-    """Everything Unequal is doing right now, for the progress dropdown: tool steps (with brand + label), team agents,
+    """Everything Line is doing right now, for the progress dropdown: tool steps (with brand + label), team agents,
     and every pending approval (so a question raised mid-run, like a Groww order, always reaches the user).
     `after` limits it to one request (a timestamp taken when the user sent it); default is the last 15 minutes."""
     from . import brands, sessions
@@ -922,7 +922,7 @@ def session_activity(after: float = 0, window_s: int = 900):
 
 @app.get(f"{API}/session/turns", dependencies=[Depends(auth)])
 def session_turns(limit: int = 30):
-    """The live conversation (every surface: The Line, web app, phone, voice call), oldest first."""
+    """The live conversation (every surface: Line bar, web app, phone, voice call), oldest first."""
     from . import sessions
     cur = sessions.current(create=False)
     if not cur:
@@ -1081,7 +1081,7 @@ def evals():
 
 @app.get("/overlay", response_class=HTMLResponse)
 def overlay():
-    """The Line: the floating desktop bar (shown by desktop/the_line.py)."""
+    """Line bar: the floating desktop bar (shown by desktop/the_line.py)."""
     return FileResponse(STATIC / "overlay.html", headers={"Cache-Control": "no-store, max-age=0"})   # never a stale bar
 
 
@@ -1090,13 +1090,13 @@ def overlay_greeting():
     return FileResponse(STATIC / "overlay-greeting.wav", media_type="audio/wav")
 
 
-@app.get("/download/unequal.apk", dependencies=[Depends(auth)])
+@app.get("/download/line.apk", dependencies=[Depends(auth)])
 def download_apk():
     """Install without a cable: open this link on the phone (same Wi-Fi). Serves the locally built debug APK."""
     apk = REPO_DIR / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
     if not apk.is_file():
         raise HTTPException(404, "No APK built yet (run android/gradlew.bat assembleDebug).")
-    return FileResponse(apk, media_type="application/vnd.android.package-archive", filename="unequal.apk")
+    return FileResponse(apk, media_type="application/vnd.android.package-archive", filename="line.apk")
 
 
 # The web app (built from /web). Served only when it has been built.

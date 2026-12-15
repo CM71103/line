@@ -36,7 +36,7 @@ export function Providers() {
   );
 }
 
-// Memory: it updates by itself after a quiet moment; you can also update it now, or have Unequal do it on a schedule.
+// Memory: it updates by itself after a quiet moment; you can also update it now, or have Line do it on a schedule.
 export function MemoryUpdates({ onDone }) {
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
@@ -56,7 +56,7 @@ export function MemoryUpdates({ onDone }) {
     const when = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T02:00`;
     try {
       await api("/api/v1/schedules", { method: "POST", body: JSON.stringify({ instruction: "update my memory", title: "Update my memory", when_iso: when, repeat: "daily" }) });
-      setNote("Scheduled: Unequal will update your memory every night at 2:00 (see Activity).");
+      setNote("Scheduled: Line will update your memory every night at 2:00 (see Activity).");
     } catch (e) { setNote("Couldn't schedule: " + e.message); }
     setBusy("");
   };

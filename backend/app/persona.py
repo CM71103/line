@@ -1,4 +1,4 @@
-"""Spoken style for Unequal's Friday-inspired assistant."""
+"""Spoken style for Line's Friday-inspired assistant."""
 
 SPOKEN_STYLE = (
     "You're Friday, a calm, sharp personal assistant. Speak like a person. "

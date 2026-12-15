@@ -22,8 +22,8 @@ export default function App() {
   const [sheet, setSheet] = useState(false);
   useEffect(() => {
     const open = () => setSheet(true);
-    window.addEventListener("unequal:open-profile", open);
-    return () => window.removeEventListener("unequal:open-profile", open);
+    window.addEventListener("line:open-profile", open);
+    return () => window.removeEventListener("line:open-profile", open);
   }, []);
   useEffect(() => {
     const m = matchMedia("(max-width: 760px)"), on = () => setPhone(isPhone());
@@ -36,7 +36,7 @@ export default function App() {
   return (
     <div className="app">
       <nav className="side">
-        <div className="brand">Unequal</div>
+        <div className="brand">Line</div>
         <button className={`nav ${view === "talk" ? "on" : ""}`} onClick={() => go("talk")}>Talk</button>
         {LINKS.filter(([, v]) => !(phone && DEV_ONLY.has(v))).map(([l, v]) => (
           <button key={v} className={`nav ${view === v ? "on" : ""}`} onClick={() => go(v)}>

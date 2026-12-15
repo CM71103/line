@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import httpx
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) UnequalFeed", "Accept-Language": "en-IN,en;q=0.9",
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LineFeed", "Accept-Language": "en-IN,en;q=0.9",
            "Cookie": "CONSENT=YES+1; SOCS=CAI"}
 CHANNEL_ID = re.compile(r'"(?:channelId|externalId|browseId)"\s*:\s*"(UC[\w-]{22})"')
 CANONICAL = re.compile(r'<link rel="canonical" href="https://www\.youtube\.com/channel/(UC[\w-]{22})"')

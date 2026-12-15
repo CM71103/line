@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_cons_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_cons_")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import consolidate, db, embeddings, knowledge, memory, sessions  # noqa: E402

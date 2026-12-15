@@ -12,7 +12,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
-/** A live voice call with the Unequal voice agent over the self-hosted LiveKit server (native WebRTC). */
+/** A live voice call with the Line voice agent over the self-hosted LiveKit server (native WebRTC). */
 class LiveCall(private val context: Context, private val api: Api, private val scope: CoroutineScope) {
     private var room: Room? = null
     private var meter: Job? = null

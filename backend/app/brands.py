@@ -33,14 +33,14 @@ DOMAIN_BRAND = {"youtube.com": "youtube", "youtu.be": "youtube", "mail.google.co
 
 # tool -> (label template, brand or None). {placeholders} come from the call's arguments.
 TOOLS: dict[str, tuple[str, str | None]] = {
-    "ask_memory": ("Looking through your memory", "unequal"), "about_me": ("Recalling what I know about you", "unequal"),
-    "remember": ("Saving that to your memory", "unequal"), "whats_due": ("Checking what's due", "unequal"),
-    "pending_tasks": ("Checking your pending work", "unequal"), "do_pending_tasks": ("Starting your pending work", "unequal"),
-    "add_todo": ("Adding to your to-dos", "unequal"), "session_recap": ("Recalling our conversation", "unequal"),
+    "ask_memory": ("Looking through your memory", "line"), "about_me": ("Recalling what I know about you", "line"),
+    "remember": ("Saving that to your memory", "line"), "whats_due": ("Checking what's due", "line"),
+    "pending_tasks": ("Checking your pending work", "line"), "do_pending_tasks": ("Starting your pending work", "line"),
+    "add_todo": ("Adding to your to-dos", "line"), "session_recap": ("Recalling our conversation", "line"),
     "my_calendar": ("Reading your calendar", "googlecalendar"), "read_inbox": ("Reading your email", "gmail"),
     "message_someone": ("Drafting a message to {who}", None),
     "open_site": ("Opening {site}", "web"),
-    "update_memory": ("Updating your memory", "unequal"),
+    "update_memory": ("Updating your memory", "line"),
     "add_reminder": ("Setting a reminder", "googlecalendar"), "schedule_task": ("Scheduling that", "googlecalendar"),
     "list_schedules": ("Checking your reminders", "googlecalendar"), "cancel_schedule": ("Cancelling a reminder", "googlecalendar"),
     "play_latest_video": ("Opening the latest {channel} video", "youtube"),
@@ -51,7 +51,7 @@ TOOLS: dict[str, tuple[str, str | None]] = {
     "open_on_laptop": ("Opening {app} on your laptop", "laptop"), "send_link_to_laptop": ("Opening a link on your laptop", "laptop"),
     "browse_in_background": ("Browsing in the background", "laptop"), "do_on_device": ("Handing work to your {device}", None),
     "run_task": ("Starting a team of agents", "agents"), "task_status": ("Checking on a task", "agents"),
-    "my_devices": ("Checking your devices", "unequal"), "answer_approval": ("Recording your answer", "unequal"),
+    "my_devices": ("Checking your devices", "line"), "answer_approval": ("Recording your answer", "line"),
     "market_today": ("Checking the market on Groww", "groww"), "play_video": ("Finding videos on YouTube", "youtube"), "ask_user": ("Asking you a quick question", None), "update_profile": ("Saving what you told me about you", None), "nearby": ("Looking for places nearby", "googlemaps"), "reschedule": ("Changing the reminder time", "googlecalendar"), "change_calendar_item": ("Updating your schedule", "googlecalendar"), "groww_portfolio": ("Checking your Groww portfolio", "groww"), "groww_price": ("Getting prices from Groww", "groww"),
     "groww_orders": ("Reading your Groww orders", "groww"), "groww_place_order": ("Preparing your Groww order", "groww"),
     "groww_cancel_order": ("Preparing to cancel a Groww order", "groww"),
@@ -107,7 +107,7 @@ def approval_brand(action_type: str, title: str = "") -> str | None:
     return "groww" if "groww" in (title or "").lower() else None
 
 
-ROLE_BRAND = {"memory": "unequal", "research": "web", "browser": "googlechrome", "webjob": "web", "phone": "phone",
+ROLE_BRAND = {"memory": "line", "research": "web", "browser": "googlechrome", "webjob": "web", "phone": "phone",
               "document": "agents", "email": "gmail", "comms": "gmail", "reminder": "googlecalendar"}
 ROLE_LABEL = {"memory": "Memory", "research": "Research", "browser": "Browser", "webjob": "Web job", "phone": "Phone",
               "document": "Document", "email": "Email", "comms": "Message", "reminder": "Reminder"}
@@ -157,7 +157,7 @@ def step_info(tool: str, args: dict | None) -> dict:
         label = template.format(**fill)
     except (KeyError, IndexError):
         label = template
-    return {"label": label, "brand": brand or _brand_from_args(args) or "unequal"}
+    return {"label": label, "brand": brand or _brand_from_args(args) or "line"}
 
 
 def activity(events: list[dict]) -> list[dict]:

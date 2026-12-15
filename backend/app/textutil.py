@@ -12,7 +12,7 @@ _NUMBERED = re.compile(r"^[ \t]*(\d+)[.)]\s+", re.M)
 _LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
 
 
-_ADDRESS = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hey there)[\s,]+)?(?:friday|unequal)\b[\s,.:!-]*", re.I)
+_ADDRESS = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hey there)[\s,]+)?(?:friday|line)\b[\s,.:!-]*", re.I)
 
 
 def strip_address(text: str) -> str:

@@ -1,4 +1,4 @@
-"""Upload and start the private Unequal stack on an already provisioned EC2 VM."""
+"""Upload and start the private Line stack on an already provisioned EC2 VM."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, type=ipaddress.IPv4Address)
     parser.add_argument("--region", choices=("us-west-2", "us-east-1"), default="us-west-2")
-    parser.add_argument("--key", type=Path, default=STATE / "unequal-operator")
+    parser.add_argument("--key", type=Path, default=STATE / "line-operator")
     parser.add_argument("--domain", default="", help="serve on ports 80 and 443 with HTTPS under this name (for example 1-2-3-4.sslip.io)")
     parser.add_argument("--rotate-token", action="store_true", help="make a new access token: every device that had the old one is signed out")
     parser.add_argument("--tester", action="append", default=[], metavar="NAME",
@@ -59,7 +59,7 @@ def main() -> None:
         state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
         print("Access token rotated: every device must connect again.", flush=True)
     if args.domain:                                # the owner's one-click link (with the token; gitignored, never share it)
-        (STATE / "Unequal Cloud (public).url").write_text(
+        (STATE / "Line Cloud (public).url").write_text(
             "[InternetShortcut]" + chr(10) + "URL=https://" + args.domain + "/?token=" + state["app_token"] + chr(10), encoding="utf-8")
     # One private copy per tester (see testers.py): remembered across deploys so adding a person never removes another.
     import testers as tester_tools
@@ -83,7 +83,7 @@ def main() -> None:
         raise SystemExit("SSH did not become available from this workstation.")
 
     subprocess.run([*ssh, "cloud-init status --wait && docker compose version"], check=True)
-    bundle = STATE / "unequal-cloud.tar.gz"
+    bundle = STATE / "line-cloud.tar.gz"
     with tarfile.open(bundle, "w:gz") as archive:
         for path in MANIFEST:
             archive.add(ROOT / path, arcname=path, filter=bundle_filter)
@@ -93,13 +93,13 @@ def main() -> None:
                 generated = STATE / arcname.split("/")[-1]
                 generated.write_text(text, encoding="utf-8")
                 archive.add(generated, arcname=arcname)
-    subprocess.run(["scp", *options, str(bundle), target + ":unequal-cloud.tar.gz"], check=True)
-    subprocess.run([*ssh, "mkdir -p ~/unequal && tar -xzf ~/unequal-cloud.tar.gz -C ~/unequal"], check=True)
+    subprocess.run(["scp", *options, str(bundle), target + ":line-cloud.tar.gz"], check=True)
+    subprocess.run([*ssh, "mkdir -p ~/line && tar -xzf ~/line-cloud.tar.gz -C ~/line"], check=True)
 
     # Only send the app runtime settings. AWS CLI credentials stay on the workstation.
     variables = {
         "AWS_REGION": args.region, "APP_TOKEN": state["app_token"], "MEM0_TOKEN": state["mem0_token"],
-        "LIVEKIT_API_KEY": "unequal", "LIVEKIT_API_SECRET": state["livekit_secret"],
+        "LIVEKIT_API_KEY": "line", "LIVEKIT_API_SECRET": state["livekit_secret"],
         "OPENAI_API_KEY": os.environ["OPENAI_API_KEY"],
         "OPENAI_FAST_MODEL": os.getenv("OPENAI_FAST_MODEL", "gpt-6-luna"),
         "VOICE_LIVE_ENABLED": "0", "LIVEKIT_PUBLIC_URL": "ws://127.0.0.1:17880",
@@ -122,15 +122,15 @@ def main() -> None:
     if any("\n" in value or "\r" in value or "'" in value for value in variables.values()):
         raise SystemExit("A deployment setting contains an unsupported character.")
     dotenv = "".join(f"{key}='{value}'\n" for key, value in variables.items()).encode()
-    subprocess.run([*ssh, "cd ~/unequal && umask 077 && cat > deploy/stack.env.tmp && mv deploy/stack.env.tmp deploy/stack.env"],
+    subprocess.run([*ssh, "cd ~/line && umask 077 && cat > deploy/stack.env.tmp && mv deploy/stack.env.tmp deploy/stack.env"],
                    input=dotenv, check=True)
 
     compose = "docker compose --progress plain --env-file deploy/stack.env -f deploy/compose.yaml --profile live" + (" --profile public" if args.domain else "") + (" -f deploy/compose.testers.yaml" if names else "")
     up = f"{compose} up -d --build --wait"
-    subprocess.run([*ssh, f"cd ~/unequal && ({up} > ~/unequal-deploy.log 2>&1 || "
-                    "{ tail -60 ~/unequal-deploy.log; exit 1; }) && " + f"{compose} ps"], check=True)
+    subprocess.run([*ssh, f"cd ~/line && ({up} > ~/line-deploy.log 2>&1 || "
+                    "{ tail -60 ~/line-deploy.log; exit 1; }) && " + f"{compose} ps"], check=True)
     if args.domain:                                # a replaced Caddyfile is not seen by the running gateway: recreate it (certificates are kept)
-        subprocess.run([*ssh, f"cd ~/unequal && {compose} up -d --force-recreate --no-deps gateway"], check=True)
+        subprocess.run([*ssh, f"cd ~/line && {compose} up -d --force-recreate --no-deps gateway"], check=True)
     subprocess.run([*ssh, "curl --fail --silent http://127.0.0.1:8080/health"], check=True)
     if names:                                      # one link per person, with their own token: local file, gitignored, send each person only theirs
         links = STATE / "Tester links.txt"

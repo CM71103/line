@@ -32,7 +32,7 @@ function Invoke-Aws([string[]]$arguments) {
 }
 
 $null = Invoke-Aws @('sts', 'get-caller-identity')
-$instances = @(Invoke-Aws @('ec2','describe-instances','--filters','Name=tag:Project,Values=Unequal',
+$instances = @(Invoke-Aws @('ec2','describe-instances','--filters','Name=tag:Project,Values=Line',
     'Name=instance-state-name,Values=pending,running,stopping,stopped','--query','Reservations[].Instances[]'))
 if ($instances.Count) {
     $instances | Select-Object InstanceId,InstanceType,PublicIpAddress,@{n='State';e={$_.State.Name}}
@@ -45,9 +45,9 @@ $subnet = Invoke-Aws @('ec2','describe-subnets','--filters',"Name=vpc-id,Values=
     '--query','Subnets[0].SubnetId')
 if (!$subnet) { throw "No default subnet in $Region." }
 $group = Invoke-Aws @('ec2','describe-security-groups','--filters',"Name=vpc-id,Values=$vpc",
-    'Name=group-name,Values=unequal-ssh','--query','SecurityGroups[0].GroupId')
+    'Name=group-name,Values=line-ssh','--query','SecurityGroups[0].GroupId')
 if (!$group) {
-    $group = Invoke-Aws @('ec2','create-security-group','--group-name','unequal-ssh','--description','Unequal operator SSH',
+    $group = Invoke-Aws @('ec2','create-security-group','--group-name','line-ssh','--description','Line operator SSH',
         '--vpc-id',$vpc,'--query','GroupId')
 }
 $ranges = @(Invoke-Aws @('ec2','describe-security-groups','--group-ids',$group,'--query',
@@ -55,7 +55,7 @@ $ranges = @(Invoke-Aws @('ec2','describe-security-groups','--group-ids',$group,'
 if ($SshCidr -notin $ranges) {
     $null = Invoke-Aws @('ec2','authorize-security-group-ingress','--group-id',$group,'--protocol','tcp','--port','22','--cidr',$SshCidr)
 }
-$keyName = 'unequal-operator'
+$keyName = 'line-operator'
 $keys = @(Invoke-Aws @('ec2','describe-key-pairs','--filters',"Name=key-name,Values=$keyName",'--query','KeyPairs[].KeyName'))
 if ($keyName -notin $keys) {
     $null = Invoke-Aws @('ec2','import-key-pair','--key-name',$keyName,'--public-key-material',"fileb://$publicKey")
@@ -68,8 +68,8 @@ $result = Invoke-Aws @('ec2','run-instances','--image-id',$ami,'--instance-type'
     '--key-name',$keyName,'--subnet-id',$subnet,'--security-group-ids',$group,'--associate-public-ip-address',
     '--metadata-options','HttpTokens=required','--user-data',"file://$bootPath",
     '--block-device-mappings',"DeviceName=$rootDevice,Ebs={VolumeSize=24,VolumeType=gp3,Encrypted=true}",
-    '--tag-specifications','ResourceType=instance,Tags=[{Key=Name,Value=unequal},{Key=Project,Value=Unequal}]',
-    '--client-token',"unequal-ec2-$Region",'--query','Instances[0].InstanceId')
+    '--tag-specifications','ResourceType=instance,Tags=[{Key=Name,Value=line},{Key=Project,Value=Line}]',
+    '--client-token',"line-ec2-$Region",'--query','Instances[0].InstanceId')
 $null = Invoke-Aws @('ec2','wait','instance-running','--instance-ids',$result)
 Invoke-Aws @('ec2','describe-instances','--instance-ids',$result,'--query',
     'Reservations[0].Instances[0].{InstanceId:InstanceId,PublicIpAddress:PublicIpAddress,State:State.Name}')

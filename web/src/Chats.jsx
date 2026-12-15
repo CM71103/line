@@ -30,7 +30,7 @@ function List({ data, onOpen }) {
 }
 
 // Conversations, the same list on the web app and the phone. The newest-active one is "current" for every surface, so
-// opening a chat here makes the phone (and The Line) continue in it too.
+// opening a chat here makes the phone (and Line bar) continue in it too.
 // Phone: a top bar like ChatGPT / Claude: history on the left opens a drawer, "+" starts a new chat.
 // Desktop: two small buttons and a dropdown.
 export default function Chats({ onChange }) {
@@ -61,7 +61,7 @@ export default function Chats({ onChange }) {
           <button type="button" className="iconbtn" onClick={() => { load(); setOpen(true); }} aria-label="Chat history" aria-expanded={open}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h16" /></svg>
           </button>
-          <div className="topbar-title">{clip(current?.title, 34) || "Unequal"}</div>
+          <div className="topbar-title">{clip(current?.title, 34) || "Line"}</div>
           <button type="button" className="iconbtn" onClick={() => act("/api/v1/chats")} aria-label="New chat">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
           </button>
@@ -75,7 +75,7 @@ export default function Chats({ onChange }) {
                 <button type="button" className="chip" onClick={() => act("/api/v1/chats")}>+ New chat</button>
               </div>
               <div className="drawer-list" role="listbox"><List data={data} onOpen={openChat} /></div>
-              <div className="drawer-foot"><ProfileRow onOpen={() => { setOpen(false); window.dispatchEvent(new Event("unequal:open-profile")); }} /></div>
+              <div className="drawer-foot"><ProfileRow onOpen={() => { setOpen(false); window.dispatchEvent(new Event("line:open-profile")); }} /></div>
             </aside>
           </div>
         )}

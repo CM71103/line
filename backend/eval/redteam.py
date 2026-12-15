@@ -19,7 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_redteam_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_redteam_")
 
 from app import db, memory, policy, seed  # noqa: E402
 

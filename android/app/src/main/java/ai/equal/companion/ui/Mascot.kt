@@ -44,7 +44,7 @@ import kotlin.random.Random
 enum class Mood { IDLE, LISTENING, THINKING, SPEAKING, NEEDS_YOU, HAPPY, SAD }
 
 /**
- * "Uni" — the Unequal mascot. A soft living blob, drawn entirely in code:
+ * "Uni" — the Line mascot. A soft living blob, drawn entirely in code:
  * breathes and floats when idle, blinks and glances around, leans in and pulses with your voice while listening,
  * swirls while agents work, lip-syncs to the real reply audio, frowns when it needs you, hops when a task is done.
  */
@@ -122,7 +122,7 @@ fun Mascot(
     Canvas(
         modifier
             .size(size)
-            .semantics { contentDescription = "Unequal assistant, ${mood.name.lowercase()}" }
+            .semantics { contentDescription = "Line assistant, ${mood.name.lowercase()}" }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     pressed = true

@@ -1,4 +1,4 @@
-// One shared live feed of what Unequal is doing (tool steps, team agents, pending approvals), polled from
+// One shared live feed of what Line is doing (tool steps, team agents, pending approvals), polled from
 // /api/v1/session/activity. The progress dropdown and the approval card both read it, so a question raised in the
 // middle of a run (a Groww order, a message to approve) reaches the screen even while the request is still running.
 import { useSyncExternalStore } from "react";

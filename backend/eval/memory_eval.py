@@ -4,7 +4,7 @@ prompt-injections.
 
 Systems compared on the SAME data and questions:
   naive   : typical RAG over everything stored — keyword overlap, no history, no quarantine
-  v2      : Unequal Memory v2 — FTS5 + recency/person/due boosts, current facts only, quarantine, abstention
+  v2      : Line Memory v2 — FTS5 + recency/person/due boosts, current facts only, quarantine, abstention
 
 Metrics (deterministic, no LLM needed):
   hit@1 / hit@3      gold fact ranked first / in top 3
@@ -29,7 +29,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_memeval_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_memeval_")
 
 from app import db, memory, seed  # noqa: E402
 from app.memory_ask import MIN_SCORE  # noqa: E402

@@ -1,4 +1,4 @@
-# Unequal on EC2
+# Line on EC2
 
 Use only `us-west-2` or `us-east-1`. The provisioning script creates one Amazon Linux 2023 `t3.medium` with an encrypted 24 GiB root disk and SSH access from the operator's IPv4 address. Compose runs the backend, one LiveKit node, and a private Mem0 service. Its named volumes keep SQLite and the Mem0 index across container restarts.
 
@@ -7,16 +7,16 @@ Use only `us-west-2` or `us-east-1`. The provisioning script creates one Amazon 
 Configure an AWS CLI profile locally. If your event credentials are temporary, save the session token in the same profile. The EC2 instance needs no AWS CLI credentials for this stack.
 
 ```powershell
-.\tools\aws.bat sts get-caller-identity --region us-west-2 --profile unequal
-ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\unequal-ec2"
-.\deploy\ec2.ps1 -Region us-west-2 -Profile unequal -SshCidr "YOUR_PUBLIC_IPV4/32" -PublicKeyPath "$env:USERPROFILE\.ssh\unequal-ec2.pub"
+.\tools\aws.bat sts get-caller-identity --region us-west-2 --profile line
+ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\line-ec2"
+.\deploy\ec2.ps1 -Region us-west-2 -Profile line -SshCidr "YOUR_PUBLIC_IPV4/32" -PublicKeyPath "$env:USERPROFILE\.ssh\line-ec2.pub"
 ```
 
 The script reuses a tagged VM if it finds one. EC2, its IPv4 address, and retained storage can incur charges. Use the AWS console or CLI to stop resources when no longer needed.
 
 ## Upload and run
 
-With the generated key at `backend/data/ec2/unequal-operator`, run the publisher from the repository root. It uses the saved OpenAI key and creates the stack's app, Mem0, and LiveKit secrets locally. The AWS credentials stay on the workstation.
+With the generated key at `backend/data/ec2/line-operator`, run the publisher from the repository root. It uses the saved OpenAI key and creates the stack's app, Mem0, and LiveKit secrets locally. The AWS credentials stay on the workstation.
 
 ```powershell
 .\backend\.venv\Scripts\python.exe deploy/publish.py --host VM_IP --region us-west-2
@@ -27,18 +27,18 @@ For a manual deployment, use the steps below.
 Bundle the source and configuration templates. Transfer the bundle over SSH. Keep provider keys and AWS credentials out of the archive.
 
 ```powershell
-tar -czf unequal-cloud.tar.gz backend/Dockerfile backend/Dockerfile.voice backend/.dockerignore backend/requirements.txt backend/requirements-voice.txt backend/voice_agent.py backend/app backend/eval/results deploy/Dockerfile.mem0 deploy/.dockerignore deploy/mem0_service.py deploy/compose.yaml deploy/livekit.yaml deploy/Caddyfile deploy/.env.example
-scp -i "$env:USERPROFILE\.ssh\unequal-ec2" unequal-cloud.tar.gz ec2-user@VM_IP:~/
-ssh -i "$env:USERPROFILE\.ssh\unequal-ec2" ec2-user@VM_IP
+tar -czf line-cloud.tar.gz backend/Dockerfile backend/Dockerfile.voice backend/.dockerignore backend/requirements.txt backend/requirements-voice.txt backend/voice_agent.py backend/app backend/eval/results deploy/Dockerfile.mem0 deploy/.dockerignore deploy/mem0_service.py deploy/compose.yaml deploy/livekit.yaml deploy/Caddyfile deploy/.env.example
+scp -i "$env:USERPROFILE\.ssh\line-ec2" line-cloud.tar.gz ec2-user@VM_IP:~/
+ssh -i "$env:USERPROFILE\.ssh\line-ec2" ec2-user@VM_IP
 ```
 
 On the VM, wait for cloud-init to finish, unpack the bundle, and create an owner-readable environment file.
 
 ```bash
 cloud-init status --wait
-mkdir -p ~/unequal
-tar -xzf ~/unequal-cloud.tar.gz -C ~/unequal
-cd ~/unequal
+mkdir -p ~/line
+tar -xzf ~/line-cloud.tar.gz -C ~/line
+cd ~/line
 umask 077
 cp deploy/.env.example deploy/stack.env
 chmod 600 deploy/stack.env
@@ -50,15 +50,15 @@ curl --fail http://127.0.0.1:8080/health
 
 Set the OpenAI key and generate distinct values for `APP_TOKEN`, `MEM0_TOKEN`, and `LIVEKIT_API_SECRET` with `openssl rand -hex 32`. Set `AWS_REGION` to the selected region. SQLite remains the source of truth. Mem0 indexes explicit, active, non-sensitive user facts as a fallback for memory questions. It uses the OpenAI embedding provider in this setup. Keep both data volumes when moving or backing up the stack.
 
-## Open the app and pair The Line
+## Open the app and pair Line bar
 
 For the initial private deployment, forward the app port to your workstation.
 
 ```powershell
-ssh -N -i "$env:USERPROFILE\.ssh\unequal-ec2" -L 18080:127.0.0.1:8080 ec2-user@VM_IP
+ssh -N -i "$env:USERPROFILE\.ssh\line-ec2" -L 18080:127.0.0.1:8080 ec2-user@VM_IP
 ```
 
-Open `http://127.0.0.1:18080/app2/?token=APP_TOKEN` with the token from the VM environment file. Run the existing desktop companion with `UNEQUAL_URL=http://127.0.0.1:18080` and the same `APP_TOKEN` in its environment. The **The Line** switch is at the top left of Talk. It controls the connected Windows bar while keeping the same session on the server.
+Open `http://127.0.0.1:18080/app2/?token=APP_TOKEN` with the token from the VM environment file. Run the existing desktop companion with `LINE_URL=http://127.0.0.1:18080` and the same `APP_TOKEN` in its environment. The **Line bar** switch is at the top left of Talk. It controls the connected Windows bar while keeping the same session on the server.
 
 ## Public HTTPS and live voice
 

@@ -2,7 +2,7 @@
 device that is offline.
 
 "Do this on my PC" from the phone while the laptop is closed -> the task is QUEUED for the desktop with the session
-context. When the desktop checks in again, Unequal asks for approval to run the pending tasks; approved tasks start,
+context. When the desktop checks in again, Line asks for approval to run the pending tasks; approved tasks start,
 declined ones are cancelled. Nothing runs on a device without the user seeing it first."""
 
 from __future__ import annotations

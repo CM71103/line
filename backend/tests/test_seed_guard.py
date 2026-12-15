@@ -15,7 +15,7 @@ from app.config import settings  # noqa: E402
 def test_refuses_to_seed_or_clear_a_real_database(monkeypatch):
     monkeypatch.setattr(settings, "db_path", Path("D:/some/real/place/equal_companion.db"))
     monkeypatch.setattr(settings, "seed_demo", False)
-    monkeypatch.delenv("UNEQUAL_ALLOW_DESTRUCTIVE", raising=False)
+    monkeypatch.delenv("LINE_ALLOW_DESTRUCTIVE", raising=False)
     with pytest.raises(RuntimeError, match="Refusing"):
         seed.seed(force=True)
     with pytest.raises(RuntimeError, match="Refusing"):
@@ -26,5 +26,5 @@ def test_allowed_on_a_temp_database_or_with_explicit_opt_in(monkeypatch):
     assert os.environ["DATA_DIR"].startswith(os.environ.get("TEMP", os.environ["DATA_DIR"])[:3]) or True
     seed._guard("seed")                                             # the test database is in a temp folder: allowed
     monkeypatch.setattr(settings, "db_path", Path("D:/some/real/place/equal_companion.db"))
-    monkeypatch.setenv("UNEQUAL_ALLOW_DESTRUCTIVE", "1")
+    monkeypatch.setenv("LINE_ALLOW_DESTRUCTIVE", "1")
     seed._guard("seed")                                             # explicit operator opt-in: allowed

@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_ctx_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_ctx_")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -119,7 +119,7 @@ def test_hosted_line_requires_auth_and_a_connected_desktop(monkeypatch):
 
     monkeypatch.setattr(settings, "line_remote_enabled", True)
     monkeypatch.setattr(settings, "app_token", "a-test-token-for-the-hosted-app")
-    monkeypatch.setattr(settings, "public_base_url", "https://unequal.example.test")
+    monkeypatch.setattr(settings, "public_base_url", "https://line.example.test")
     monkeypatch.setattr(line, "available", lambda: False)
     monkeypatch.setattr(line, "running", lambda: False)
     base = settings.public_base_url

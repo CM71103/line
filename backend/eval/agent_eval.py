@@ -19,7 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="unequal_agenteval_"))
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="line_agenteval_"))
 os.environ.setdefault("EMBEDDINGS", "0")
 try:
     from dotenv import load_dotenv

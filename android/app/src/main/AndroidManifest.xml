@@ -34,7 +34,7 @@
         android:name=".EqualApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="Unequal AI"
+        android:label="Line"
         android:supportsRtl="true"
         android:theme="@style/Theme.Equal"
         android:usesCleartextTraffic="true">
@@ -48,12 +48,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- unequal://pair?server=...&token=... : the QR on the home page connects this phone to that server -->
+            <!-- lineoss://pair?server=...&token=... : the QR on the home page connects this phone to that server -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="unequal" android:host="pair" />
+                <data android:scheme="lineoss" android:host="pair" />
             </intent-filter>
             <!-- Share anything with Equal (PRD 2.2) -->
             <intent-filter>
@@ -71,7 +71,7 @@
         <service
             android:name=".context.NotificationCatcher"
             android:exported="false"
-            android:label="Unequal context"
+            android:label="Line context"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -80,7 +80,7 @@
 
         <receiver android:name=".device.ReminderReceiver" android:exported="false" />
 
-        <!-- The floating head (like Messenger chat heads): a small button over other apps showing what Unequal is doing -->
+        <!-- The floating head (like Messenger chat heads): a small button over other apps showing what Line is doing -->
         <service
             android:name=".device.BubbleService"
             android:exported="false"
@@ -93,7 +93,7 @@
         <service
             android:name=".device.PhoneHands"
             android:exported="false"
-            android:label="Unequal phone hands"
+            android:label="Line phone hands"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

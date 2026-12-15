@@ -1,4 +1,4 @@
-"""The Line: Unequal as a thin floating bar at the top of the screen, over every app and the desktop.
+"""Line bar: Line as a thin floating bar at the top of the screen, over every app and the desktop.
 
 Drag it to move, use the keyboard button to type, or press Ctrl+Space to mute and unmute.
 Uses Windows' built-in Edge WebView2 (via pywebview) —
@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import webview
 
-BACKEND = os.getenv("UNEQUAL_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')}").rstrip("/")
+BACKEND = os.getenv("LINE_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')}").rstrip("/")
 TOKEN = os.getenv("APP_TOKEN", "")
 HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
 W, PILL_H = 440, 46
@@ -33,7 +33,7 @@ def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
         import ctypes
         from ctypes import wintypes
         user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
-        hwnd = int(win.native.Handle.ToInt64()) if hasattr(win.native, "Handle") else user32.FindWindowW(None, "Unequal")
+        hwnd = int(win.native.Handle.ToInt64()) if hasattr(win.native, "Handle") else user32.FindWindowW(None, "Line")
         rect = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         s = (rect.right - rect.left) / W            # DPI scale (physical px per CSS px)
@@ -117,7 +117,7 @@ def _follow_visibility(api: LineApi) -> None:
 
 
 def _presence() -> None:
-    """Tell Unequal the laptop is online (queued tasks for it get offered the moment this starts)."""
+    """Tell Line the laptop is online (queued tasks for it get offered the moment this starts)."""
     import platform
     body = json.dumps({"device": "desktop", "name": platform.node() or "Laptop"}).encode()
     while True:
@@ -147,7 +147,7 @@ def _single_instance() -> bool:
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.CreateMutexW.restype = wintypes.HANDLE
-    handle = kernel.CreateMutexW(None, False, "Local\\UnequalTheLine")
+    handle = kernel.CreateMutexW(None, False, "Local\\LineTheLine")
     return bool(handle) and ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
 
 
@@ -160,7 +160,7 @@ def main() -> None:
     except Exception:
         pass
     url = f"{BACKEND}/overlay?v={int(time.time())}" + (f"&token={TOKEN}" if TOKEN else "")      # fresh each start: no stale bar
-    win = webview.create_window("Unequal", url, width=W, height=H_COLLAPSED,
+    win = webview.create_window("Line", url, width=W, height=H_COLLAPSED,
                                 x=(api.screen_w - W) // 2, y=4, frameless=True, on_top=True, transparent=False, background_color="#FFFFFF",   # shape = SetWindowRgn, never a black backdrop
 
                                 easy_drag=False, resizable=False, shadow=False, focus=True, min_size=(W, H_COLLAPSED))

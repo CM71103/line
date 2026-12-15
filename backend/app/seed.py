@@ -19,7 +19,7 @@ def tracker_url() -> str:
 def _guard(action: str) -> None:
     """Seeding and clearing REPLACE the user's profile, people and memories. They may only touch a throwaway database
     (a temp folder, as tests and evals use), the explicit SEED_DEMO demo mode, or when the operator opts in with
-    UNEQUAL_ALLOW_DESTRUCTIVE=1. (A test once ran seed(force=True) against the real database.)"""
+    LINE_ALLOW_DESTRUCTIVE=1. (A test once ran seed(force=True) against the real database.)"""
     import os
     import tempfile
     from pathlib import Path
@@ -28,9 +28,9 @@ def _guard(action: str) -> None:
         in_temp = temp in Path(settings.db_path).resolve().parents
     except OSError:
         in_temp = False
-    if not (in_temp or settings.seed_demo or os.getenv("UNEQUAL_ALLOW_DESTRUCTIVE") == "1"):
+    if not (in_temp or settings.seed_demo or os.getenv("LINE_ALLOW_DESTRUCTIVE") == "1"):
         raise RuntimeError(f"Refusing to {action} the real database ({settings.db_path}). Use a temp DATA_DIR, SEED_DEMO=1, "
-                           f"or UNEQUAL_ALLOW_DESTRUCTIVE=1 if you really mean it.")
+                           f"or LINE_ALLOW_DESTRUCTIVE=1 if you really mean it.")
 
 
 def seed(force: bool = False) -> bool:

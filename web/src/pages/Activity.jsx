@@ -33,7 +33,7 @@ function whenText(iso) {
   return `${day}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
-// Reminders (Unequal tells you) and scheduled tasks (Unequal does it). Add here, or just say it to Unequal.
+// Reminders (Line tells you) and scheduled tasks (Line does it). Add here, or just say it to Line.
 function Scheduled() {
   const { data, reload } = useApi("/api/v1/schedules", { every: 5000 });
   const [text, setText] = useState("");
@@ -62,12 +62,12 @@ function Scheduled() {
         <h2>Scheduled</h2>
         <button type="button" className="chip" onClick={() => setFormOpen(!formOpen)} aria-expanded={formOpen}>{formOpen ? "Close" : "+ Add"}</button>
       </div>
-      {formOpen && <p className="muted">A reminder tells you. A task is done by Unequal at the time. You can also just say it: “remind me at 6”.</p>}
+      {formOpen && <p className="muted">A reminder tells you. A task is done by Line at the time. You can also just say it: “remind me at 6”.</p>}
       {formOpen && <form className="schedform" onSubmit={add}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={doIt ? "What should Unequal do? e.g. read me the news" : "Remind me to… e.g. call Raj"} aria-label="What" />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={doIt ? "What should Line do? e.g. read me the news" : "Remind me to… e.g. call Raj"} aria-label="What" />
         <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} aria-label="When" />
         <select value={repeat} onChange={(e) => setRepeat(e.target.value)} aria-label="Repeat">{REPEAT.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-        <label className="check"><input type="checkbox" checked={doIt} onChange={(e) => setDoIt(e.target.checked)} /> Unequal does it</label>
+        <label className="check"><input type="checkbox" checked={doIt} onChange={(e) => setDoIt(e.target.checked)} /> Line does it</label>
         <button className="chip primary" disabled={busy || !text.trim()}>Add</button>
       </form>}
       {err && <p className="muted err">{err}</p>}
@@ -100,7 +100,7 @@ export default function Activity() {
   const cancel = async (id) => { await api(`/api/v1/tasks/${id}/cancel`, { method: "POST" }); reload(); };
 
   return (
-    <Page title="Activity" sub="Everything Unequal has done or is doing for you.">
+    <Page title="Activity" sub="Everything Line has done or is doing for you.">
       <Scheduled />
       <div className="filters">{FILTERS.map(([k, l]) => <button key={k} className={`chip ${filter === k ? "on" : ""}`} onClick={() => setFilter(k)}>{l}</button>)}</div>
       {tasks.length === 0 ? <Empty hint="Ask for something on the Talk screen.">Nothing here yet.</Empty> : (

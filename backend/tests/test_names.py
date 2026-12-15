@@ -3,7 +3,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="unequal_names_"))
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="line_names_"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import db, names, seed  # noqa: E402

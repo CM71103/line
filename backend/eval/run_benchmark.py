@@ -3,7 +3,7 @@
   A  Base Saaras          : Sarvam Saaras STT, auto language, nothing else. Contact matching = what a typical
                             assistant does: exact contact-name match, first hit wins.
   B  + contact keyterms   : Saaras biased with the user's contact names/aliases (keyterms). Same naive matching.
-  C  Unequal harness      : B + script-agnostic phonetic name correction + safe entity resolution
+  C  Line harness      : B + script-agnostic phonetic name correction + safe entity resolution
                             (ambiguous names are asked about, never guessed).
 
 Metrics per system:
@@ -34,7 +34,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="unequal_eval_"))  # isolated demo contacts
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="line_eval_"))  # isolated demo contacts
 
 from app import db, memory, names, seed, voice  # noqa: E402
 from eval.clips import CLIPS  # noqa: E402
@@ -42,7 +42,7 @@ from eval.clips import CLIPS  # noqa: E402
 ARMS = {
     "A": ("Base Saaras", dict(use_keyterms=False, correct=False)),
     "B": ("+ contact keyterms", dict(use_keyterms=True, correct=False)),
-    "C": ("Unequal harness", dict(use_keyterms=True, correct=True)),
+    "C": ("Line harness", dict(use_keyterms=True, correct=True)),
 }
 AUDIO_EXT = (".wav", ".m4a", ".mp3", ".ogg", ".webm", ".aac", ".flac")
 MIME = {".wav": "audio/wav", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".webm": "audio/webm",
@@ -148,14 +148,14 @@ async def main(fresh: bool) -> None:
 
 def write_reports(summary: dict, rows: list[dict]) -> None:
     n = rows and len(rows)
-    md = ["# Unequal AI — same recordings, three systems", "",
+    md = ["# Line — same recordings, three systems", "",
           f"{n} real voice commands (Telugu/Hindi/English code-mixed, Indian names). Contacts: demo address book.", "",
           "| System | WER* ↓ | Name found ↑ | Right person ↑ | **Wrong person ↓** | Asked “which one?” |",
           "|---|---|---|---|---|---|"]
     for arm, s in summary.items():
         md.append(f"| {arm}. {s['label']} | {s['wer']:.1%} | {s['found']}/{n} | {s['right']}/{n} | **{s['wrong']}/{n}** | {s['asked']}/{n} |")
     md += ["", "*WER after script-agnostic normalisation (Telugu, Devanagari and Latin spellings compared by sound).",
-           "", "## Per clip", "", "| Clip | Said | A | B | C (Unequal) |", "|---|---|---|---|---|"]
+           "", "## Per clip", "", "| Clip | Said | A | B | C (Line) |", "|---|---|---|---|---|"]
     mark = lambda r: "✔" if r["right"] else ("❓ asked" if r["asked"] else ("✘ WRONG" if r["wrong"] else "· missed"))  # noqa: E731
     for r in rows:
         md.append(f"| {r['id']} | {r['ref']} | " + " | ".join(f"{mark(r['arms'][a])}<br>`{r['arms'][a]['text']}`" for a in ARMS) + " |")
@@ -172,7 +172,7 @@ def write_reports(summary: dict, rows: list[dict]) -> None:
                 f"<b>{mark(r['arms'][a])}</b><br>{html.escape(r['arms'][a]['text'])}</td>" for a in ARMS) + "</tr>"
         for r in rows)
     page = f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Unequal AI voice benchmark</title><style>
+<title>Line voice benchmark</title><style>
 body{{font-family:Segoe UI,system-ui,sans-serif;background:#0e1116;color:#e8ebf0;margin:0;padding:24px 16px;max-width:1200px;margin:auto}}
 h1{{font-size:24px}} .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:18px 0}}
 .stat{{background:#171b22;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:4px}}

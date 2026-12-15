@@ -1,7 +1,7 @@
 """The home page (`/`) and phone pairing (`/pair`): scan the QR, the phone connects to this server.
 
 The QR holds the address of THIS server (the PC's address on the hotspot, or the cloud address) and, when the server has an
-access token, the token. Any number of phones and laptops can scan the same QR: they all talk to the same Unequal and share
+access token, the token. Any number of phones and laptops can scan the same QR: they all talk to the same Line and share
 its memory. Nothing here stores a secret; the token is only read from the server's own settings."""
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ def home_html(request: Request) -> str:
     tokq = f"?token={quote(settings.app_token)}" if settings.app_token and authed(request) else ""
     qr = qr_svg(link)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Unequal</title>{FONTS}<style>{STYLE}
+<title>Line</title>{FONTS}<style>{STYLE}
 .wrap{{min-height:100vh;display:grid;grid-template-columns:1.15fr 1fr;gap:56px;align-items:center;max-width:1180px;margin:0 auto;padding:48px 32px}}
 .mark{{display:flex;align-items:center;gap:12px;font-weight:600;letter-spacing:.02em}}
 .logo{{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center}}
@@ -103,7 +103,7 @@ footer{{margin-top:36px;color:var(--muted);font-size:13px}}
 @media(max-width:860px){{.wrap{{grid-template-columns:1fr;gap:32px;padding:28px 20px}}ul{{grid-template-columns:1fr}}}}
 </style></head><body><main class="wrap">
 <section>
-<div class="mark"><span class="logo"><svg viewBox="30 36 48 36"><path fill="#0a0a0a" d="M36,40h36v7H36zM36,51h36v7H36zM36,62h24v7H36z"/></svg></span>Unequal</div>
+<div class="mark"><span class="logo"><svg viewBox="30 36 48 36"><path fill="#0a0a0a" d="M36,40h36v7H36zM36,51h36v7H36zM36,62h24v7H36z"/></svg></span>Line</div>
 <h1>One private agent for your phone and your PC.</h1>
 <p class="lead">Speak in Telugu, Hindi or English. It remembers you, works on both devices, reads your mail and the news, and asks before it sends anything or moves money.</p>
 <ul>
@@ -112,13 +112,13 @@ footer{{margin-top:36px;color:var(--muted);font-size:13px}}
 <li><b>Tools over MCP</b><span>Mail, web, Groww, calendar, phone and PC.</span></li>
 <li><b>Your choice</b><span>Run on APIs or on your own server.</span></li>
 </ul>
-<div class="row"><a class="btn" href="/app2/{tokq}">Open on this PC</a><a class="btn ghost" href="/download/unequal.apk">Android app</a></div>
+<div class="row"><a class="btn" href="/app2/{tokq}">Open on this PC</a><a class="btn ghost" href="/download/line.apk">Android app</a></div>
 <footer>Built by Suggala Sai Preetham &middot; Equal AI BUILDERS '26</footer>
 </section>
 <section class="card">
 <div class="qr">{qr}</div>
 <h2>Scan to connect your phone</h2>
-<p>Point your camera here. It joins this Unequal and shares its memory.</p>
+<p>Point your camera here. It joins this Line and shares its memory.</p>
 <p>A second phone or laptop? Scan the same code.</p>
 <p><span class="addr">{escape(shown)}</span></p>
 </section></main></body></html>"""
@@ -129,22 +129,22 @@ def pair_html(request: Request, token: str) -> str:
     tq = f"?token={quote(token)}" if token else ""
     ask = ""
     if settings.app_token and not token:        # no valid code came with the link: ask for it
-        ask = ('<div class="step"><b>Enter your access code</b><p>This Unequal is private. Type the code you were given.</p>'
+        ask = ('<div class="step"><b>Enter your access code</b><p>This Line is private. Type the code you were given.</p>'
                '<form onsubmit="location.href=&quot;/app2/?token=&quot;+encodeURIComponent(this.c.value);return false">'
                '<input name="c" type="password" autocomplete="off" placeholder="Access code" '
                'style="width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;font:inherit">'
                '<button class="btn" style="width:100%;margin-top:10px;cursor:pointer">Continue</button></form></div>')
-    deep = f"unequal://pair?server={quote(base, safe='')}" + (f"&token={quote(token, safe='')}" if token else "")
+    deep = f"lineoss://pair?server={quote(base, safe='')}" + (f"&token={quote(token, safe='')}" if token else "")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Connect to Unequal</title>{FONTS}<style>{STYLE}
+<title>Connect to Line</title>{FONTS}<style>{STYLE}
 main{{max-width:520px;margin:0 auto;padding:36px 20px}}h1{{font-family:var(--serif);font-weight:400;font-size:36px;margin:0 0 8px}}
 p{{color:var(--muted);line-height:1.5}}.step{{border:1px solid var(--line);border-radius:18px;padding:18px;margin:14px 0}}
 .step b{{display:block;margin-bottom:4px;font-weight:600;color:var(--ink)}}.btn{{margin-top:10px;display:block;text-align:center}}
 </style></head><body><main>
-<h1>You are connected.</h1><p>This phone can now use the Unequal at <b>{escape(base)}</b>. Pick how you want to use it.</p>
-{ask}<div class="step"><b>1. Use it in the browser</b><p>No install. Talk, type, and see steps and approvals.</p><a class="btn" href="/app2/{tq}">Open Unequal</a></div>
+<h1>You are connected.</h1><p>This phone can now use the Line at <b>{escape(base)}</b>. Pick how you want to use it.</p>
+{ask}<div class="step"><b>1. Use it in the browser</b><p>No install. Talk, type, and see steps and approvals.</p><a class="btn" href="/app2/{tq}">Open Line</a></div>
 <div class="step"><b>2. Install the Android app</b><p>Adds the floating head: hold it for 3 seconds to talk from any app, tap to mute.</p>
-<a class="btn ghost" href="/download/unequal.apk{tq}">Download the app</a><a class="btn" href="{escape(deep)}">I have the app: connect it</a></div>
+<a class="btn ghost" href="/download/line.apk{tq}">Download the app</a><a class="btn" href="{escape(deep)}">I have the app: connect it</a></div>
 </main></body></html>"""
 
 

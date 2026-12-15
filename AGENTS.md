@@ -1,4 +1,4 @@
-# Unequal AI: a peer-to-peer agent harness
+# Line: a peer-to-peer agent harness
 
 **Live demo: https://44-243-106-87.sslip.io** (the home page is public and shows the pairing QR; the app itself needs an access token, see section 2).
 Start with the files at the root of this zip (table below). Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Section 7 has the extra context** (key terms, every touch point, the tools, API checks you can run without a browser, expected results, design decisions).
@@ -7,15 +7,15 @@ Start with the files at the root of this zip (table below). Deeper module map: [
 | File | What it is |
 |---|---|
 | `AGENTS.md` | this guide: setup, environment variables, ports, journeys, what is mocked, architecture and deeper context (section 7) |
-| `unequal_demo.mp4` | demo video (about 3 minutes): the architecture compared with VM-based agents, then the product end to end |
-| `Unequal-slides.pdf` and `Unequal-slides.pptx` | the shortlist presentation (6 slides): the problem, who has it, what we built, how it works, what is next, and a closing slide |
-| `Unequal-process-deck.pdf` and `Unequal-process-deck.pptx` | a step-by-step deck of real screenshots of the product: the architecture diagram, joining with one QR, first-visit questions, Telugu and Hindi numbers, live steps, asking instead of guessing, reminders, memory, engines, the PC bar |
-| `docs/Unequal.pptx` | the earlier 7-slide pitch deck (blue and white), ending with the Equal x Unequal slide |
+| `line_demo.mp4` | demo video (about 3 minutes): the architecture compared with VM-based agents, then the product end to end |
+| `Line-slides.pdf` and `Line-slides.pptx` | the shortlist presentation (6 slides): the problem, who has it, what we built, how it works, what is next, and a closing slide |
+| `Line-process-deck.pdf` and `Line-process-deck.pptx` | a step-by-step deck of real screenshots of the product: the architecture diagram, joining with one QR, first-visit questions, Telugu and Hindi numbers, live steps, asking instead of guessing, reminders, memory, engines, the PC bar |
+| `docs/Line-old-pitch.pptx` | the earlier 7-slide pitch deck (blue and white), ending with the Equal x Line slide |
 | `docs/ARCHITECTURE.md` | module-by-module map of the code |
 | `README.md` | short overview for GitHub |
 | `.env.example` | every environment variable, with no secrets |
 
-**Unequal runs one private agent whose peers are your own devices.** Your phone, your PC and any laptop you add are equal peers of the same agent:
+**Line runs one private agent whose peers are your own devices.** Your phone, your PC and any laptop you add are equal peers of the same agent:
 each can ask it things, and the agent can act on each of them, because they are the devices you are already signed in on. Inside the harness a
 supervisor plans a team of role agents (agent to agent) that work in parallel. Scan one QR and a new device joins the same agent and the same memory.
 It speaks Telugu, Hindi and English (mixed in one sentence), remembers the user, and **asks before anything that sends a message or moves money.**
@@ -25,9 +25,9 @@ not a decentralised mesh. A network of different people's agents talking to each
 
 ## Why it is different (VM-based agents such as Instinct and Muse, as we read them)
 
-Most computer-using agents work inside a cloud machine (a VM) they rent, and log in to your accounts there. Unequal goes the other way.
+Most computer-using agents work inside a cloud machine (a VM) they rent, and log in to your accounts there. Line goes the other way.
 
-| | VM-based agents | Unequal |
+| | VM-based agents | Line |
 |---|---|---|
 | Where it works | a cloud VM it rents | the devices you already own (phone, PC) |
 | Logins | a fresh login and logout inside the VM for every site | none: you are already signed in |
@@ -75,7 +75,7 @@ Restart the backend; the **You > Engines** card shows the model as connected. Th
 | Git | any | cloning |
 | Docker | optional | the cloud stack in `deploy/` only |
 | Android Studio + JDK 17 | optional | building the Android app (a debug APK is also served by the backend once built) |
-| Windows 11 | optional | the always-on-top PC bar "The Line" (everything else runs on Linux, macOS and Windows) |
+| Windows 11 | optional | the always-on-top PC bar "Line bar" (everything else runs on Linux, macOS and Windows) |
 
 No database to install: SQLite is created automatically in `backend/data/` (override with `DATA_DIR`).
 
@@ -112,10 +112,10 @@ Do these in order. Each step says what you should see.
 | 5. Check it | open `http://localhost:8080/health` | `{"ok":true,...}` |
 | 6. Build the web app (once) | in a second terminal: `cd web`, `npm install`, `npm run build` | a `web/dist` folder; no backend restart needed |
 | 7. Open the app | `http://localhost:8080/app2/` | the Welcome sheet, then Talk, Today, You, Activity |
-| 8. Add the phone | on the home page `http://localhost:8080/` scan the QR with the phone (same Wi-Fi, VPN off), tap "Open Unequal" | **You > Devices with access** lists the phone |
+| 8. Add the phone | on the home page `http://localhost:8080/` scan the QR with the phone (same Wi-Fi, VPN off), tap "Open Line" | **You > Devices with access** lists the phone |
 | 9. Pick where it acts | the **Act on** switch at the top of Talk: PC, Phone or Both | the dot is green for each device that is online |
-| 10. PC bar (optional) | Windows: run `start_unequal.bat`. Any OS: open `http://localhost:8080/overlay?device=desktop` | a narrow bar; type or talk to it |
-| 11. Android app (optional) | `cd android`, `gradlew assembleDebug`, install the APK, set the server address, or open `unequal://pair?server=http://<pc-ip>:8080` | the app opens with the same memory |
+| 10. PC bar (optional) | Windows: run `start_line.bat`. Any OS: open `http://localhost:8080/overlay?device=desktop` | a narrow bar; type or talk to it |
+| 11. Android app (optional) | `cd android`, `gradlew assembleDebug`, install the APK, set the server address, or open `lineoss://pair?server=http://<pc-ip>:8080` | the app opens with the same memory |
 | 12. Tests (optional) | `cd backend`, `python -m pytest -q tests` | all tests pass with every key blank |
 
 Common problems:
@@ -129,7 +129,7 @@ Common problems:
 |---|---|
 | `http://localhost:8080/` | home page with the pairing QR (scan it from a phone or a second browser) |
 | `http://localhost:8080/app2/` | the web app: Talk, Today, You, Activity (Trace and Evals on desktop) |
-| `http://localhost:8080/overlay?device=desktop` | the PC notification bar as a web page (open it in a narrow window; on Windows `start_unequal.bat` runs it as a real always-on-top bar) |
+| `http://localhost:8080/overlay?device=desktop` | the PC notification bar as a web page (open it in a narrow window; on Windows `start_line.bat` runs it as a real always-on-top bar) |
 | `http://localhost:8080/pair` | the phone-side pairing page (what the QR opens) |
 | `http://localhost:8080/health` | health check |
 | `:7880` / `:8081` | optional: LiveKit server and the live-voice worker (`backend/voice_agent.py`, own venv from `requirements-voice.txt`); not needed to review |
@@ -171,13 +171,13 @@ plain message "No language model is connected ... Add OPENAI_API_KEY". `cd backe
 Open the app at `/app2/` on your local server. Journeys 1, 2, 5, 6 and 7 work with no keys; 3, 4 and 8 need the model key.
 1. **Profile:** the first time, the Welcome sheet appears: type a name and what to call you, press Continue. The bottom-left profile row now shows your name; open it to edit. Ask "who am I" (needs a key): it answers with your profile.
 2. **Reminders:** type `remind me in 2 minutes to stretch`, open **Activity** and see it under Scheduled; type `move the stretch reminder to 10 minutes from now`. (With no key, add it from Activity > Scheduled by hand.)
-3. **It asks instead of guessing:** type `play a kotlin video on youtube`. A card lists the top results as bars; pick one or press "Not now" (nothing plays without your choice). Type `what are the nearest restaurants`: it asks which area, because Unequal never stores or detects your location.
+3. **It asks instead of guessing:** type `play a kotlin video on youtube`. A card lists the top results as bars; pick one or press "Not now" (nothing plays without your choice). Type `what are the nearest restaurants`: it asks which area, because Line never stores or detects your location.
 4. **Languages and numbers:** type `aidu vandalu rupayalu ante entha dollars` (a Telugu reply with 500) and `mujhe paanch sau rupaye ka hisaab batao` (a Hindi reply). Type `how is the stock market today` to see live steps with the Groww logo and named sources.
-5. **Peers:** open `/` on the computer; scan the QR with a phone (or open `/pair` in a second browser). Tap "Open Unequal". In **You > Devices with access** both devices are listed. Use the **Act on PC | Phone** switch at the top of Talk to choose where actions happen.
+5. **Peers:** open `/` on the computer; scan the QR with a phone (or open `/pair` in a second browser). Tap "Open Line". In **You > Devices with access** both devices are listed. Use the **Act on PC | Phone** switch at the top of Talk to choose where actions happen.
 6. **Memory:** type `remember that my codeword is mango`, then `what is my codeword`; open **You** to see the fact. Use **You > Memory updates > Update now**.
 7. **Settings and engines:** **You > Engines** shows each part (model, speech, memory, browser), what runs on an API, what is self-hosted only, and what is planned.
-8. **The bar:** open `/overlay?device=desktop` in a narrow window, type `how is the stock market today`, and watch the steps and the answer drop down. On Windows, `start_unequal.bat` runs it as the always-on-top bar.
-9. **Android (optional):** build `android/` (`gradlew assembleDebug`), install it, set the server address in Settings (or open `unequal://pair?server=http://<pc-ip>:8080`). Turn on the floating head in You > This phone; hold it 3 seconds to talk, tap to mute.
+8. **The bar:** open `/overlay?device=desktop` in a narrow window, type `how is the stock market today`, and watch the steps and the answer drop down. On Windows, `start_line.bat` runs it as the always-on-top bar.
+9. **Android (optional):** build `android/` (`gradlew assembleDebug`), install it, set the server address in Settings (or open `lineoss://pair?server=http://<pc-ip>:8080`). Turn on the floating head in You > This phone; hold it 3 seconds to talk, tap to mute.
 
 ## 5. What is simulated, mocked or not finished
 
@@ -195,7 +195,7 @@ Open the app at `/app2/` on your local server. Journeys 1, 2, 5, 6 and 7 work wi
 
 ```
  phone app + floating head ─┐
- PC bar (The Line) ─────────┼──►  HARNESS (FastAPI, one process you host)
+ PC bar (Line bar) ─────────┼──►  HARNESS (FastAPI, one process you host)
  web app / live voice ──────┘        │
                                      ├─ router        rules, ~1 ms, no model: "open YouTube", "cancel", greetings
                                      ├─ agent loop    one tool-calling loop over the MCP tools; the model decides WHAT,
@@ -221,7 +221,7 @@ Open the app at `/app2/` on your local server. Journeys 1, 2, 5, 6 and 7 work wi
 | `backend/voice_agent.py` | optional LiveKit live-voice worker |
 | `backend/tests/`, `backend/eval/` | 151 tests; evals (memory, red-team, intent, agent decisions) |
 | `web/` | React app (Vite), built to `web/dist` |
-| `desktop/` | "The Line" PC bar (pywebview) and `line_cloud.ps1` |
+| `desktop/` | "Line bar" PC bar (pywebview) and `line_cloud.ps1` |
 | `android/` | Kotlin app: WebView, native bridge, floating head, phone hands |
 | `deploy/` | AWS Docker stacks: `publish.py --host IP --domain NAME.sslip.io [--tester NAME] [--rotate-token]` |
 
@@ -231,7 +231,7 @@ Open the app at `/app2/` on your local server. Journeys 1, 2, 5, 6 and 7 work wi
 
 ### The idea in plain words
 A person in India lives across a phone, a PC and many apps, and speaks Telugu, Hindi and English in the same sentence. They want one assistant that knows them,
-works on both devices, and does not need their passwords handed to a cloud machine. Unequal is that assistant: one agent you host, with your devices as its peers.
+works on both devices, and does not need their passwords handed to a cloud machine. Line is that assistant: one agent you host, with your devices as its peers.
 It reads and answers, sets reminders, finds things, and acts on the phone or PC, and it **asks before it does anything that cannot be undone**.
 
 ### Key terms
@@ -244,7 +244,7 @@ It reads and answers, sets reminders, finds things, and acts on the phone or PC,
 | Role agents | a supervisor plans a small team (memory, research, browser, web job, phone, document, email, comms, reminder) that runs in parallel (max 3) |
 | Approval | a card only the user's tap can resolve (sends, payments, choices); silence means cancel |
 | Act on PC / Phone | the switch at the top of Talk that decides which device actions happen on |
-| The Line | the PC notification bar (always on top on Windows; the same page is `/overlay`) |
+| Line bar | the PC notification bar (always on top on Windows; the same page is `/overlay`) |
 | Floating head | the Android bubble over other apps: hold 3 s to talk, tap to mute |
 | Tester copy | a separate container with its own empty data, link and token (`deploy/publish.py --tester NAME`) |
 | Engines | the model, speech, memory and browser parts, each on an API or self-hosted |
@@ -253,7 +253,7 @@ It reads and answers, sets reminders, finds things, and acts on the phone or PC,
 | Surface | Where | What you can do |
 |---|---|---|
 | Home page | `/` | public landing page with the pairing QR |
-| Phone pairing | `/pair` | what the QR opens: "Open Unequal" in the browser, or connect the Android app |
+| Phone pairing | `/pair` | what the QR opens: "Open Line" in the browser, or connect the Android app |
 | Web app | `/app2/` | **Talk** (chat, mic, Act on switch, pick-one cards), **Today** (agenda and what needs you), **You** (profile, memory facts, memory updates, devices with access, engines), **Activity** (live steps, scheduled reminders and tasks, approvals); **Trace** and **Evals** are developer pages |
 | PC bar | `/overlay?device=desktop` | compact bar: type or talk, see steps and the answer drop down, approve or decline |
 | Android app | `android/` | the same web app in a WebView plus native microphone, phone hands (accessibility), notifications, the floating head |

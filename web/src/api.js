@@ -1,9 +1,9 @@
 // Token from ?token= or localStorage; this page identifies which device/surface it is (laptop browser or the phone app).
 const qs = new URLSearchParams(location.search);
-const store = (k, v) => { try { if (v === undefined) return localStorage.getItem("unequal." + k); localStorage.setItem("unequal." + k, v); } catch { return null; } };
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem("line." + k); localStorage.setItem("line." + k, v); } catch { return null; } };
 export const TOKEN = qs.get("token") || store("token") || "";
 if (qs.get("token")) store("token", qs.get("token"));
-export const NATIVE = typeof window !== "undefined" ? window.UnequalNative || null : null;   // the Android app's bridge
+export const NATIVE = typeof window !== "undefined" ? window.LineNative || null : null;   // the Android app's bridge
 export const DEVICE = NATIVE ? "phone" : "desktop";
 export const SURFACE = NATIVE ? "phone" : "web";
 export const BASE = qs.get("api") || "";

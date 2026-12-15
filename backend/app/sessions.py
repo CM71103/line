@@ -1,6 +1,6 @@
 """One conversation, shared across phone and desktop.
 
-A session is the running conversation with Unequal no matter which device you speak from. Every user/assistant turn
+A session is the running conversation with Line no matter which device you speak from. Every user/assistant turn
 and every tool call is recorded with the device it came from, so a task queued from the phone ("do this on my PC
 tonight") carries exactly what was said, and the trace page can replay the whole session."""
 
@@ -44,7 +44,7 @@ def touch(device: str | None = None) -> dict:
 
 
 def new_session() -> dict:
-    """Start a fresh conversation. It becomes the current one for every surface (web, phone, The Line, calls)."""
+    """Start a fresh conversation. It becomes the current one for every surface (web, phone, Line bar, calls)."""
     with _lock:
         now = db.now()
         return db.insert("sessions", {"id": db.new_id("ses"), "started_at": now, "last_active": now, "devices": [], "title": ""})

@@ -64,8 +64,8 @@ def capabilities() -> list[dict]:
          ]},
         {"id": "access_phone", "name": "Phone control (accessibility)", "where": "mobile", "current": "Android accessibility service",
          "options": [
-             _opt("hands", "Unequal Phone hands (Android accessibility service)", "self-hosted", hands,
-                  "on and connected" if hands else "turn on in Settings > Accessibility > Unequal; offline now" if not phone.status().get("online") else "phone online, accessibility off", ""),
+             _opt("hands", "Line Phone hands (Android accessibility service)", "self-hosted", hands,
+                  "on and connected" if hands else "turn on in Settings > Accessibility > Line; offline now" if not phone.status().get("online") else "phone online, accessibility off", ""),
          ]},
         {"id": "access_pc", "name": "PC control (accessibility)", "where": "pc", "current": "browser actions; mouse and keyboard off",
          "options": [

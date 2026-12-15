@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The Line</title>
+<title>Line bar</title>
 <style>
 :root { color-scheme: light; font: 14px "Segoe UI", sans-serif; color: #0a0a0a; }
 [hidden] { display: none !important; }
@@ -68,7 +68,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 </head>
 <body>
 <div id="pill" title="Drag to move">
-  <button type="button" id="target" title="Where Unequal acts: click to switch between PC and Phone" aria-label="Act on PC or phone"><i class="tdot"></i><span id="targetName">PC</span></button>
+  <button type="button" id="target" title="Where Line acts: click to switch between PC and Phone" aria-label="Act on PC or phone"><i class="tdot"></i><span id="targetName">PC</span></button>
   <canvas id="thread" width="156" height="56" aria-hidden="true"></canvas>
   <span id="stepMark" hidden><i class="light running"></i><img class="logo" alt="" hidden></span>
   <div id="status" role="status">Mic muted</div>
@@ -79,11 +79,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <button type="button" class="icon" id="keyboard" aria-label="Type a message" aria-expanded="false" aria-controls="keyboardForm" title="Type a message">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h2m2 0h2m2 0h2m2 0h1M6 12h2m2 0h2m2 0h2m2 0h1M8 16h8"/></svg>
   </button>
-  <button type="button" class="icon" id="hideLine" aria-label="Hide The Line" title="Hide The Line">×</button>
+  <button type="button" class="icon" id="hideLine" aria-label="Hide Line bar" title="Hide Line bar">×</button>
 </div>
 <div id="ask" role="alertdialog" aria-live="assertive" hidden></div>
 <form id="keyboardForm" hidden>
-  <input id="message" aria-label="Message to Unequal" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
+  <input id="message" aria-label="Message to Line" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
 </form>
 <section id="answer" aria-label="Answer" aria-live="polite" hidden></section>
 <section id="work" aria-label="Task progress" aria-live="polite" hidden><div id="stepRows"></div><div id="jobRows"></div></section>
@@ -92,19 +92,19 @@ button { font: inherit; color: inherit; cursor: pointer; }
 const $ = (selector) => document.querySelector(selector);
 if (window.__API) { const f = window.fetch.bind(window); window.fetch = (u, o) => f(typeof u === "string" && u.startsWith("/") ? window.__API + u : u, o); }   // phone head: page is served under https, the server is elsewhere
 const token = new URLSearchParams(location.search).get("token") || "";
-const IN_BUBBLE = !!window.UnequalBubble;
+const IN_BUBBLE = !!window.LineBubble;
 const HEAD = IN_BUBBLE && new URLSearchParams(location.search).has("head");   // the floating head's hidden voice page: no UI, hands-free                       // loaded inside the Android floating panel
 const DEVICE = new URLSearchParams(location.search).get("device") || "desktop";
 const headers = { "X-Equal-Device": DEVICE, ...(token ? { "X-Equal-Token": token } : {}) };
 if (IN_BUBBLE) {                                                // the Android panel plays the part of the PC window
-  window.pywebview = { api: { move_by() {}, expand() {}, resize_sections(s) { UnequalBubble.resize(JSON.stringify(s)); }, open_link(u) { UnequalBubble.openLink(u); return true; } } };
+  window.pywebview = { api: { move_by() {}, expand() {}, resize_sections(s) { LineBubble.resize(JSON.stringify(s)); }, open_link(u) { LineBubble.openLink(u); return true; } } };
 }
 const native = () => window.pywebview?.api;
 const active = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function api(path, options = {}, timeout = 15000) {
   const response = await fetch(path, { ...options, signal: AbortSignal.timeout(timeout), headers: { ...headers, ...options.headers } });
-  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Unequal request failed");
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Line request failed");
   return response;
 }
 // ---- trace: every stage is logged (page console, window.__trace, backend log + data/client.log) so "stuck" is explainable ----
@@ -190,7 +190,7 @@ function status(text, mood) {
 function headReport() {                                  // tell the floating head what to show
   if (!HEAD) return;
   const s = !micOn && !playback && !busy ? "muted" : playback ? "speaking" : busy ? "thinking" : "listening";
-  if (s !== headReport.last) { headReport.last = s; try { UnequalBubble.state(s); } catch { /* old app */ } }
+  if (s !== headReport.last) { headReport.last = s; try { LineBubble.state(s); } catch { /* old app */ } }
 }
 setInterval(() => headReport(), 400);
 
@@ -202,7 +202,7 @@ async function moveBar() {
   dragX = dragY = 0;
   dragPending = true;
   try { await native()?.move_by?.(dx, dy); }
-  catch (error) { console.debug("The Line couldn't move", error); }
+  catch (error) { console.debug("Line bar couldn't move", error); }
   finally { dragPending = false; }
   if (dragX || dragY) requestAnimationFrame(moveBar);
 }
@@ -250,7 +250,7 @@ function renderJobs() {
     row.className = "work-item";
     const title = document.createElement("span");
     title.className = "work-title";
-    title.textContent = job.instruction || "Unequal task";
+    title.textContent = job.instruction || "Line task";
     const detail = document.createElement("span");
     detail.className = "work-detail";
     detail.textContent = job.spoken || job.error || ({
@@ -268,7 +268,7 @@ function refreshWork() {
   sizeBar();
 }
 
-// ---- live steps: what Unequal is doing right now, for every request (tools and team agents) ----
+// ---- live steps: what Line is doing right now, for every request (tools and team agents) ----
 // Each row has the service's logo and a light in its own color that blinks while the step runs. The server supplies
 // the label, logo and color (/api/v1/session/activity), so the bar and the web app always look the same.
 const feed = { since: null, rows: [], handoffs: [], timer: null, on: false, tail: false };
@@ -409,7 +409,7 @@ let lastVoice = Date.now();
 setInterval(() => {                                      // an open mic never stays open on its own: off after a quiet minute and a half
   if (micOn && !busy && !playback && !capture && Date.now() - lastVoice > (HEAD ? 45000 : 90000)) {
     muteLine(); status("Mic off after a quiet minute", "idle");
-    if (HEAD) { try { UnequalBubble.collapse(); } catch { /* old app */ } }          // the floating head: a quiet session ends by itself
+    if (HEAD) { try { LineBubble.collapse(); } catch { /* old app */ } }          // the floating head: a quiet session ends by itself
   }
 }, 5000);
 const MIN_LEVEL = 0.012, NOISE_MULT = 3.5, ONSET_MS = 120, MIN_SPEECH_MS = 260, END_SILENCE_MS = 600;
@@ -643,13 +643,13 @@ $("#keyboardForm").onsubmit = (event) => {
   runTurn(text, false);
 };
 
-// Only act on speech meant for Unequal ("Hey Friday, ..."), or a follow-up shortly after it answered. A script you are
+// Only act on speech meant for Line ("Hey Friday, ..."), or a follow-up shortly after it answered. A script you are
 // recording or a conversation in the room is ignored and never saved.
 let lastExchange = 0;
 // ---- wake phrase (same logic as web/src/wake.js; the speech recognizer spells the name many ways, so near-misses count) ----
 const WAKE_GREET = new Set(["hey", "hi", "hello", "ok", "okay", "yo", "hai", "hay", "హే", "హేయ్", "హాయ్", "ఓకే", "హలో", "हे", "हाय", "ओके"]);
 const WAKE_FRIDAY = ["friday", "ఫ్రైడే", "ఫ్రైడె", "ఫ్రైడా", "फ्राइडे", "फ्राईडे", "फ्रायडे"];
-const WAKE_UNEQUAL = ["unequal", "అనీక్వల్", "అన్ఈక్వల్", "అనిక్వల్", "अनइक्वल", "अनीक्वल"];
+const WAKE_LINE = ["line", "లైన్", "లయిన్", "लाइन", "लायन"];
 
 function wakeDistance(a, b) {
   const x = [...a], y = [...b];
@@ -673,13 +673,13 @@ function wakeReason(text) {
   const commaAfterName = new RegExp(`^\\s*(?:\\S+[\\s,.!-]+)?${(words[at] || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*,`, "u").test(raw);
   if (w1 === "fridays") return "";                               // "Fridays" is the day of the week, not the name
   if (wakeNear(w1, WAKE_FRIDAY) || wakeNear(w12, WAKE_FRIDAY)) return greeted ? "greeting + name" : "name first";
-  if (wakeNear(w1, WAKE_UNEQUAL) || wakeNear(w12, WAKE_UNEQUAL)) return greeted || commaAfterName ? "greeting + name" : "";
+  if (wakeNear(w1, WAKE_LINE) || wakeNear(w12, WAKE_LINE)) return greeted || commaAfterName ? "greeting + name" : "";
   return "";
 }
 
 function addressed(text) {
-  if (HEAD) return true;                                         // the user held the head to talk: everything is meant for Unequal
-  if (wakeReason(text)) return true;                             // at the very start; talking ABOUT Unequal does not count
+  if (HEAD) return true;                                         // the user held the head to talk: everything is meant for Line
+  if (wakeReason(text)) return true;                             // at the very start; talking ABOUT Line does not count
   return Date.now() - lastExchange < 25000;
 }
 async function runTurn(input, spoken) {
@@ -705,7 +705,7 @@ async function runTurn(input, spoken) {
       language = transcript.language_code;
       tr("stt.result", { ms: Math.round(performance.now() - t0), chars: (text || "").length, lang: language, text: (text || "").slice(0, 40) });
       if (!text) { tr("stt.empty", {}); status("Didn't catch that", "idle"); return; }
-      if (!addressed(text)) {                                // not meant for Unequal: ignored, nothing saved, and you are told why
+      if (!addressed(text)) {                                // not meant for Line: ignored, nothing saved, and you are told why
         tr("wake.ignored", { text: text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
         status("Heard “" + clip(text, 30) + "” · say “Hey Friday” first", micOn ? "listening" : "idle");
         clearTimeout(settleTimer);
@@ -731,7 +731,7 @@ async function runTurn(input, spoken) {
     }
     if (active.has(task.status)) {
       const running = active.has(jobs.get(task.id)?.status || task.status);
-      status(task.desktop_urls?.length ? "Opened on this PC" : running ? "Working in Unequal" : "See the result below", "idle");
+      status(task.desktop_urls?.length ? "Opened on this PC" : running ? "Working in Line" : "See the result below", "idle");
       if (task.source !== "background") void finishTask(task.id, turn);
       return;
     }
@@ -739,7 +739,7 @@ async function runTurn(input, spoken) {
     await showResult(task);
   } catch (error) {
     tr("turn.error", { name: error.name, message: error.message });
-    if (turn === turnNumber) status(error.name === "TimeoutError" ? "Still working. See it in Unequal." : error.message, "idle");
+    if (turn === turnNumber) status(error.name === "TimeoutError" ? "Still working. See it in Line." : error.message, "idle");
   } finally {
     tr("turn.end", { turn, latest: turn === turnNumber });
     if (turn === turnNumber) {
@@ -780,7 +780,7 @@ async function finishTask(id, turn) {
     trackJob({ ...task, spoken: task.result?.spoken });
     if (!busy && !capture && !paused && turn === turnNumber) await showResult(task);
   } catch (error) {
-    if (!busy && !paused && turn === turnNumber) status("See task progress in Unequal", "idle");
+    if (!busy && !paused && turn === turnNumber) status("See task progress in Line", "idle");
   }
 }
 async function followTask(id) {
@@ -790,7 +790,7 @@ async function followTask(id) {
     if (!active.has(task.status)) return task;
     await delay(900);
   } while (Date.now() < deadline);
-  throw new Error("The task is still running. See it in Unequal.");
+  throw new Error("The task is still running. See it in Line.");
 }
 function speechParts(text) {                             // first sentence first: playback starts while the rest is still being voiced
   const t = (text || "").slice(0, 2400).trim();
@@ -841,7 +841,7 @@ window.pauseLine = () => {
 };
 window.resumeLine = () => { paused = false; sizeBar(); };
 $("#hideLine").onclick = async (event) => {
-  if (IN_BUBBLE) { window.muteLine?.(); tr("panel.close", {}); UnequalBubble.collapse(); return; }     // on the phone: fold the panel away (never hide the PC bar)
+  if (IN_BUBBLE) { window.muteLine?.(); tr("panel.close", {}); LineBubble.collapse(); return; }     // on the phone: fold the panel away (never hide the PC bar)
   const button = event.currentTarget;
   button.disabled = true;
   try {

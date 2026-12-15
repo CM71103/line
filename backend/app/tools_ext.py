@@ -82,12 +82,12 @@ async def _choose(title: str, target: str, lines: list[str], options: list[dict]
 @tool
 def update_profile(name: str = "", call_me: str = "", city: str = "", work: str = "", about: str = "") -> str:
     """Save who the user is when THEY tell you ("my name is Preetham", "call me boss", "I live in Hyderabad", "I work as an
-    engineer"). Give only the fields they said. This is how Unequal learns the user's name; do not use it for anyone else. After
+    engineer"). Give only the fields they said. This is how Line learns the user's name; do not use it for anyone else. After
     saving, say what you saved in one short sentence."""
     from . import profile
     given = {k: v for k, v in {"name": name, "call_me": call_me, "city": city, "work": work, "about": about}.items() if (v or "").strip()}
     if not given:
-        return _j({"error": "Nothing to save. Ask the user what they would like Unequal to know."})
+        return _j({"error": "Nothing to save. Ask the user what they would like Line to know."})
     return _j({"saved": profile.save(given, source="user")})
 
 
@@ -159,7 +159,7 @@ async def play_video(query: str, device: str = "") -> str:
 
 @tool
 async def nearby(what: str, area: str = "") -> str:
-    """Find places near the user (restaurants, pharmacies, petrol pumps, ATMs...). Unequal does NOT know where the user is: it
+    """Find places near the user (restaurants, pharmacies, petrol pumps, ATMs...). Line does NOT know where the user is: it
     never stores their location or looks it up from their connection. If `area` is empty this asks the user which area or city
     they are in, then searches that place. Give the two or three best options with what they are known for, name the source, and
     include the maps link. Only save the area to memory if the user asks you to remember it."""
@@ -281,7 +281,7 @@ def add_reminder(title: str, when_iso: str = "", in_minutes: float = 0, repeat: 
 
 @tool
 def schedule_task(instruction: str, when_iso: str = "", in_minutes: float = 0, repeat: str = "", title: str = "") -> str:
-    """Have Unequal DO something later, by itself, at a time ("every morning at 8 summarize my mail", "at 6 pm open
+    """Have Line DO something later, by itself, at a time ("every morning at 8 summarize my mail", "at 6 pm open
     Bloomberg", "tomorrow 9 am read me the news"). `instruction` is the request exactly as it should run then. Time as in
     add_reminder (in_minutes or when_iso with +05:30). `repeat`: daily, weekdays, weekly or empty. Anything that sends a
     message or moves money will still ask the user for a Yes when it runs."""

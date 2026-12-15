@@ -1,4 +1,4 @@
-# Unequal AI — voice benchmark recording script
+# Line — voice benchmark recording script
 
 Record each line as its own file in `backend/eval/clips/` named exactly as the id (e.g. `c01.wav`).
 

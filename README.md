@@ -1,13 +1,13 @@
-# Unequal AI: a peer-to-peer agent harness
+# Line: a peer-to-peer agent harness
 
 **One private agent whose peers are your own devices.** Your phone, your PC and any laptop you add are equal peers of the same agent: each can ask
 it things, and it can act on each of them, because they are the devices you are already signed in on. Scan one QR and a new device joins the same agent
 and the same memory. Inside the harness a supervisor runs a team of role agents in parallel. It speaks Telugu, Hindi and English (mixed in one
 sentence), remembers you, reads mail and the news, keeps reminders, and **asks before it sends anything or moves money.**
 
-Built solo for the **Equal AI BUILDERS '26** hackathon by Suggala Sai Preetham. Equal builds the voice of India; Unequal is the harness around it.
+Built solo for the **Equal AI BUILDERS '26** hackathon by Suggala Sai Preetham. Equal builds the voice of India; Line is the harness around it.
 
-> Pitch deck: [docs/Unequal.pptx](docs/Unequal.pptx) &middot; Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+> Pitch deck: [docs/Line-old-pitch.pptx](docs/Line-old-pitch.pptx) &middot; Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## See it
 
@@ -19,7 +19,7 @@ Built solo for the **Equal AI BUILDERS '26** hackathon by Suggala Sai Preetham. 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/02-say-it-once.png" alt="The Unequal bar opening on the PC with the spoken request"></td>
+    <td width="50%"><img src="docs/images/02-say-it-once.png" alt="The Line bar opening on the PC with the spoken request"></td>
     <td width="50%"><img src="docs/images/03-every-step-visible.png" alt="The bar showing live steps and an answer while the phone searches Zomato"></td>
   </tr>
   <tr>
@@ -39,7 +39,7 @@ Built solo for the **Equal AI BUILDERS '26** hackathon by Suggala Sai Preetham. 
 Most "computer-use" agents rent you a cloud machine (a VM). Every site you want them to use needs a fresh login and logout inside that VM,
 your data sits on someone else's computer, and it is one more machine to pay for and trust.
 
-Unequal does the opposite: **the agent works on the devices you already own**, where you are already signed in. Your phone is controlled
+Line does the opposite: **the agent works on the devices you already own**, where you are already signed in. Your phone is controlled
 through an Android accessibility service, your PC through your own browser. Nothing has to be logged in again, and your data stays on
 your devices and your server. Anything risky waits for your tap.
 
@@ -48,7 +48,7 @@ your devices and your server. Anything risky waits for your tap.
 | | |
 |---|---|
 | **Voice, in your language** | Sarvam speech-to-text and text-to-speech. A language lock keeps Telugu from drifting into another language. Say "Hey Friday" so it only acts on speech meant for it. |
-| **Notification bar** | On the PC, "The Line" is a small always-on-top bar. On the phone, a floating head stays over every app: **hold it 3 seconds** and it buzzes, glows purple, says hello and listens; **tap** to mute or unmute. |
+| **Notification bar** | On the PC, "Line bar" is a small always-on-top bar. On the phone, a floating head stays over every app: **hold it 3 seconds** and it buzzes, glows purple, says hello and listens; **tap** to mute or unmute. |
 | **Live steps** | Every step the agent takes shows up with the site's own logo, so you can see what it is doing. |
 | **Memory** | Facts you tell it, your calendar and conversation summaries. It updates by itself after you stop talking, on demand, or every night. Ask it in the You page or by voice. |
 | **Tools over MCP** | 49 tools: mail, web and news, Groww, calendar, reminders, phone and PC. The model decides *what*; plain code decides *how* (validated arguments, safe retries, limits). |
@@ -80,10 +80,10 @@ One measured request took about 8 seconds (model 1.8 s, two tools in parallel 3.
 
 ## Connect a phone or another computer
 
-Open the home page of your Unequal server (for example `http://<pc-ip>:8080/`). It shows a QR code. Scan it:
+Open the home page of your Line server (for example `http://<pc-ip>:8080/`). It shows a QR code. Scan it:
 
-- the phone page opens **Unequal in the browser** right away, or
-- install the Android app and tap **connect**, which saves the server address in the app (`unequal://pair?server=...`).
+- the phone page opens **Line in the browser** right away, or
+- install the Android app and tap **connect**, which saves the server address in the app (`lineoss://pair?server=...`).
 
 A second phone or laptop scans the same code. All devices share one agent and one memory.
 
@@ -120,13 +120,13 @@ copy ..\.env.example ..\.env            :: then add your own keys; never commit 
 cd web && npm install && npm run build
 
 :: everything at once: LiveKit, backend, voice agent, the PC bar
-start_unequal.bat
+start_line.bat
 ```
 
 Settings come from the repo-root `.env`. Keys: OpenAI (language model), Sarvam (speech), Tavily (search), a Gmail app password, and optionally
 Groww and a Google Calendar iCal address. See [.env.example](.env.example). Check a Groww connection (read-only) with `backend\groww_check.py`.
 
-**Android:** `android/` builds a debug APK (`gradlew assembleDebug`); the server also serves it at `/download/unequal.apk`.
+**Android:** `android/` builds a debug APK (`gradlew assembleDebug`); the server also serves it at `/download/line.apk`.
 
 **Cloud demo:** `deploy/publish.py --host <ip>` uploads and starts the Docker stack on an EC2 VM (the event account allows Oregon only).
 
@@ -150,7 +150,7 @@ pywebview (PC bar) &middot; LiveKit (live voice) &middot; OpenAI, Sarvam, Tavily
 |---|---|
 | [backend/](backend) | FastAPI backend: agent, tools (MCP), memory, voice, devices, scheduling, home page and QR pairing |
 | [web/](web) | React app served at `/app2/` |
-| [desktop/](desktop) | "The Line", the always-on-top PC notification bar |
+| [desktop/](desktop) | "Line bar", the always-on-top PC notification bar |
 | [android/](android) | Kotlin app: WebView, native bridge, floating head, phone hands |
 | [deploy/](deploy) | AWS Docker stacks |
 | [docs/](docs) | [Architecture and module map](docs/ARCHITECTURE.md), pitch deck |

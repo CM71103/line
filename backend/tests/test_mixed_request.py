@@ -6,7 +6,7 @@ from app.supervisor import Plan, supervisor
 
 def test_line_routes_spoken_site_aliases_to_the_desktop_browser(monkeypatch):
     def unexpected(*args, **kwargs):
-        raise AssertionError("A simple site open should be handed to The Line")
+        raise AssertionError("A simple site open should be handed to Line bar")
 
     monkeypatch.setattr(mcp_tools, "send_link_to_laptop", unexpected)
     monkeypatch.setattr(mcp_tools, "open_on_laptop", unexpected)

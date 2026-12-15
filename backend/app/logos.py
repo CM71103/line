@@ -92,7 +92,7 @@ def _normalise(raw: bytes) -> bytes | None:
 
 async def fetch(domain: str) -> bytes | None:
     base = await __import__("asyncio").to_thread(webintel.safe_url, f"https://{domain}")
-    async with httpx.AsyncClient(timeout=6, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 UnequalIcon"}) as c:
+    async with httpx.AsyncClient(timeout=6, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 LineIcon"}) as c:
         for path in ("/favicon.ico", "/apple-touch-icon.png"):
             try:
                 r = await c.get(base.rstrip("/") + path)

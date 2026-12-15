@@ -59,8 +59,8 @@ import kotlin.math.hypot
 /**
  * The floating head (like Messenger chat heads): a small round button that stays on top of every app.
  *  - drag it anywhere; it settles on the nearest screen edge and remembers where it was
- *  - the ring shows what Unequal is doing: grey = idle, purple = working, red + dot = waiting for your OK
- *  - tap it to bring Unequal forward (a waiting approval is shown there); drag it onto the X at the bottom to turn it off
+ *  - the ring shows what Line is doing: grey = idle, purple = working, red + dot = waiting for your OK
+ *  - tap it to bring Line forward (a waiting approval is shown there); drag it onto the X at the bottom to turn it off
  * It needs "Display over other apps", which only the user can grant. It polls the server, so it also works off the home screen.
  */
 class BubbleService : Service() {
@@ -113,8 +113,8 @@ class BubbleService : Service() {
         )
         val n: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(ai.equal.companion.R.drawable.ic_fg)
-            .setContentTitle("Unequal bubble is on")
-            .setContentText("Tap to open Unequal. Turn it off in You > This phone.")
+            .setContentTitle("Line bubble is on")
+            .setContentText("Tap to open Line. Turn it off in You > This phone.")
             .setContentIntent(open).setOngoing(true).setPriority(NotificationCompat.PRIORITY_MIN).build()
         val special = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         // The microphone service type is claimed ONLY while the panel is open (so Android and Samsung show no microphone
@@ -257,7 +257,7 @@ class BubbleService : Service() {
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            addJavascriptInterface(PanelBridge(), "UnequalBubble")
+            addJavascriptInterface(PanelBridge(), "LineBubble")
             webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest) {
                     val ok = androidx.core.content.ContextCompat.checkSelfPermission(this@BubbleService, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -278,7 +278,7 @@ class BubbleService : Service() {
                         c.inputStream.bufferedReader().use { it.readText() }
                     }.getOrNull()
                 }
-                if (html == null || web !== self) { if (html == null) { android.widget.Toast.makeText(this@BubbleService, "Can't reach Unequal", android.widget.Toast.LENGTH_SHORT).show(); stopVoice() }; return@launch }
+                if (html == null || web !== self) { if (html == null) { android.widget.Toast.makeText(this@BubbleService, "Can't reach Line", android.widget.Toast.LENGTH_SHORT).show(); stopVoice() }; return@launch }
                 val page = html.replaceFirst("<head>", "<head><script>window.__API=" + org.json.JSONObject.quote(server) + ";</script>")
                 self.loadDataWithBaseURL("https://appassets.androidplatform.net/overlay?device=phone&head=1$token", page, "text/html", "utf-8", null)
             }
@@ -309,7 +309,7 @@ class BubbleService : Service() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
 
-    /** Hidden while the Unequal app itself is on screen (the head is for the OTHER apps). */
+    /** Hidden while the Line app itself is on screen (the head is for the OTHER apps). */
     fun applyVisibility() {
         if (appVisible && web != null) stopVoice()
         head?.visibility = if (appVisible) View.GONE else View.VISIBLE
@@ -333,7 +333,7 @@ class BubbleService : Service() {
 
     enum class State { IDLE, WORKING, NEEDS, OFFLINE, LISTENING, MUTED, TALKING }
 
-    /** The round head: a white disc, the Unequal mark, a ring in the state's colour, and a purple glow while it listens or talks. */
+    /** The round head: a white disc, the Line mark, a ring in the state's colour, and a purple glow while it listens or talks. */
     private class HeadView(context: Context) : View(context) {
         private var state = State.IDLE
         private var pulse = 0f
@@ -404,7 +404,7 @@ class BubbleService : Service() {
         private const val CHANNEL = "bubble"
         private const val NOTIFICATION_ID = 7421
         @Volatile var instance: BubbleService? = null
-        /** True while the Unequal app is in front: the head hides itself then. */
+        /** True while the Line app is in front: the head hides itself then. */
         @Volatile var appVisible = false
             set(v) { field = v; instance?.applyVisibility() }
 

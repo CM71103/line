@@ -40,7 +40,7 @@ def test_no_token_configured_keeps_the_open_behaviour(monkeypatch):
 def test_relay_sends_pc_links_to_the_line_on_a_server_without_a_desktop(monkeypatch):
     from app import line
     monkeypatch.setattr(line, "available", lambda: False)             # a hosted server
-    monkeypatch.setattr(line, "running", lambda: True)                # and The Line is checking in
+    monkeypatch.setattr(line, "running", lambda: True)                # and Line bar is checking in
     line.take_commands()
     assert line.open_url("https://www.youtube.com") is True
     assert line.take_commands() == [{"cmd": "open_url", "url": "https://www.youtube.com"}]

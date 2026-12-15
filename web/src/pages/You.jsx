@@ -4,7 +4,7 @@ import { Card, Empty, Page, ago, useApi } from "../ui.jsx";
 import { Devices, MemoryUpdates, Providers } from "../Providers.jsx";
 
 const AREAS = [["family", "Family"], ["health", "Health"], ["money", "Money"], ["work", "Work"], ["personal", "Personal"]];
-const native = typeof window !== "undefined" ? window.UnequalNative : null;
+const native = typeof window !== "undefined" ? window.LineNative : null;
 
 function Ask() {
   const [q, setQ] = useState("");
@@ -89,7 +89,7 @@ function FloatingBubble() {
       <div>
         <strong>Floating bubble</strong>
         <small>{on ? (st.running ? "On: a round button stays over your apps. Hold it 3 seconds to talk hands-free, tap it to mute, drag it to the × to turn it off." : "On, starting…")
-          : st.enabled && !st.permission ? "Allow “Display over other apps” for Unequal, then come back." : "A small round button that stays over other apps and shows what Unequal is doing."}</small>
+          : st.enabled && !st.permission ? "Allow “Display over other apps” for Line, then come back." : "A small round button that stays over other apps and shows what Line is doing."}</small>
       </div>
       <button className={`chip ${on ? "" : "primary"}`} onClick={flip}>{on ? "Turn off" : st.enabled && !st.permission ? "Open settings" : "Turn on"}</button>
     </div>
@@ -104,7 +104,7 @@ export default function You() {
   const facts = (mem.data || []).filter((m) => m.status !== "quarantined" && m.category !== "calendar" && (history || !m.invalid_at));
 
   return (
-    <Page title="You" sub="What Unequal knows, where it came from, and how to change it. Old versions are kept, never overwritten.">
+    <Page title="You" sub="What Line knows, where it came from, and how to change it. Old versions are kept, never overwritten.">
       <Ask />
       <MemoryUpdates onDone={() => mem.reload()} />
       {native && (

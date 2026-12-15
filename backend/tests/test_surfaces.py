@@ -1,4 +1,4 @@
-"""One session, many surfaces: turns from The Line, the web app, the phone and a voice call all land in the same
+"""One session, many surfaces: turns from Line bar, the web app, the phone and a voice call all land in the same
 conversation, tagged with where they came from, and the web app can read them live."""
 
 import os
@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_surf_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_surf_")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402

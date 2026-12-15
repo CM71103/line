@@ -8,7 +8,7 @@ from app.textutil import strip_address
 
 def test_strip_address():
     assert strip_address("Hey Friday, play MrBeast's latest video") == "play MrBeast's latest video"
-    assert strip_address("okay unequal what's up") == "what's up"
+    assert strip_address("okay line what's up") == "what's up"
     assert strip_address("Hey Friday") == "Hey Friday"
     assert strip_address("my friday plans") == "my friday plans"
 
@@ -25,6 +25,7 @@ def test_play_latest_video_opens_desktop_link(monkeypatch):
     opened = []
     monkeypatch.setattr(youtube, "latest", fake_latest)
     monkeypatch.setattr("webbrowser.open", lambda u: opened.append(u) or True)
+    monkeypatch.setattr("app.line.relay_ready", lambda: False)   # an earlier test may leave the bar "connected"
     out = json.loads(asyncio.run(tools_ext.play_latest_video("MrBeast", device="desktop")))
     assert out["status"] == "playing" and opened == ["https://www.youtube.com/watch?v=abcdefghijk"]
 
@@ -48,6 +49,7 @@ def test_yes_no_only_when_the_whole_reply():
 def test_open_site_opens_a_domain(monkeypatch):
     opened = []
     monkeypatch.setattr("webbrowser.open", lambda u: opened.append(u) or True)
+    monkeypatch.setattr("app.line.relay_ready", lambda: False)   # an earlier test may leave the bar "connected"
     out = json.loads(asyncio.run(tools_ext.open_site("bbc.com", device="desktop")))
     assert out["status"] == "opened" and opened == ["https://bbc.com"]
 
@@ -63,7 +65,7 @@ def test_newest_count_reads_last_n_mails():
 
 def test_phone_apps_get_human_names():
     from app.agents.phone_agent import app_name
-    assert app_name("ai.equal.companion") == "Unequal" and app_name("com.phonepe.app") == "PhonePe"
+    assert app_name("ai.equal.companion") == "Line" and app_name("com.phonepe.app") == "PhonePe"
     assert app_name("com.google.android.youtube") == "Youtube"
     assert "." not in app_name("com.some.unknownthing")
 

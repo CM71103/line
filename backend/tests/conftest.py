@@ -14,7 +14,7 @@ for _name in ("EMAIL_ADDRESS", "EMAIL_APP_PASSWORD", "SMTP_HOST", "IMAP_HOST",
     os.environ[_name] = ""
 # 2) Always a throwaway database, even when a single test file is run on its own and sets no DATA_DIR itself.
 #    (A test once ran seed(force=True) against the real database and replaced the user's data with demo data.)
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_tests_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_tests_")
 os.environ.pop("DATABASE_PATH", None)
 os.environ["SEED_DEMO"] = "0"
 os.environ["APP_TOKEN"] = ""             # tests run against an open server, whatever .env says

@@ -7,7 +7,7 @@ const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + "…" 
 
 // Neutral marks for things that aren't a brand (our own memory, the web, the phone, the laptop, the agent team).
 const GENERIC = {
-  unequal: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /></>,
+  line: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /></>,
   web: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>,
   phone: <><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></>,
   laptop: <><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2.5 19h19" /></>,
@@ -21,7 +21,7 @@ export function Logo({ brand, src, size = 16 }) {
   if (url) return <img className="logo" src={url} alt="" width={size} height={size} draggable={false} />;
   return (
     <svg className="logo generic" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      {GENERIC[brand] || GENERIC.unequal}
+      {GENERIC[brand] || GENERIC.line}
     </svg>
   );
 }
@@ -38,7 +38,7 @@ const norm = (item, kind) => kind === "step"
       status: !TERMINAL.has(item.status) ? (item.status === "QUEUED" ? "queued" : "running") : item.status === "COMPLETED" ? "done" : "failed",
       detail: item.status === "WAITING" ? "waiting for you" : "" };
 
-// What Unequal is doing, for EVERY request: tool steps and team agents with logos and brand-colored lights.
+// What Line is doing, for EVERY request: tool steps and team agents with logos and brand-colored lights.
 export function Progress({ thinking = false }) {
   const feed = useActivity();
   const [open, setOpen] = useState(false);
@@ -55,7 +55,7 @@ export function Progress({ thinking = false }) {
   const headline = now ? now.label : thinking && !rows.length ? "Thinking" :
     failed ? `${done} done · ${failed} didn’t work` : `Done · ${rows.length} step${rows.length === 1 ? "" : "s"}`;
   const lead = now || rows.at(-1);
-  const brand = lead?.brand || "unequal";
+  const brand = lead?.brand || "line";
   const status = now || (thinking && !rows.length) ? "running" : failed ? "failed" : "done";
 
   return (

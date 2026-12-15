@@ -1,4 +1,4 @@
-"""Unequal's capabilities as MCP tools, served by the backend at /mcp (SSE).
+"""Line's capabilities as MCP tools, served by the backend at /mcp (SSE).
 
 The live voice agent calls these while it talks: simple asks happen instantly, big jobs spawn parallel agents in the
 background, and work for an offline device is queued until it comes online (with approval). Every call is traced
@@ -28,10 +28,10 @@ from .agents.research_agent import search as web_search
 from .events import bus
 from .supervisor import Plan, PlanStep, supervisor
 
-INSTRUCTIONS = ("Unequal: a voice-first personal agent for an Indian user with a phone and a laptop. Use these tools "
+INSTRUCTIONS = ("Line: a voice-first personal agent for an Indian user with a phone and a laptop. Use these tools "
                 "to act on either device, browse visibly or in the background, recall personal memory, and run or "
                 "queue multi-agent tasks.")
-mcp = FastMCP("unequal", instructions=INSTRUCTIONS)
+mcp = FastMCP("line", instructions=INSTRUCTIONS)
 
 
 def _j(obj) -> str:
@@ -147,7 +147,7 @@ def pending_tasks() -> str:
 @tool
 def do_pending_tasks(device: str = "", first: str = "") -> str:
     """'Do all my pending tasks': starts them in the user's priority order on this device (max 3 agents at a time).
-    If the user names one to do first, pass part of its title as `first` and it jumps the queue (and Unequal learns
+    If the user names one to do first, pass part of its title as `first` and it jumps the queue (and Line learns
     that preference)."""
     from . import knowledge, router
     dev = device or devices.active() or "desktop"
@@ -174,7 +174,7 @@ def add_todo(title: str, device: str = "", importance: int = 3, for_person: str 
 
 @tool(readonly=True)
 def about_me() -> str:
-    """What Unequal has actually learned about the user, how much it knows, and what is not connected yet.
+    """What Line has actually learned about the user, how much it knows, and what is not connected yet.
     For 'what do you know about me', 'what are my preferences'. Factory defaults are NOT knowledge: report only
     `learned` and the counts, say honestly when it is little, and suggest what would teach more. For one specific
     fact use ask_memory."""
@@ -191,7 +191,7 @@ def about_me() -> str:
 
 @tool
 def update_about_me(field: str, value: str) -> str:
-    """Change what Unequal knows about the user when they say so ('I prefer Telugu', 'family comes first',
+    """Change what Line knows about the user when they say so ('I prefer Telugu', 'family comes first',
     'I wake up at 6'). field is one of: language, communication_style, routine, constraint, priority:<category>
     (value 1-5, categories: work, family, health, money, personal)."""
     from . import knowledge
@@ -364,7 +364,7 @@ async def search_web(query: str) -> str:
 
 @tool(readonly=True)
 def ask_memory(question: str) -> str:
-    """Recall what Unequal knows about the user's life: people, bills, appointments, calls, promises, preferences.
+    """Recall what Line knows about the user's life: people, bills, appointments, calls, promises, preferences.
     If `facts` is empty, say you don't know — never guess."""
     facts, ms = memory.search(question, limit=6, include_sensitive=True, with_timing=True)
     _, hits = names.find_names(question)

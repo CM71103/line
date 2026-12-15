@@ -1,6 +1,6 @@
-"""Unequal live voice agent (LiveKit Agents worker, self-hosted LiveKit OSS server).
+"""Line live voice agent (LiveKit Agents worker, self-hosted LiveKit OSS server).
 
-You talk, it talks back in ~1 s, you can interrupt. It acts through Unequal's MCP tools (open on laptop with
+You talk, it talks back in ~1 s, you can interrupt. It acts through Line's MCP tools (open on laptop with
 browser-use, open on phone, search with Tavily, ask memory, run multi-agent tasks) and narrates background tasks
 by itself as they progress.
 
@@ -32,7 +32,7 @@ except ImportError:      # optional
 from app.persona import SPOKEN_STYLE, STT_PROMPT, TOOL_RULES, TTS_STYLE
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
-log = logging.getLogger("unequal.voice")
+log = logging.getLogger("line.voice")
 
 BACKEND = os.getenv("BACKEND_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')}").rstrip("/")
 TOKEN = os.getenv("APP_TOKEN", "").strip()
@@ -115,7 +115,7 @@ class SarvamSpeech(tts.ChunkedStream):
         output_emitter.flush()
 
 
-class Unequal(Agent):
+class Line(Agent):
     def __init__(self, device: str = "") -> None:
         device = device or "desktop"
         where = {"phone": "The user is talking from their phone.",
@@ -239,7 +239,7 @@ async def entrypoint(ctx: JobContext) -> None:
         if text and role in ("user", "assistant"):
             asyncio.create_task(log_turn(role, text, device if role == "user" else ""))
 
-    await session.start(room=ctx.room, agent=Unequal(device))
+    await session.start(room=ctx.room, agent=Line(device))
     import time
     task = asyncio.create_task(narrate(session, time.time()))
     ctx.add_shutdown_callback(lambda: task.cancel())

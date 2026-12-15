@@ -279,7 +279,7 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
         desktop_urls.extend(await asyncio.gather(*desktop_media))
     if desktop_urls:
         bus.publish("desktop.handoff", {"urls": desktop_urls, "device": device,
-                                        "reason": "The Line launches links in the PC's browser."},
+                                        "reason": "Line bar launches links in the PC's browser."},
                     actor="router", session_id=session_id)
     return {"understood": u, "reply": " ".join(r for r in replies if r).strip(), "task_ids": task_ids,
             "plan_task": plan_task, "desktop_urls": desktop_urls}

@@ -151,26 +151,26 @@ def test_offline_phone_fails_cleanly():
         assert "isn't connected" in str(e)
 
 
-def test_phone_agent_never_taps_inside_unequal_but_leaves_it_and_carries_on():
+def test_phone_agent_never_taps_inside_line_but_leaves_it_and_carries_on():
     async def go():
-        fp = FakePhone(); fp.screen = "self"                     # every phone task starts on the Unequal app itself
+        fp = FakePhone(); fp.screen = "self"                     # every phone task starts on the Line app itself
         server = asyncio.create_task(fp.serve())
         await asyncio.sleep(0)
         phone.hello({"model": "Pixel sim", "hands": True})
         llm_pkg.llm.providers = [ScriptLLM([
-            {"thought": "Tap on screen", "action": "tap", "index": 0},                      # would be inside Unequal
-            {"thought": "Now on the home screen: done for this test", "action": "done", "text": "Left Unequal, carried on"},
+            {"thought": "Tap on screen", "action": "tap", "index": 0},                      # would be inside Line
+            {"thought": "Now on the home screen: done for this test", "action": "done", "text": "Left Line, carried on"},
         ])]
         out = await phone_agent.run(make_ctx("call dad"))
         server.cancel()
         assert "home" in fp.log and "tap" not in fp.log                                     # it left; it never tapped inside
-        assert out["summary"] == "Left Unequal, carried on"
+        assert out["summary"] == "Left Line, carried on"
     run(go())
 
 
-def test_phone_agent_fails_honestly_if_it_cannot_leave_unequal():
+def test_phone_agent_fails_honestly_if_it_cannot_leave_line():
     async def go():
-        fp = FakePhone(); fp.screen = "self"; fp.stuck = True     # home does nothing: still inside Unequal
+        fp = FakePhone(); fp.screen = "self"; fp.stuck = True     # home does nothing: still inside Line
         server = asyncio.create_task(fp.serve())
         await asyncio.sleep(0)
         phone.hello({"model": "Pixel sim", "hands": True})

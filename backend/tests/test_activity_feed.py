@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_activity_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_activity_")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -20,7 +20,7 @@ def test_step_info_picks_label_and_brand_from_tool_or_arguments():
     assert brands.step_info("open_on_phone", {"app": "Zomato"})["brand"] == "zomato"
     assert brands.step_info("message_someone", {"who": "Priya", "channel": "whatsapp"}) == {"label": "Drafting a message to Priya", "brand": "whatsapp"}
     assert brands.step_info("read_page", {"url": "https://www.youtube.com/watch?v=1"}) == {"label": "Reading youtube.com", "brand": "youtube"}
-    assert brands.step_info("some_new_tool", {})["brand"] == "unequal"                    # unknown -> neutral, never a crash
+    assert brands.step_info("some_new_tool", {})["brand"] == "line"                    # unknown -> neutral, never a crash
     assert brands.agent_info("comms", "Message Raj", "send a whatsapp message")["brand"] == "whatsapp"
 
 
@@ -69,7 +69,7 @@ def test_feed_items_carry_their_own_logo_and_color():
     s = brands.style("groww")
     assert s["color"] == "#00D09C" and s["logo"] == "/app2/logos/groww.ico"
     assert brands.style("youtube") == {"color": "#FF0000", "logo": "/api/v1/logo?brand=youtube"}
-    assert brands.style("unequal") == {"color": "#0a0a0a", "logo": None}                  # neutral icon: no file
+    assert brands.style("line") == {"color": "#0a0a0a", "logo": None}                  # neutral icon: no file
     steps = brands.activity([{"seq": 1, "type": "mcp.call", "ts": 1.0, "data": {"tool": "open_on_phone", "args": {"app": "spotify"}}}])
     assert steps[0]["color"] == "#1ED760" and steps[0]["logo"].endswith("brand=spotify")
     assert brands.approval_brand("trade.groww.place_order") == "groww" and brands.approval_brand("message.email") == "gmail"

@@ -13,7 +13,7 @@ const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"])
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Still up?" : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : h < 21 ? "Good evening." : "Good night."; };
 
-// Web app | The Line: where voice and typing happen. The other surface mirrors the same session.
+// Web app | Line bar: where voice and typing happen. The other surface mirrors the same session.
 function ModeSwitch({ onMode }) {
   const [s, setS] = useState({ available: false, visible: false, busy: false, locked: false });
   const [error, setError] = useState("");
@@ -32,7 +32,7 @@ function ModeSwitch({ onMode }) {
     const i = setInterval(refresh, 5000);
     return () => clearInterval(i);
   }, [refresh]);
-  if (!s.available || NATIVE) return null;        // The Line lives on the laptop; the phone app has no such switch
+  if (!s.available || NATIVE) return null;        // Line bar lives on the laptop; the phone app has no such switch
   const locked = s.locked;
   const flip = async () => {
     if (locked) return;
@@ -50,9 +50,9 @@ function ModeSwitch({ onMode }) {
   return (
     <div>
     <button className="mode" role="switch" aria-checked={s.visible} aria-pressed={s.visible} disabled={s.busy || locked} onClick={flip}
-      title={locked ? "Finish the current call or recording first" : "Choose where you talk to Unequal"}>
+      title={locked ? "Finish the current call or recording first" : "Choose where you talk to Line"}>
       <span className="web">Web app</span>
-      <span className="line">The Line</span>
+      <span className="line">Line bar</span>
     </button>
     {error && <p role="alert">{error}</p>}
     </div>
@@ -75,7 +75,7 @@ export default function Talk({ visible }) {
   const busy = useRef(false);
   const reqId = useRef(0);
   const convoOn = useRef(false);
-  const lastExchange = useRef(0);                 // when Unequal last answered: follow-ups need no name for a while
+  const lastExchange = useRef(0);                 // when Line last answered: follow-ups need no name for a while
   const micStart = useRef(0);
   const micOpening = useRef(false);
   const [lineMode, setLineMode] = useState(false);
@@ -177,7 +177,7 @@ export default function Talk({ visible }) {
         ACTIVE_TASKS.has(task.status) ? "See progress in Activity" : "Done"));
     } catch (e) {
       setMood("idle");
-      setStatus("Unequal couldn’t finish the request — " + e.message);
+      setStatus("Line couldn’t finish the request — " + e.message);
     } finally {
       if (id === reqId.current) {
         busy.current = false;
@@ -198,7 +198,7 @@ export default function Talk({ visible }) {
       trace("stt.result", { ms: Math.round(performance.now() - t0), chars: (j.text || "").length, lang: j.language_code, text: (j.text || "").slice(0, 40) });
       if (j.error) throw new Error(j.error);
       if (j.text && !addressed(j.text, lastExchange.current)) {
-        /* not meant for Unequal (a script you are recording, a room conversation): ignored, nothing is saved, and you are told why */
+        /* not meant for Line (a script you are recording, a room conversation): ignored, nothing is saved, and you are told why */
         trace("wake.ignored", { text: j.text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
         setStatus("Heard “" + j.text.slice(0, 30) + "” · say “Hey Friday” first");
         setTimeout(() => { if (convoOn.current && !busy.current) setStatus("Listening for “Hey Friday”…"); }, 4000);
@@ -285,10 +285,10 @@ export default function Talk({ visible }) {
   };
 
   toggleRef.current = toggleMic;
-  useEffect(() => {                                // the mic never stays open for talk that is not meant for Unequal
+  useEffect(() => {                                // the mic never stays open for talk that is not meant for Line
     const t = setInterval(() => {
       if (convoOn.current && !busy.current && Date.now() - Math.max(lastExchange.current, micStart.current) > 120000) {
-        setStatus("Mic off: nobody spoke to Unequal for 2 minutes");
+        setStatus("Mic off: nobody spoke to Line for 2 minutes");
         toggleRef.current?.();
       }
     }, 10000);
@@ -318,7 +318,7 @@ export default function Talk({ visible }) {
         {shown.map((m, i) => (
           <Fragment key={m.id}>
             <div className={`msg ${m.role}`}>
-              <b>{m.role === "user" ? "You" : "Unequal"}</b>
+              <b>{m.role === "user" ? "You" : "Line"}</b>
               <span>{m.content}</span>
             </div>
             {i === lastUser && !working && <Progress thinking={false} />}
@@ -339,7 +339,7 @@ export default function Talk({ visible }) {
         </section>
       ) : null}
       <form className={`composer ${rec ? "hidden" : ""}`} onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask Unequal anything…" aria-label="Message" />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask Line anything…" aria-label="Message" />
         <button type="submit" className="go" aria-label="Send">→</button>
         <button type="button" className="mic" onClick={toggleMic} aria-label="Microphone"
           aria-pressed={Boolean(rec)} disabled={lineMode}>

@@ -68,7 +68,7 @@ async def run(task: str, max_steps: int = 15, headless: bool = False) -> str:
         # The SDK permits one Agent at a time on each warm browser.
         async with _browser_locks[headless]:
             browser = await _browser(headless)
-            with TemporaryDirectory(prefix="unequal-browser-") as workspace:
+            with TemporaryDirectory(prefix="line-browser-") as workspace:
                 async with Agent(task=task + GUARD, llm=llm, browser=browser, workspace=workspace,
                                  judge=not settings.openai_low_usage) as agent:
                     result = await agent.run(max_steps=max_steps, timeout=120)

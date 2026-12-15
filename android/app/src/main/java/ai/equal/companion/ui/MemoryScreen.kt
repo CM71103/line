@@ -46,7 +46,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** "What Unequal knows about you" — inspect, confirm, edit and delete memory (PRD 7.4). */
+/** "What Line knows about you" — inspect, confirm, edit and delete memory (PRD 7.4). */
 @Composable
 fun MemoryScreen(vm: AppViewModel, onBack: () -> Unit, requestContextPermissions: () -> Unit) {
     val s by vm.ui.collectAsState()
@@ -61,7 +61,7 @@ fun MemoryScreen(vm: AppViewModel, onBack: () -> Unit, requestContextPermissions
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = C.Ink) }
-            Text("What Unequal knows", style = MaterialTheme.typography.titleMedium)
+            Text("What Line knows", style = MaterialTheme.typography.titleMedium)
         }
         LazyColumn(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {

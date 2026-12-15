@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_lang_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_lang_")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import lang, voice  # noqa: E402

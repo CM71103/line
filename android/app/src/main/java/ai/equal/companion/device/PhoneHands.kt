@@ -31,7 +31,7 @@ import kotlinx.serialization.json.JsonObject
 import java.net.URLEncoder
 
 /**
- * "Phone hands": lets the user's own Unequal agent read the screen and operate apps — only after the user turns it
+ * "Phone hands": lets the user's own Line agent read the screen and operate apps — only after the user turns it
  * on in Android Settings → Accessibility. Keeps its own connection to the backend, so it works with the app closed.
  */
 class PhoneHands : AccessibilityService() {

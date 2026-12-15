@@ -28,7 +28,7 @@ class KnowledgeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
     }
 
     companion object {
-        private const val NAME = "unequal-knowledge"
+        private const val NAME = "line-knowledge"
 
         fun schedule(context: Context) {
             val req = PeriodicWorkRequestBuilder<KnowledgeWorker>(15, TimeUnit.MINUTES)

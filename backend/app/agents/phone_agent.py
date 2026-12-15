@@ -1,4 +1,4 @@
-"""Phone Agent: operates apps on the user's own Android phone through the Unequal accessibility service.
+"""Phone Agent: operates apps on the user's own Android phone through the Line accessibility service.
 
 Loop: look (accessibility tree of the current screen) -> decide (one action) -> act -> repeat, bounded.
 Fast paths: apps with search intents (YouTube, Play Store, Maps, Spotify, Chrome) open straight into results.
@@ -24,9 +24,9 @@ SELF_PACKAGE = "ai.equal.companion"          # this very app: the phone agent mu
 
 
 def app_name(package: str) -> str:
-    """A name a person recognises: 'Unequal', 'PhonePe', never 'ai.equal.companion' or 'com.phonepe.app'."""
+    """A name a person recognises: 'Line', 'PhonePe', never 'ai.equal.companion' or 'com.phonepe.app'."""
     if package == SELF_PACKAGE:
-        return "Unequal"
+        return "Line"
     for name, pkg in KNOWN_APPS.items():
         if pkg == package:
             return {"gpay": "Google Pay", "phonepe": "PhonePe", "play store": "Play Store"}.get(name, name.title())
@@ -56,7 +56,7 @@ class PhoneAction(BaseModel):
     text: str | None = Field(default=None, description="Text to type, a fact for note, or the final answer for done/fail")
 
 
-SYSTEM = """You are the Phone Agent of Unequal, operating the user's own Android phone with their permission.
+SYSTEM = """You are the Phone Agent of Line, operating the user's own Android phone with their permission.
 Each turn you see the goal, your notes, and the current screen as numbered UI elements (from Android accessibility).
 Choose exactly ONE action:
 open_app(app) | search_in_app(app, query) — fastest way to search YouTube/Play Store/Maps/Spotify/Chrome |
@@ -83,8 +83,8 @@ async def run(ctx: WorkerContext) -> dict:
     left_self = False
     st = phone.status()
     if not st["online"]:
-        raise WorkerError("Your phone isn't connected. Open Unequal on the phone and turn on Phone hands "
-                          "(Settings → Accessibility → Unequal).")
+        raise WorkerError("Your phone isn't connected. Open Line on the phone and turn on Phone hands "
+                          "(Settings → Accessibility → Line).")
     ctx.op("Connected to your phone")
     final = None
     sparse = 0                                          # consecutive screens with almost nothing to read: a popup is covering the app
@@ -120,18 +120,18 @@ async def run(ctx: WorkerContext) -> dict:
             notes.append(act.text or "")
             continue
         if act.action in ("tap", "type") and snap.get("package") == SELF_PACKAGE:
-            # Every phone task starts on whatever is on screen, and that is Unequal itself. Never tap inside it (it could approve
+            # Every phone task starts on whatever is on screen, and that is Line itself. Never tap inside it (it could approve
             # its own approvals): leave it first, once, and carry on from wherever that lands.
-            ctx.tool("phone.guard", SELF_PACKAGE, "blocked: never tap inside Unequal", status="blocked")
+            ctx.tool("phone.guard", SELF_PACKAGE, "blocked: never tap inside Line", status="blocked")
             if left_self:
-                raise WorkerError("I stayed inside the Unequal app and can't tap in it, so I couldn't do that. "
+                raise WorkerError("I stayed inside the Line app and can't tap in it, so I couldn't do that. "
                                   "Nothing was done on your phone.")
             left_self = True
             try:
                 await phone.command("home", {}, task_id=ctx.task_id, agent_id=ctx.agent_id)
             except Exception as e:
-                raise WorkerError(f"I couldn't leave the Unequal app on your phone: {e}")
-            notes.append("Left the Unequal app first.")
+                raise WorkerError(f"I couldn't leave the Line app on your phone: {e}")
+            notes.append("Left the Line app first.")
             continue
         args: dict = {}
         if act.action in ("open_app", "search_in_app"):

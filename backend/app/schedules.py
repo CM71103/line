@@ -1,8 +1,8 @@
 """Reminders and scheduled tasks: things that happen LATER, on a clock.
 
 Two kinds, one table:
-  reminder  at the time, Unequal tells you (bar, web app, speech if you are there)
-  task      at the time, Unequal DOES it ("every morning at 8 summarize my mail", "at 6 pm open Bloomberg"), by running the
+  reminder  at the time, Line tells you (bar, web app, speech if you are there)
+  task      at the time, Line DOES it ("every morning at 8 summarize my mail", "at 6 pm open Bloomberg"), by running the
             instruction through the same agent as a request you typed. Anything that sends or pays still waits for your Yes.
 
 The user can add them by hand (Activity page) or just say it (the agent's add_reminder / schedule_task tools).
@@ -27,7 +27,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS schedules (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
-    instruction TEXT NOT NULL DEFAULT '',      -- empty = just remind; otherwise what Unequal should do
+    instruction TEXT NOT NULL DEFAULT '',      -- empty = just remind; otherwise what Line should do
     kind TEXT NOT NULL DEFAULT 'reminder',     -- reminder | task
     due_at REAL NOT NULL,                      -- next time it fires
     repeat TEXT NOT NULL DEFAULT '',           -- '' | daily | weekdays | weekly

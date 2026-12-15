@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="unequal_intent_"))
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="line_intent_"))
 
 from app import intent  # noqa: E402
 

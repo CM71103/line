@@ -151,7 +151,7 @@ async def read(url: str) -> dict:
         except httpx.HTTPError as e:
             log.warning("Tavily extract failed: %s", type(e).__name__)
     try:                                           # fallback: fetch it ourselves and strip the markup
-        async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 UnequalReader"}) as c:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 LineReader"}) as c:
             r = await c.get(url)
         r.raise_for_status()
         html = re.sub(r"(?is)<(script|style|noscript|svg).*?</\1>", " ", r.text)

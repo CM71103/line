@@ -5,7 +5,7 @@ import ai.equal.companion.device.BubbleService
 import ai.equal.companion.device.PhoneHands
 import ai.equal.companion.device.TaskNotifications
 import ai.equal.companion.ui.SettingsScreen
-import ai.equal.companion.ui.UnequalTheme
+import ai.equal.companion.ui.LineTheme
 import ai.equal.companion.voice.Recorder
 import ai.equal.companion.BuildConfig
 import android.Manifest
@@ -57,8 +57,8 @@ import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 
 /**
- * The app shows the same Unequal web UI as the desktop (one design everywhere) and adds what only a native app can
- * do through `window.UnequalNative`: the microphone (pages on a plain-HTTP laptop server can't use it), phone hands,
+ * The app shows the same Line web UI as the desktop (one design everywhere) and adds what only a native app can
+ * do through `window.LineNative`: the microphone (pages on a plain-HTTP laptop server can't use it), phone hands,
  * notification access, background sync and server settings. The view model keeps the live stream for reminders.
  */
 class MainActivity : ComponentActivity() {
@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
         })
         showSettings = intent?.getBooleanExtra("settings", false) == true
         setContent {
-            UnequalTheme {
+            LineTheme {
                 val s by vm.ui.collectAsState()
                 LaunchedEffect(s.toast) {
                     s.toast?.let { Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show(); vm.toast(null) }
@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE     // the page is served live by your PC; never show a stale copy
         clearCache(true)
-        addJavascriptInterface(Bridge(), "UnequalNative")
+        addJavascriptInterface(Bridge(), "LineNative")
         webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) { request.grant(request.resources) }
         }
@@ -262,7 +262,7 @@ class MainActivity : ComponentActivity() {
     // ---- share sheet: anything shared becomes context, and agents act on it ----------------------------
     override fun onResume() {
         super.onResume()
-        BubbleService.appVisible = true                            // the head is for other apps: hide it while Unequal is on screen
+        BubbleService.appVisible = true                            // the head is for other apps: hide it while Line is on screen
         if (vm.prefs.bubble && Settings.canDrawOverlays(this) && !BubbleService.running) BubbleService.start(this)
     }
 
@@ -278,10 +278,10 @@ class MainActivity : ComponentActivity() {
         handleShare(intent)
     }
 
-    /** unequal://pair?server=http://192.168.1.5:8080&token=...  (from the QR page): save the server and reconnect. */
+    /** lineoss://pair?server=http://192.168.1.5:8080&token=...  (from the QR page): save the server and reconnect. */
     private fun handlePair(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme != "unequal" || data.host != "pair") return
+        if (data.scheme != "line" || data.host != "pair") return
         val server = data.getQueryParameter("server")?.trim()?.trimEnd('/') ?: return
         if (!(server.startsWith("http://") || server.startsWith("https://"))) return
         vm.saveSettings(server, data.getQueryParameter("token").orEmpty(), vm.prefs.speakReplies)

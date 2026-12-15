@@ -51,7 +51,7 @@ object C {
 }
 
 @Composable
-fun UnequalTheme(content: @Composable () -> Unit) {
+fun LineTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = lightColorScheme(
             primary = C.Blue, onPrimary = Color.White, background = C.Bg, onBackground = C.Ink,

@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
 
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="unequal_agent_")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="line_agent_")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import agent, db  # noqa: E402

@@ -1,4 +1,4 @@
-"""One private Unequal per tester: their own container, their own empty data, their own web address and their own token.
+"""One private Line per tester: their own container, their own empty data, their own web address and their own token.
 
 The owner's copy holds the owner's chats, memory and profile, and its token opens all of it, so that token is never shared. A
 tester instead gets   https://<name>.<domain>/?token=<their own token>   : a separate process with a separate data volume, no mail,
@@ -37,7 +37,7 @@ def render(testers: list[str], domain: str, base_caddyfile: str) -> tuple[str, s
     for name in testers:
         s = slug(name)
         services.append(f"""  t-{s}:
-    image: unequal-backend
+    image: line-backend
     init: true
     restart: unless-stopped
     mem_limit: 500m

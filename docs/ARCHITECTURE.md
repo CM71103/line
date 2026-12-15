@@ -1,11 +1,11 @@
 # Architecture
 
-Unequal is a voice-first personal agent for one person with a phone and a PC. It remembers them, acts on both devices,
+Line is a voice-first personal agent for one person with a phone and a PC. It remembers them, acts on both devices,
 browses, reads mail and news, keeps reminders, and asks before anything that sends a message or moves money.
 
 ## One request, end to end
 
-1. **Entry.** Every surface (web app, the notification bar "The Line", the Android app, live voice) sends the same call:
+1. **Entry.** Every surface (web app, the notification bar "Line bar", the Android app, live voice) sends the same call:
    `POST /api/v1/tasks` → `main._run_task` → `router.handle`.
 2. **Fast path.** `intent.py` (rules, about 1 ms) handles certain commands such as "open YouTube", "cancel" and greetings
    without calling a model.
@@ -31,7 +31,7 @@ browses, reads mail and news, keeps reminders, and asks before anything that sen
 - Phone sync: SMS and call log are **off by default** (`CONTEXT_SYNC_SMS`, `CONTEXT_SYNC_CALLS`).
 - The microphone never stays open on its own: speech must start with a wake phrase ("Hey Friday") or follow an answer, the mic
   switches itself off when quiet or in the background, and silence is never sent for transcription.
-- Text from mail, pages and apps is untrusted data. The phone agent never taps inside the Unequal app itself.
+- Text from mail, pages and apps is untrusted data. The phone agent never taps inside the Line app itself.
 - Tests never touch real accounts or the real database (`backend/tests/conftest.py`).
 
 ## Module map (backend/app)
@@ -43,7 +43,7 @@ browses, reads mail and news, keeps reminders, and asks before anything that sen
 | [`main.py`](../backend/app/main.py) | Equal Companion backend — FastAPI app (PRD 12.3 API contracts + voice, context ingestion and live streams). |
 | [`router.py`](../backend/app/router.py) | Routes understood intents. Confident simple clauses run directly through the (traced) MCP tools — instant, no |
 | [`intent.py`](../backend/app/intent.py) | Intent detection: the first layer every request passes through (typed or spoken, phone or laptop). |
-| [`agent.py`](../backend/app/agent.py) | The agent: one tool-calling loop over Unequal's MCP tools, run by a deterministic harness. |
+| [`agent.py`](../backend/app/agent.py) | The agent: one tool-calling loop over Line's MCP tools, run by a deterministic harness. |
 | [`supervisor.py`](../backend/app/supervisor.py) | Central Supervisor (PRD 3): interpret -> retrieve context -> plan a dependency graph -> dispatch workers in |
 | [`approvals.py`](../backend/app/approvals.py) | Human-in-the-loop gate (PRD 13.4). Enforced in code, outside the model: a worker that needs approval |
 | [`policy.py`](../backend/app/policy.py) | Sentinel-lite: the action gate that lives OUTSIDE the model (inspired by Muse's Sentinel / CaMeL taint rules). |
@@ -51,13 +51,13 @@ browses, reads mail and news, keeps reminders, and asks before anything that sen
 | [`context.py`](../backend/app/context.py) | Context engineering: what the model sees, built in layers with a budget per layer. |
 | [`lang.py`](../backend/app/lang.py) | Language lock: the languages this user actually speaks, enforced in code. |
 | [`textutil.py`](../backend/app/textutil.py) | Plain text for a personal assistant: replies are read aloud and shown in a chat, so markdown syntax must not leak. |
-| [`persona.py`](../backend/app/persona.py) | Spoken style for Unequal's Friday-inspired assistant. |
+| [`persona.py`](../backend/app/persona.py) | Spoken style for Line's Friday-inspired assistant. |
 
 ### Tools the agent can use (MCP server)
 
 | Module | What it does |
 |---|---|
-| [`mcp_tools.py`](../backend/app/mcp_tools.py) | Unequal's capabilities as MCP tools, served by the backend at /mcp (SSE). |
+| [`mcp_tools.py`](../backend/app/mcp_tools.py) | Line's capabilities as MCP tools, served by the backend at /mcp (SSE). |
 | [`tools_ext.py`](../backend/app/tools_ext.py) | MCP tools for the outside world: current events and web pages (Tavily) and the user's Groww account. |
 | [`youtube.py`](../backend/app/youtube.py) | Find a YouTube channel's newest video without scraping a player or driving a browser. |
 | [`webintel.py`](../backend/app/webintel.py) | Knowing what is happening: web search, world news and page reading, grounded and cited. |

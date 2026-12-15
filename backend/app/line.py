@@ -38,13 +38,13 @@ _commands: list[dict] = []
 
 
 def relay_ready() -> bool:
-    """True on a server with no Windows desktop of its own (the cloud) while The Line is connected: PC actions are then sent to the bar."""
+    """True on a server with no Windows desktop of its own (the cloud) while Line bar is connected: PC actions are then sent to the bar."""
     return not available() and running()
 
 
 def open_url(url: str) -> bool:
     """Open a link on the user's PC. On this PC's own backend that is the local browser; on a hosted server the link goes to
-    The Line, which picks it up on its next heartbeat (within a second) and opens it on the PC."""
+    Line bar, which picks it up on its next heartbeat (within a second) and opens it on the PC."""
     if relay_ready():
         _commands.append({"cmd": "open_url", "url": url})
         del _commands[:-20]                       # never let a disconnected bar build up a pile of old links

@@ -1,4 +1,4 @@
-﻿"""Postgres persistence for a dedicated Unequal account process."""
+﻿"""Postgres persistence for a dedicated Line account process."""
 
 from __future__ import annotations
 
