@@ -269,10 +269,15 @@ NEWEST_ONLY = ("\nACT ONLY ON THE NEWEST MESSAGE. Earlier messages are context, 
                "pc_shortcut). Never use open_on_laptop for that: it runs a separate browser the user is not looking at.")
 
 
+HISTORY_WINDOW_S = 240     # older turns are not sent: the model otherwise "finishes" old requests (a past calculator sum)
+
+
 def _history(session_id: str | None, limit: int = 8) -> list[dict]:
+    import time
     out = []
+    recent = time.time() - HISTORY_WINDOW_S
     for t in sessions.transcript(session_id, limit + 1)[:-1]:       # the newest user turn is added separately
-        if t["role"] in ("user", "assistant") and t["text"]:
+        if t["role"] in ("user", "assistant") and t["text"] and float(t.get("ts") or 0) >= recent:
             out.append({"role": t["role"], "content": t["text"][:700]})
     return out
 
