@@ -44,8 +44,8 @@ ENV0 = {f["name"]: getattr(settings, f["attr"], "") or "" for f in FIELDS}     #
 PROVIDERS = [   # what the Keys card offers in its dropdown, besides "Add your own type"
     {"id": "openrouter", "label": "OpenRouter (any model: Claude, GPT, Gemini…)", "fields": [], "preset": {
         "label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "get": "https://openrouter.ai/settings/keys",
-        "smart": ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-5.6-luna-pro", "google/gemini-4-hydrogen", "x-ai/grok-4.7"],
-        "fast": ["anthropic/claude-haiku-5.5", "google/gemini-3.8-flash", "deepseek/deepseek-v4.1-flash", "qwen/qwen3.8-flash"]}},
+        "smart": ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5.5", "google/gemini-4-hydrogen"],
+        "fast": ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna", "deepseek/deepseek-v4.1-flash", "google/gemini-3.8-flash"]}},   # cheap and fast first (tested 16 Dec)
     {"id": "openai", "label": "OpenAI (language model)", "fields": ["OPENAI_API_KEY", "OPENAI_SMART_MODEL", "OPENAI_FAST_MODEL"]},
     {"id": "sarvam", "label": "Sarvam (speech: Telugu, Hindi, English)", "fields": ["SARVAM_API_KEY"]},
     {"id": "tavily", "label": "Tavily (web and news search)", "fields": ["TAVILY_API_KEY"]},
