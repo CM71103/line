@@ -115,6 +115,7 @@ Do these in order. Each step says what you should see.
 | 8. Add the phone | on the home page `http://localhost:8080/` scan the QR with the phone (same Wi-Fi, VPN off), tap "Open Line" | **You > Devices with access** lists the phone |
 | 9. Pick where it acts | the **Act on** switch at the top of Talk: PC, Phone or Both | the dot is green for each device that is online |
 | 10. PC bar (optional) | Windows: run `start_line.bat`. Any OS: open `http://localhost:8080/overlay?device=desktop` | a narrow bar; type or talk to it |
+| 10b. Line as a desktop app (Windows) | create `desktop\.venv` (`pip install -r desktop/requirements.txt`), then `powershell -ExecutionPolicy Bypass -File desktop\install_shortcuts.ps1` | a **Line** icon (the swirly line) on the Desktop and in Start; opening it starts the backend with no console and shows Line bar in the top-right corner |
 | 11. Android app (optional) | `cd android`, `gradlew assembleDebug`, install the APK, set the server address, or open `lineoss://pair?server=http://<pc-ip>:8080` | the app opens with the same memory |
 | 12. Tests (optional) | `cd backend`, `python -m pytest -q tests` | all tests pass with every key blank |
 
