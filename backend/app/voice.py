@@ -273,7 +273,18 @@ def _openai_failure(exc: OpenAIError) -> str:
     return f"OpenAI audio request failed (HTTP {status})" if status else "OpenAI audio service could not be reached"
 
 
+# Names the recognizer keeps mishearing, fixed by hand ("Varun Mayya" comes back as "Varun Mahi").
+SPOKEN_FIXES = [(re.compile(r"\b[vb]a?run\s+(?:ma+h?i+|ma+y+a+h?|ma+i+|me+h?i+|ma+y+i+|mai+y+a+|mah+a+|maya+)\b", re.I), "Varun Mayya")]
+
+
+def fix_spoken(text: str) -> str:
+    for pattern, right in SPOKEN_FIXES:
+        text = pattern.sub(right, text or "")
+    return text
+
+
 def _transcript(raw: str, language: str, probability: float | None, terms: int, model: str, correct: bool) -> dict:
+    raw = fix_spoken(raw)
     out = {"raw_text": raw, "text": raw, "language_code": language,
            "language_probability": probability, "keyterms_used": terms, "model": model, "names": []}
     if correct:  # the full harness: also snap misheard names to real contacts

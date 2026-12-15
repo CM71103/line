@@ -80,6 +80,8 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
     from . import agent, mcp_tools, phone
     from .supervisor import Plan, PlanStep, supervisor
     from . import chain as _chain
+    from .voice import fix_spoken
+    text = fix_spoken(text)
     text = _chain.strip_wake(text) or text                    # "Hey Line, ...": the name is not part of the request
     app_routes = {"tool:open_on_phone", "tool:open_on_laptop"}
     from . import demo_shortcuts
