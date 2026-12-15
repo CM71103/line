@@ -127,9 +127,11 @@ def _border(hwnd) -> tuple[int, int, int, int]:
 
 
 def grid(n: int) -> tuple[int, int]:
-    """(columns, rows): 1 -> 1x1, 2 -> 2x1, 3 -> 3x1, 4 -> 2x2, 5-6 -> 3x2, 7-9 -> 3x3."""
-    if n <= 3:
+    """(columns, rows): 1 -> 1x1, 2 -> 2x1, 3-4 -> 2x2 (quarters: top left, top right, bottom left, bottom right), 5-6 -> 3x2."""
+    if n <= 2:
         return max(n, 1), 1
+    if n <= 4:
+        return 2, 2
     cols = math.ceil(math.sqrt(n))
     return cols, math.ceil(n / cols)
 
@@ -229,3 +231,104 @@ def tile_existing(app: str = "", count: int = 0) -> dict:
         return {"status": "failed", "error": f"No open {exe.replace('.exe', '')} windows to arrange."}
     tile(hs[:9])
     return {"status": "arranged", "app": exe.replace(".exe", ""), "windows": min(len(hs), 9), "layout": "{} x {}".format(*grid(min(len(hs), 9)))}
+
+
+
+# ---- find and move any open window by (part of) its title: "move YouTube to the top right" -------------------------
+_ENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+TITLE_HINT = {"premiere": "premiere", "premiere pro": "premiere", "vs code": "visual studio code", "code": "visual studio code",
+              "browser": " - ", "explorer": "file explorer", "files": "file explorer", "maps": "maps", "google maps": "maps"}
+
+
+def visible_windows() -> list[tuple[int, str]]:
+    """[(hwnd, title)] of the visible top-level windows, front-most first."""
+    out: list[tuple[int, str]] = []
+
+    def cb(hwnd, _):
+        if _user32.IsWindowVisible(hwnd) and not _user32.IsIconic(hwnd):
+            n = _user32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                _user32.GetWindowTextW(hwnd, buf, n + 1)
+                out.append((hwnd, buf.value))
+        return True
+    _user32.EnumWindows(_ENUM(cb), 0)
+    return out
+
+
+def find_by_title(name: str, timeout: float = 0.0, exclude: tuple = ()) -> int:
+    """The front-most visible window whose title contains `name` (case-insensitive); waits up to `timeout` s for it to appear."""
+    key = TITLE_HINT.get(name.strip().lower(), name.strip().lower())
+    end = time.monotonic() + timeout
+    while True:
+        for hwnd, title in visible_windows():
+            if hwnd not in exclude and key in title.lower() and title.strip().lower() not in ("line", "the line", "program manager"):
+                return hwnd
+        if time.monotonic() >= end:
+            return 0
+        time.sleep(0.1)
+
+
+REGIONS = {"top left": (0, 0, 2, 2), "top right": (1, 0, 2, 2), "bottom left": (0, 1, 2, 2), "bottom right": (1, 1, 2, 2),
+           "left": (0, 0, 2, 1), "right": (1, 0, 2, 1), "top": (0, 0, 1, 2), "bottom": (0, 1, 1, 2), "full": (0, 0, 1, 1)}
+
+
+def region_of(text: str) -> str:
+    """'the right top corner' -> 'top right'; 'left side' -> 'left'; '' when no place is named."""
+    import re
+    t = text.lower()
+    m = re.search(r"\b(top|upper|bottom|lower)[\s-]+(left|right)\b|\b(left|right)[\s-]+(top|upper|bottom|lower)\b", t)
+    if m:
+        v = next(x for x in (m.group(1), m.group(4)) if x)
+        h = next(x for x in (m.group(2), m.group(3)) if x)
+        return f"{'top' if v in ('top', 'upper') else 'bottom'} {h}"
+    if re.search(r"\b(?:full ?screen|maximi[sz]e|whole screen|entire screen|full)\b", t):
+        return "full"
+    for word, region in (("left", "left"), ("right", "right"), ("top", "top"), ("upper", "top"), ("bottom", "bottom"), ("lower", "bottom")):
+        if re.search(rf"\b{word}\b", t):
+            return region
+    return ""
+
+
+def place(hwnd: int, region: str) -> bool:
+    if region not in REGIONS or not hwnd or not _user32.IsWindow(hwnd):
+        return False
+    c, r, cols, rows = REGIONS[region]
+    old = None
+    try:
+        old = _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        pass
+    try:
+        left, top, right, bottom = _work_area()
+        w, h = (right - left) // cols, (bottom - top) // rows
+        _user32.ShowWindow(hwnd, SW_RESTORE)
+        x, y = left + c * w, top + r * h
+        bl, bt, br, bb = _border(hwnd)
+        _user32.SetWindowPos(hwnd, None, x - bl, y - bt, w + bl + br, h + bt + bb, SWP_NOZORDER | SWP_SHOWWINDOW)
+        return True
+    finally:
+        if old:
+            _user32.SetThreadDpiAwarenessContext(old)
+
+
+
+def _region_at(cx: int, cy: int) -> str:
+    left, top, right, bottom = _work_area()
+    return f"{'top' if cy < (top + bottom) // 2 else 'bottom'} {'left' if cx < (left + right) // 2 else 'right'}"
+
+
+def _centre(hwnd: int) -> tuple[int, int]:
+    r = wintypes.RECT()
+    _user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+
+def move_to(hwnd: int, region: str) -> bool:
+    """Place a window; if one of the arranged windows already sits in that quarter, it takes this window's old quarter."""
+    if region in ("top left", "top right", "bottom left", "bottom right"):
+        old = _region_at(*_centre(hwnd))
+        for other in list(LAST_TILED):
+            if other != hwnd and _user32.IsWindow(other) and _region_at(*_centre(other)) == region and old != region:
+                place(other, old)
+    return place(hwnd, region)

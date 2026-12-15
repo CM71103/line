@@ -79,6 +79,8 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                   desktop_links_on_client: bool) -> dict:
     from . import agent, mcp_tools, phone
     from .supervisor import Plan, PlanStep, supervisor
+    from . import chain as _chain
+    text = _chain.strip_wake(text) or text                    # "Hey Line, ...": the name is not part of the request
     app_routes = {"tool:open_on_phone", "tool:open_on_laptop"}
     from . import demo_shortcuts
     shortcut = await demo_shortcuts.try_handle(text)       # filming only (DEMO_SHORTCUTS=1); off otherwise
@@ -86,7 +88,11 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
         bus.publish("intent.understood", {"text": text, "tier": "demo", "shortcut": shortcut["shortcut"]}, actor="router", session_id=session_id)
         return {"understood": {"tier": "demo", "clauses": []}, "reply": shortcut["reply"], "task_ids": [], "plan_task": None,
                 "desktop_urls": [], "agent": None}
-    from . import app_launch, tile_intent
+    from . import app_launch, chain, tile_intent
+    moved = chain.is_move(text) and await chain.try_handle(text, device or devices.active())     # "move YouTube to the top right"
+    if moved:
+        return {"understood": {"tier": "rule", "clauses": []}, "reply": moved, "task_ids": [], "plan_task": None,
+                "desktop_urls": [], "agent": None}
     opened = await app_launch.try_handle(text, device or devices.active())     # "open Premiere Pro / camera": no model
     if opened:
         bus.publish("intent.understood", {"text": text, "tier": "rule", "tools": ["open_app"]}, actor="router", session_id=session_id)
@@ -97,6 +103,11 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
         bus.publish("intent.understood", {"text": text, "tier": "rule", "tools": ["open_windows_side_by_side"]},
                     actor="router", session_id=session_id)
         return {"understood": {"tier": "rule", "clauses": []}, "reply": tiled, "task_ids": [], "plan_task": None,
+                "desktop_urls": [], "agent": None}
+    chained = await chain.try_handle(text, device or devices.active())          # "hey line, open A, B and C, open D on my phone": no model
+    if chained:
+        bus.publish("intent.understood", {"text": text, "tier": "rule", "tools": ["chain"]}, actor="router", session_id=session_id)
+        return {"understood": {"tier": "rule", "clauses": []}, "reply": chained, "task_ids": [], "plan_task": None,
                 "desktop_urls": [], "agent": None}
     concurrent = bool(re.search(intent.SIMULTANEOUS + r"|\band in the background\b", text, re.I))
 

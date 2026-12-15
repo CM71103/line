@@ -1,0 +1,213 @@
+"""Chained spoken commands, handled by rules with no model (a second or two for the whole sentence):
+
+    "Hey Line, open YouTube, GitHub and Maps, open the calculator and search 30 plus 44, and open Zomato on my phone"
+
+The sentence is split into clauses at "and / then / next / ," that is followed by a verb. Clauses run on three tracks at
+once: websites (tiled in one grid), PC apps (one after another, so the calculator is open before it is typed into) and
+phone actions. Anything this file cannot map to a site, app or phone action is reported back, not guessed; when no
+clause is understood it returns None and the normal router and agent take the request.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import sys
+from urllib.parse import quote_plus
+
+WAKE = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hai|hay)\s+(?:line|lion|lyne|lines)\b|line\s*,)[,.!:\s]*", re.I)
+_VERB = r"(?:open|launch|start|play|search|look up|look for|go to|take me to|show me|bring up|find|google)"
+_PHONE_LEAD = r"(?:(?:on|in)\s+(?:my\s+|the\s+)?(?:phone|mobile)[,\s]+)?"
+_SPLIT = re.compile(r"\s*(?:[,;]\s*(?:and\s+then\s+|and\s+|then\s+|next\s+)?|\b(?:and then|and also|and next|and after that|after that|"
+                    rf"afterwards|then|next|also|and)\b[\s,]*)(?=\b{_PHONE_LEAD}{_VERB}\b)", re.I)
+_ON_PHONE = re.compile(r"\s*\b(?:on|in|to)\s+(?:my\s+|the\s+)?(?:phone|mobile)\b[,\s]*|\bmy\s+(?:phone|mobile)\b", re.I)
+_OPEN = re.compile(r"^(?:please\s+)?(?:open|launch|start|bring up|go to|take me to|show me)\s+(?:up\s+)?(.+)$", re.I)
+_PLAY = re.compile(r"^(?:please\s+)?play\s+(.+?)(?:\s+(?:on|in)\s+(youtube|spotify))?$", re.I)
+_SEARCH = re.compile(r"^(?:please\s+)?(?:search|look up|look for|find|google)\s+(?:for\s+)?(.+?)"
+                     r"(?:\s+(?:on|in)\s+(youtube|google|maps|google maps|amazon|flipkart|spotify|github))?$", re.I)
+SEARCH_URL = {"youtube": "https://www.youtube.com/results?search_query={q}", "google": "https://www.google.com/search?q={q}",
+              "maps": "https://www.google.com/maps/search/{q}", "google maps": "https://www.google.com/maps/search/{q}",
+              "amazon": "https://www.amazon.in/s?k={q}", "flipkart": "https://www.flipkart.com/search?q={q}",
+              "spotify": "https://open.spotify.com/search/{q}", "github": "https://github.com/search?q={q}"}
+_MOVE = re.compile(r"^(?:please\s+)?(?:move|put|place|snap|shift|send|drag|keep)\s+(?:the\s+|my\s+)?(.+?)\s+(?:window\s+)?(?:to|in|into|on|at)\s+(?:the\s+)?(.+)$", re.I)
+PREFER_APP = {"whatsapp", "spotify", "chatgpt", "claude", "netflix"}      # the desktop app wins when it is installed
+
+
+_NICE = {"youtube": "YouTube", "github": "GitHub", "github link": "GitHub", "github repo": "GitHub", "line github": "GitHub", "chatgpt": "ChatGPT", "linkedin": "LinkedIn", "whatsapp": "WhatsApp",
+         "gmail": "Gmail", "maps": "Maps", "x": "X", "vs code": "VS Code", "premiere pro": "Premiere Pro", "premiere": "Premiere Pro",
+         "capcut": "CapCut"}
+
+
+def _nice(name: str) -> str:
+    return _NICE.get(name.strip().lower(), name.strip().title())
+
+
+def is_move(text: str) -> bool:
+    m = _MOVE.match(strip_wake(text).strip(" .!?,;"))
+    return bool(m)
+
+
+def strip_wake(text: str) -> str:
+    return WAKE.sub("", text or "", count=1).strip()
+
+
+def split(text: str) -> list[str]:
+    t = re.sub(r"[,\s]*\b(?:please|for me|right now)\b[.!]?", "", strip_wake(text), flags=re.I).strip(" .!?,;")
+    parts = [p.strip(" .!?,;") for p in _SPLIT.split(t) if p and p.strip(" .!?,;")]
+    out: list[str] = []
+    for p in parts:                                   # "open A, B and the calculator" -> "open A", "open B", "open the calculator"
+        m = _OPEN.match(p)
+        items = [i.strip() for i in re.split(r",|\band\b|&", m.group(1)) if i.strip()] if m else []
+        if (m and len(items) > 1 and not _ON_PHONE.search(p)
+                and not re.search(r"\b(?:side by side|corner|browsers?|windows|quarters|grid|top|bottom|left|right)\b", p, re.I)):
+            verb = p[:m.start(1)].strip()
+            sub = [f"{verb} {i}" for i in items]
+            if all(classify(x)["kind"] != "unknown" for x in sub):
+                out += sub
+                continue
+        out.append(p)
+    return out
+
+
+def classify(clause: str) -> dict:
+    """{kind: web|app|phone|unknown, ...}. Pure apart from reading the installed-apps list."""
+    from . import app_launch, tile_intent
+    c = clause.strip()
+    phone = bool(_ON_PHONE.search(c))
+    c = _ON_PHONE.sub(" ", c).strip(" ,.")
+    c = re.sub(r"\s+(?:on|in)\s+(?:my\s+|the\s+)?(?:pc|laptop|computer|desktop)\b", "", c, flags=re.I)
+    mv = _MOVE.match(c)
+    if mv:
+        from . import windows_layout
+        region = windows_layout.region_of(mv.group(2))
+        if region:
+            return {"kind": "move", "name": re.sub(r"\s+(?:window|tab|browser)$", "", mv.group(1).strip(), flags=re.I), "region": region,
+                    "label": f"{_nice(mv.group(1))} to the {region}"}
+    m = _PLAY.match(c)
+    if m:
+        what, site = m.group(1).strip(), (m.group(2) or "youtube").lower()
+        if phone:
+            return {"kind": "phone", "app": site, "search": what, "play": True, "label": f"{what} on YouTube (phone)"}
+        return {"kind": "web", "urls": [SEARCH_URL[site].format(q=quote_plus(what))], "label": f"{what} on {_nice(site)}"}
+    m = _SEARCH.match(c)
+    if m and not (app_launch.math_expr(m.group(1)) and not m.group(2)):
+        what, site = m.group(1).strip(), (m.group(2) or "google").lower()
+        if phone:
+            return {"kind": "phone", "app": site if site != "google" else "chrome", "search": what, "play": False, "label": f"{what} (phone)"}
+        return {"kind": "web", "urls": [SEARCH_URL[site].format(q=quote_plus(what))], "label": f"{what} on {_nice(site)}"}
+    if m or re.match(r"^(?:please\s+)?(?:search|calculate|compute|type|work out)\b", c, re.I):
+        return {"kind": "app", "clause": clause, "label": "the calculator"}
+    m = _OPEN.match(c)
+    if not m:
+        return {"kind": "unknown", "label": clause}
+    chunk = re.sub(r"^(?:the|my|a)\s+", "", m.group(1).strip(), flags=re.I)
+    chunk = re.sub(r"\s+(?:app|application)$", "", chunk, flags=re.I)
+    if phone:
+        return {"kind": "phone", "app": chunk, "search": "", "play": False, "label": f"{_nice(chunk)} on your phone"}
+    sites = tile_intent._sites(chunk)
+    names = [p.strip().lower() for p in re.split(r",|\band\b|&|\+", chunk) if p.strip()]
+    if sites and not (len(names) == 1 and names[0] in PREFER_APP and app_launch.find(names[0])):
+        return {"kind": "web", "urls": sites, "label": ", ".join(_nice(n) for n in names)}
+    if app_launch.parse(clause) or app_launch.find(chunk) or chunk.lower() in app_launch.FOLDERS:
+        return {"kind": "app", "clause": clause, "label": _nice(chunk)}
+    return {"kind": "unknown", "label": clause}
+
+
+async def _web(urls: list[str]) -> str:
+    from . import windows_layout
+    out = await asyncio.to_thread(windows_layout.open_tiled, len(urls), urls)
+    return "" if out.get("status") != "failed" else out.get("error", "")
+
+
+async def _apps(items: list[dict], device: str) -> list[str]:
+    from . import app_launch
+    done = []
+    for it in items:
+        r = await app_launch.try_handle(it["clause"], device)
+        done.append(r or "")
+    return done
+
+
+async def _phone(it: dict) -> str:
+    from . import devices, mcp_tools
+    try:
+        with devices.request_device("desktop", allow_phone=True):              # the user named the phone in this clause
+            return await mcp_tools.open_on_phone(app=it["app"], search=it.get("search", ""), play=bool(it.get("play")))
+    except Exception as e:                                                      # no phone online etc.
+        return f"Couldn't use the phone: {e}"
+
+
+async def try_handle(text: str, device: str) -> str | None:
+    if sys.platform != "win32":
+        return None
+    clauses = split(text)
+    if not clauses:
+        return None
+    if re.search(r"\b(?:summar\w*|mails?|emails?|remind\w*|schedule\w*|news|weather|explain|tell me|what|why|how|who)\b", text, re.I):
+        return None                                                              # open-ended: the agent takes it
+    parsed = [classify(c) for c in clauses]
+    if any(p["kind"] == "unknown" for p in parsed):
+        return None                                                              # never half-do a sentence we do not fully understand
+    if len(parsed) == 1 and parsed[0]["kind"] in ("app", "web", "phone"):
+        return None                                                              # one plain action: the normal router already does it
+    from . import windows_layout
+    web = [u for p in parsed if p["kind"] == "web" for u in p["urls"]][:6]
+    apps = [p for p in parsed if p["kind"] == "app"]
+    phones = [p for p in parsed if p["kind"] == "phone"]
+    moves = [p for p in parsed if p["kind"] == "move"]
+    skipped: list[str] = []
+    jobs = []
+    if web:
+        jobs.append(_web(web))
+    if apps:
+        jobs.append(_apps(apps, device))
+    jobs += [_phone(p) for p in phones]
+    results = list(await asyncio.wait_for(asyncio.gather(*jobs, return_exceptions=True), timeout=25)) if jobs else []
+    said = []
+    web_hwnds = list(windows_layout.LAST_TILED) if web else []
+    if web:
+        err = results.pop(0)
+        ok = not err or (not isinstance(err, Exception) and not err)
+        said.append(("Opened " + _join([p["label"] for p in parsed if p["kind"] == "web"])) if ok else f"Couldn't open the sites: {err}")
+    app_res = []
+    if apps:
+        res = results.pop(0)
+        if isinstance(res, list):
+            app_res = [r for r in res if r]
+            if any("calculator" in r.lower() and not r.startswith("Opening") for r in app_res):
+                app_res = [r for r in app_res if not r.startswith("Opening Calculator")]
+            said += [r.rstrip(".") for r in app_res]
+    for p, r in zip(phones, results):
+        said.append(str(r).rstrip("."))
+    # PC windows from one sentence go into quarters, in the order they were asked for (top left, top right, bottom left, ...)
+    placed = False
+    if apps and len(apps) + len(web) >= 2:
+        order, used = [], []
+        for p in parsed:
+            if p["kind"] == "web":
+                order += [web_hwnds.pop(0) for _ in p["urls"] if web_hwnds]
+            elif p["kind"] == "app":
+                h = await asyncio.to_thread(windows_layout.find_by_title, p["label"], 3.0, tuple(order))
+                if h:
+                    order.append(h)
+        if len(order) >= 2:
+            await asyncio.to_thread(windows_layout.tile, order[:6])
+            windows_layout.LAST_TILED[:] = order[:6]
+            placed = True
+    elif web:
+        placed = len(web) > 1
+    if placed:
+        said.append("in quarters" if (len(web) + len(apps)) <= 4 else "in a grid")
+    for p in moves:
+        h = await asyncio.to_thread(windows_layout.find_by_title, p["name"], 1.5)
+        if h and await asyncio.to_thread(windows_layout.move_to, h, p["region"]):
+            said.append(f"moved {_nice(p['name'])} to the {p['region']}")
+        else:
+            said.append(f"I couldn't find a {p['name']} window")
+    reply = ("Done: " + "; ".join(s for s in said if s) + ".") if any(said) else "I couldn't do any of that."
+    if skipped:
+        reply += " I didn't understand: " + "; ".join(skipped) + "."
+    return reply
+
+
+def _join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]

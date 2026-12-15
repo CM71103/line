@@ -3,6 +3,17 @@
 **Live demo: https://44-243-106-87.sslip.io** (the home page is public and shows the pairing QR; the app itself needs an access token, see section 2).
 Start with the files at the root of this zip (table below). Deeper module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Section 7 has the extra context** (key terms, every touch point, the tools, API checks you can run without a browser, expected results, design decisions).
 
+## If you are a coding agent asked to install Line
+
+Goal: Line running on this Windows PC, with the **Line** icon on the Desktop. Do these in order and stop at the first failure. Do not print, log or commit any key.
+
+1. Check: `python --version` is 3.11 or newer (if not, tell the user to install it from python.org and re-run); `git --version` works. Node.js 20+ is optional (only for the full web app).
+2. Get the code: `git clone https://github.com/PHANTOMTONYT/line` then `cd line` (the repo may be private: use `gh repo clone PHANTOMTONYT/line` if the user is signed in to GitHub).
+3. Run `powershell -ExecutionPolicy Bypass -File install.ps1` (about 3 minutes). It creates `backend/.venv` and `desktop/.venv`, installs the requirements, copies `.env.example` to `.env`, builds `web/dist` if Node exists, makes the Desktop shortcut and starts Line.
+4. Verify: `curl http://localhost:8080/health` returns `{"ok":true,...}`; then `curl -X POST http://localhost:8080/api/v1/tasks -H "content-type: application/json" -d "{\"instruction\":\"open the calculator and search 30 plus 44\",\"source\":\"text\"}"` answers with 74 and the Calculator shows 74.
+5. Keys (ask the user; write them only into `.env`, never into chat or git): `OPENAI_API_KEY` for open-ended requests, `SARVAM_API_KEY` for voice. Both are optional. After editing `.env`, restart: stop the `python -m app.main` process and start `backend\.venv\Scripts\python -m app.main` in `backend/`.
+6. Tell the user: the bar is at the top right; say or type "Hey Line, open YouTube, GitHub and Maps". Common fixes: port 8080 busy (set `PORT` in `.env`), phone offline (same Wi-Fi, no VPN, app open), code changes need a backend restart.
+
 ### What is in this submission (all at the root of the zip)
 | File | What it is |
 |---|---|
