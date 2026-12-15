@@ -57,3 +57,10 @@ def test_calculator_sum_anywhere():
     assert calc_expr("Hey Line, open calculator and multiply 23 by 7") == "23*7"
     assert calc_expr("subtract 18 from 56 on the calculator") == "56-18"
     assert calc_expr("open the calculator") is None
+
+
+def test_calculator_spoken_numbers():
+    from app.app_launch import calc_expr
+    assert calc_expr("open calculator and search thirty five into forty For into the calculator") == "35*44"
+    assert calc_expr("open the calculator and add two hundred and fifty and seventy five") == "250+75"
+    assert calc_expr("fifty six minus eighteen in calculator") == "56-18"

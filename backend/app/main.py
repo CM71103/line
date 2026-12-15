@@ -1283,8 +1283,53 @@ def run() -> None:
     # loop="none": keep asyncio's default loop (Proactor on Windows) so Playwright can spawn the browser.
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets"))
     if sys.platform == "win32":
+        _keep_accepting()
         threading.Thread(target=_listen_watchdog, daemon=True, name="listen-watchdog").start()
     asyncio.run(server.serve())
+
+
+def _keep_accepting() -> None:
+    """Root fix for "Failed to fetch" on Windows. In Python 3.11 one dropped connection during accept (WinError 64 "the
+    specified network name is no longer available", also 121/1236/10054) makes asyncio CLOSE the listening socket, so
+    Line stops answering everyone until the watchdog restarts it. Here those errors are logged and accepting goes on."""
+    import asyncio.proactor_events as pe
+    from asyncio import exceptions as aexc
+
+    transient = {64, 121, 1236, 10053, 10054}
+    alog = logging.getLogger("equal.accept")
+
+    def _start_serving(self, protocol_factory, sock, sslcontext=None, server=None, backlog=100,
+                       ssl_handshake_timeout=None, ssl_shutdown_timeout=None):
+        def loop(f=None):
+            try:
+                if f is not None:
+                    conn, addr = f.result()
+                    protocol = protocol_factory()
+                    if sslcontext is not None:
+                        self._make_ssl_transport(conn, protocol, sslcontext, server_side=True, extra={"peername": addr},
+                                                 server=server, ssl_handshake_timeout=ssl_handshake_timeout,
+                                                 ssl_shutdown_timeout=ssl_shutdown_timeout)
+                    else:
+                        self._make_socket_transport(conn, protocol, extra={"peername": addr}, server=server)
+                if self.is_closed():
+                    return
+                f = self._proactor.accept(sock)
+            except OSError as exc:
+                if sock.fileno() != -1 and (getattr(exc, "winerror", None) in transient or isinstance(exc, ConnectionError)):
+                    alog.warning("a connection dropped while connecting (%s); still listening", exc)
+                    self.call_soon(loop)                      # keep the listening socket and accept the next one
+                elif sock.fileno() != -1:
+                    self.call_exception_handler({"message": "Accept failed on a socket", "exception": exc})
+                    sock.close()
+            except aexc.CancelledError:
+                sock.close()
+            else:
+                self._accept_futures[sock.fileno()] = f
+                f.add_done_callback(loop)
+
+        self.call_soon(loop)
+
+    pe.BaseProactorEventLoop._start_serving = _start_serving
 
 
 def _listen_watchdog() -> None:

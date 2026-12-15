@@ -165,10 +165,56 @@ _NUM = r"\d[\d,]*(?:\.\d+)?"
 _OP_WORDS = r"(?:plus|add|minus|less|times|into|x|×|multiplied by|divided by|over|÷|\+|-|\*|/)"
 
 
+_UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+                                     "fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {w: 10 * i for i, w in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if w != "_"}
+_SCALES = {"hundred": 100, "thousand": 1000, "lakh": 100000, "lakhs": 100000, "million": 1000000}
+
+
+def words_to_digits(text: str) -> str:
+    """'thirty five into forty four' -> '35 into 44'. Speech often writes 'forty for' / 'twenty to': after a tens word,
+    'for' is 4 and 'to'/'too' is 2. Digits already in the text are left alone."""
+    words = re.findall(r"\S+", text)
+    out, i = [], 0
+    while i < len(words):
+        w = words[i].lower().strip(".,!?")
+        if w in _UNITS or w in _TENS or (w in _SCALES and i + 1 < len(words)):
+            total, cur, j = 0, 0, i
+            while j < len(words):
+                x = words[j].lower().strip(".,!?").replace("-", " ")
+                parts = x.split()
+                if len(parts) == 2 and parts[0] in _TENS and parts[1] in _UNITS:          # "thirty-five"
+                    cur += _TENS[parts[0]] + _UNITS[parts[1]]
+                elif x in _UNITS:
+                    cur += _UNITS[x]
+                elif x in _TENS:
+                    cur += _TENS[x]
+                    nxt = words[j + 1].lower().strip(".,!?") if j + 1 < len(words) else ""
+                    if nxt in ("for", "fore"):
+                        cur += 4; j += 1
+                    elif nxt in ("to", "too") and (j + 2 >= len(words) or not re.match(r"\d|[a-z]+ty$", words[j + 2].lower())):
+                        cur += 2; j += 1
+                elif x in _SCALES:
+                    cur = max(cur, 1) * _SCALES[x]
+                    if _SCALES[x] >= 1000:
+                        total, cur = total + cur, 0
+                elif x == "and" and j > i and words[j - 1].lower().strip(".,!?") in _SCALES and j + 1 < len(words) and words[j + 1].lower().strip(".,!?") in {**_UNITS, **_TENS}:
+                    pass
+                else:
+                    break
+                j += 1
+            out.append(str(total + cur))
+            i = j
+        else:
+            out.append(words[i])
+            i += 1
+    return " ".join(out)
+
+
 def calc_expr(text: str) -> str | None:
     """The sum anywhere in a sentence about the calculator: '34 into 45', 'multiply 23 by 7', 'add 5 and 9',
     'subtract 18 from 56', 'divide 100 by 4', '(12 + 3) * 2'. None when there is no sum."""
-    t = (text or "").lower().replace(",", "")
+    t = words_to_digits((text or "").lower().replace(",", ""))
     verb = re.search(rf"\b(multiply|add|sum|subtract|divide)\s+({_NUM})\s+(by|and|with|from|to)\s+({_NUM})", t)
     if verb:
         v, a, _, b = verb.groups()

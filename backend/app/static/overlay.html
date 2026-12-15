@@ -336,9 +336,21 @@ function refreshWork() {                                   // the steps panel sl
 const feed = { since: null, rows: [], handoffs: [], timer: null, on: false, tail: false };
 const TERMINAL = new Set(["COMPLETED", "FAILED", "SKIPPED", "CANCELLED"]);
 const logoSrc = (src) => (src && token && src.startsWith("/api/") ? src + (src.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : src);
+// One row per thing you asked for: "open YouTube", "open Maps" and "move X" each get a row; every other step of the work
+// (looking at the screen, clicking, waiting, searching) shares ONE row that shows the step happening now.
+const OWN_ROW = new Set(["open_site", "open_app", "move_window", "open_on_phone", "send_link_to_phone"]);
 function feedRows(d) {
-  const steps = d.steps.map((s) => ({ sources: s.sources || [], state: s.status === "running" ? "running" : s.status === "ok" ? "done" : "failed", label: s.label,
+  const all = d.steps.map((s) => ({ tool: s.tool, sources: s.sources || [], state: s.status === "running" ? "running" : s.status === "ok" ? "done" : "failed", label: s.label,
     color: s.color, logo: s.logo, detail: s.ms != null ? (s.ms >= 1000 ? (s.ms / 1000).toFixed(1) + " s" : s.ms + " ms") : "" }));
+  const steps = [];
+  let work = null;
+  for (const st of all) {
+    if (OWN_ROW.has(st.tool)) { steps.push(st); continue; }
+    if (!work) { work = { ...st, key: "work" }; steps.push(work); continue; }
+    const running = all.filter((x) => !OWN_ROW.has(x.tool) && x.state === "running");
+    Object.assign(work, running.length ? running[running.length - 1] : st, { key: "work",
+      sources: [...work.sources, ...st.sources].slice(-4), state: running.length ? "running" : st.state });
+  }
   const agents = d.agents.map((a) => ({ state: !TERMINAL.has(a.status) ? (a.status === "QUEUED" ? "queued" : "running") : a.status === "COMPLETED" ? "done" : "failed",
     label: `${a.role_label} agent`, color: a.color, logo: a.logo, detail: "" }));
   return [...steps, ...agents];
@@ -356,7 +368,7 @@ function renderSteps() {
   const shown = feed.rows.slice(-5);
   shown.forEach((r, i) => {
     const el = document.createElement("div");
-    const key = r.label + "|" + (feed.rows.length - shown.length + i);
+    const key = (r.key || r.label) + "|" + (feed.rows.length - shown.length + i);
     el.className = `step ${r.state}` + (feed.seen?.has(key) ? "" : " enter");
     (feed.seen ||= new Set()).add(key);
     const light = document.createElement("i");
