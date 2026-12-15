@@ -7,6 +7,8 @@ import os
 import re
 import asyncio
 import logging
+import sys
+import threading
 from time import perf_counter
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -1160,7 +1162,35 @@ def run() -> None:
     import uvicorn
     # loop="none": keep asyncio's default loop (Proactor on Windows) so Playwright can spawn the browser.
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets"))
+    if sys.platform == "win32":
+        threading.Thread(target=_listen_watchdog, daemon=True, name="listen-watchdog").start()
     asyncio.run(server.serve())
+
+
+def _listen_watchdog() -> None:
+    """On Windows, a network change (plugging in a phone adds a USB network adapter, Wi-Fi drops) can kill the server's
+    listening socket ("WinError 64: the specified network name is no longer available") while the process keeps
+    running, so nothing can connect. If the port stops answering, start a fresh server and exit this one."""
+    import socket
+    import subprocess
+    import time as _time
+    _time.sleep(30)                                   # let startup finish first
+    misses = 0
+    while True:
+        _time.sleep(5)
+        try:
+            with socket.create_connection(("127.0.0.1", settings.port), timeout=3):
+                misses = 0
+                continue
+        except OSError:
+            misses += 1
+        if misses >= 3:
+            logging.getLogger("equal").error("server stopped accepting connections; restarting it")
+            subprocess.Popen([sys.executable, "-m", "app.main"], cwd=str(Path(__file__).resolve().parent.parent),
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL,
+                             stdout=sys.stdout if sys.stdout and not sys.stdout.closed else subprocess.DEVNULL,
+                             stderr=sys.stderr if sys.stderr and not sys.stderr.closed else subprocess.DEVNULL)
+            os._exit(0)
 
 
 if __name__ == "__main__":
