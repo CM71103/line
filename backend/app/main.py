@@ -566,10 +566,6 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
     data = await audio.read()
     if not data:
         raise HTTPException(400, "empty audio")
-    # An old web page (open for hours in a browser tab) keeps its microphone running with none of the newer safety rules
-    # (wake phrase, auto-off, stop when the bar owns the mic). Refuse its audio so nothing is transcribed or saved.
-    if request.headers.get("x-equal-surface") == "web" and request.headers.get("x-equal-mic") != "2":
-        raise HTTPException(409, "This page is out of date and its microphone is off. Reload it (Ctrl+Shift+R).")
     from . import sessions
     session_id = sessions.current_id()
     started = perf_counter()

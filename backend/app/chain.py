@@ -14,7 +14,7 @@ import re
 import sys
 from urllib.parse import quote_plus
 
-WAKE = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hai|hay)\s+(?:line|lion|lyne|lines)\b|line\s*,)[,.!:\s]*", re.I)
+WAKE = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hai|hay)[\s,.!]+(?:line|lion|lyne|lines|lain|friday)\b|line\s*,)[,.!:\s]*", re.I)
 _VERB = r"(?:open|launch|start|play|search|look up|look for|go to|take me to|show me|bring up|find|google)"
 _PHONE_LEAD = r"(?:(?:on|in)\s+(?:my\s+|the\s+)?(?:phone|mobile)[,\s]+)?"
 _SPLIT = re.compile(r"\s*(?:[,;]\s*(?:and\s+then\s+|and\s+|then\s+|next\s+)?|\b(?:and then|and also|and next|and after that|after that|"
@@ -112,17 +112,38 @@ def classify(clause: str) -> dict:
     return {"kind": "unknown", "label": clause}
 
 
+def _step(tool: str, args: dict):
+    """One row in the bar's live steps (logo + light), the same events the agent's tools send."""
+    import time
+    from . import db, sessions
+    from .events import bus
+    sid, cid = sessions.current_id(), db.new_id("call")
+    bus.publish("mcp.call", {"tool": tool, "args": args, "call_id": cid}, actor="mcp", session_id=sid)
+    t0 = time.perf_counter()
+
+    def done(ok: bool = True) -> None:
+        bus.publish("mcp.result", {"tool": tool, "call_id": cid, "ok": ok, "ms": round((time.perf_counter() - t0) * 1000)},
+                    actor="mcp", session_id=sid)
+    return done
+
+
 async def _web(urls: list[str]) -> str:
     from . import windows_layout
+    steps = [_step("open_site", {"url": u}) for u in urls]
     out = await asyncio.to_thread(windows_layout.open_tiled, len(urls), urls)
-    return "" if out.get("status") != "failed" else out.get("error", "")
+    ok = out.get("status") != "failed"
+    for d in steps:
+        d(ok)
+    return "" if ok else out.get("error", "")
 
 
 async def _apps(items: list[dict], device: str) -> list[str]:
     from . import app_launch
     done = []
     for it in items:
+        step = _step("open_app", {"app": it["label"]})
         r = await app_launch.try_handle(it["clause"], device)
+        step(bool(r) and not str(r).lower().startswith(("couldn", "i couldn", "no ")))
         done.append(r or "")
     return done
 
@@ -198,12 +219,17 @@ async def try_handle(text: str, device: str) -> str | None:
     if placed:
         said.append("in quarters" if (len(web) + len(apps)) <= 4 else "in a grid")
     for p in moves:
+        step = _step("move_window", {"app": _nice(p["name"]), "region": p["region"]})
         h = await asyncio.to_thread(windows_layout.find_by_title, p["name"], 1.5)
         if h and await asyncio.to_thread(windows_layout.move_to, h, p["region"]):
             said.append(f"moved {_nice(p['name'])} to the {p['region']}")
+            step(True)
         else:
             said.append(f"I couldn't find a {p['name']} window")
-    reply = ("Done: " + "; ".join(s for s in said if s) + ".") if any(said) else "I couldn't do any of that."
+            step(False)
+    problems = [s for s in said if s and re.match(r"(?i)(couldn|i couldn|no |say )", s)]
+    # the bar shows each step with its logo; the spoken answer stays short
+    reply = ("Done." if not problems else "; ".join(problems) + ".") if any(said) else "I couldn't do any of that."
     if skipped:
         reply += " I didn't understand: " + "; ".join(skipped) + "."
     return reply

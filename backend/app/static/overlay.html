@@ -56,6 +56,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .step.failed .step-label { color: #8a8a92; }
 .step-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step em { font-style: normal; color: #8a8a92; font-size: 12px; font-variant-numeric: tabular-nums; }
+#work.drop { animation: workdown .32s cubic-bezier(.2,.8,.2,1) both; }
+#work.fold { animation: workup .34s cubic-bezier(.4,0,.6,1) both; }
+@keyframes workdown { from { clip-path: inset(0 0 100% 0 round 12px); transform: translateY(-10px); opacity: 0; } to { clip-path: inset(0 0 0 0 round 12px); transform: none; opacity: 1; } }
+@keyframes workup { from { clip-path: inset(0 0 0 0 round 12px); transform: none; opacity: 1; } to { clip-path: inset(0 0 100% 0 round 12px); transform: translateY(-10px); opacity: 0; } }
+.step.enter { animation: stepin .3s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes stepin { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 #stepRows:not(:empty) + #jobRows:not(:empty) { border-top: 1px solid #ebebef; margin-top: 4px; }
 .work-item { padding: 8px 0; }
 .work-item + .work-item { border-top: 1px solid #ebebef; }
@@ -293,9 +299,18 @@ async function pollLoad() {
   if (el.hidden === show) { el.hidden = !show; refreshWork(); }
 }
 setInterval(pollLoad, 1000);
-function refreshWork() {
-  $("#work").hidden = !(feed.rows.length || feed.handoffs.length || jobs.size || load.active || load.waiting);
-  sizeBar();
+let folding = null;
+function refreshWork() {                                   // the steps panel slides down when work starts and rolls back up after
+  const box = $("#work");
+  const want = !!(feed.rows.length || feed.handoffs.length || jobs.size || load.active || load.waiting);
+  if (want) {
+    if (folding) { clearTimeout(folding); folding = null; box.classList.remove("fold"); }
+    if (box.hidden) { box.hidden = false; box.classList.remove("drop"); void box.offsetWidth; box.classList.add("drop"); }
+    sizeBar();
+  } else if (!box.hidden && !folding) {
+    box.classList.remove("drop"); box.classList.add("fold");
+    folding = setTimeout(() => { folding = null; box.classList.remove("fold"); box.hidden = true; sizeBar(); }, 340);
+  }
 }
 
 // ---- live steps: what Line is doing right now, for every request (tools and team agents) ----
@@ -321,9 +336,12 @@ function renderSteps() {
     b.onclick = () => native()?.open_link(hf.link);
     box.append(b);
   }
-  for (const r of feed.rows.slice(-5)) {
+  const shown = feed.rows.slice(-5);
+  shown.forEach((r, i) => {
     const el = document.createElement("div");
-    el.className = `step ${r.state}`;
+    const key = r.label + "|" + (feed.rows.length - shown.length + i);
+    el.className = `step ${r.state}` + (feed.seen?.has(key) ? "" : " enter");
+    (feed.seen ||= new Set()).add(key);
     const light = document.createElement("i");
     light.className = `light ${r.state}`;
     light.style.setProperty("--brand", r.color || "#111");
@@ -339,7 +357,7 @@ function renderSteps() {
     ms.textContent = r.detail;
     el.append(label, ms);
     box.append(el);
-  }
+  });
   const now = [...feed.rows].reverse().find((r) => r.state === "running");
   const mark = $("#stepMark");
   mark.hidden = !now || !!asking;
@@ -364,13 +382,13 @@ async function pollFeed() {
   } catch { /* try again */ }
   if (!feed.on && !stillRunning) {                              // finished: leave the steps visible a few seconds, then fold away
     feed.tail = false;
-    setTimeout(() => { if (!feed.on) { feed.rows = []; renderSteps(); } }, 5000);
+    setTimeout(() => { if (!feed.on && !feed.tail) { feed.rows = []; feed.seen = new Set(); renderSteps(); } }, 2500);
     return;
   }
   feed.timer = setTimeout(pollFeed, 600);
 }
 async function feedBegin() {
-  feed.on = true; feed.tail = false; feed.rows = [];
+  feed.on = true; feed.tail = false; feed.rows = []; feed.seen = new Set();
   try { feed.since = (await (await api("/api/v1/session/activity?after=1e12")).json()).now - 0.5; } catch { feed.since = null; }
   pollFeed();
 }
@@ -707,9 +725,14 @@ function wakeReason(text) {
   return "";
 }
 
+// "Hey Line" / "Hi Line" / "OK Line" (or Friday) anywhere in the sentence: returns the words from the wake phrase on, else ""
+function wakeTail(text) {
+  const m = /(?:^|[\s,.!?])((?:hey|hi|hai|hay|hello|ok|okay|yo)[\s,]+(?:line|lyne|lain|lion|fine|friday)\b)/iu.exec(text || "");
+  return m ? text.slice(m.index + m[0].indexOf(m[1])) : "";
+}
 function addressed(text) {
   if (HEAD) return true;                                         // the user held the head to talk: everything is meant for Line
-  if (wakeReason(text)) return true;                             // at the very start; talking ABOUT Line does not count
+  if (wakeReason(text) || wakeTail(text)) return true;           // "Hey Line" at the start or in the middle of what you said
   return Date.now() - lastExchange < 25000;
 }
 async function runTurn(input, spoken) {
@@ -735,11 +758,12 @@ async function runTurn(input, spoken) {
       language = transcript.language_code;
       tr("stt.result", { ms: Math.round(performance.now() - t0), chars: (text || "").length, lang: language, text: (text || "").slice(0, 40) });
       if (!text) { tr("stt.empty", {}); status("Didn't catch that", "idle"); return; }
+      if (!wakeReason(text) && wakeTail(text)) text = wakeTail(text);   // talk before "Hey Line" is dropped, the command after it is kept
       if (!addressed(text)) {                                // not meant for Line: ignored, nothing saved, and you are told why
         tr("wake.ignored", { text: text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
-        status("Heard “" + clip(text, 30) + "” · say “Hey Friday” first", micOn ? "listening" : "idle");
+        status("Heard “" + clip(text, 30) + "” · say “Hey Line” first", micOn ? "listening" : "idle");
         clearTimeout(settleTimer);
-        settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Friday”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
+        settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Line”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
         return;
       }
       tr("wake.accepted", { text: text.slice(0, 40), followup: !wakeReason(text) });
@@ -903,6 +927,9 @@ function connect() {
     const event = JSON.parse(message.data);
     if (event.type === "line.visibility" && !event.data?.visible) window.pauseLine();
     if (paused) return;
+    if (event.type === "mcp.call" && !feed.on && !feed.tail) {          // work started from the phone or the web app: show its steps here too
+      feed.tail = true; feed.rows = []; feed.seen = new Set(); feed.since = (event.ts || Date.now() / 1000) - 0.5; pollFeed();
+    }
     if (event.type === "approval.requested") showAsk(event.data);       // approvals always reach the user
     else if (event.type === "approval.decided" && asking && event.data.id === asking.id) hideAsk();
     else if (event.type === "task.status" && (jobs.has(event.task_id) ||
@@ -917,7 +944,7 @@ function connect() {
     else if (oldTasks.has(event.task_id)) return;                        // an earlier request finishing: not what you are looking at
     else if (busy || playback || micOn || asking) return;                // keep the main pill available for the mic
     else if (event.type === "plan.created") status(`${(event.data.steps || []).length} agents working…`, "thinking");
-    else if (event.type === "task.completed" && event.data.spoken) { status(clip(event.data.spoken, 70), "idle"); showAnswer(event.data.spoken); }   // asked from the phone or the web app: the answer drops down here too
+    else if (event.type === "task.completed" && event.data.spoken) { status(clip(event.data.spoken, 70), "idle"); if (event.data.spoken.length > 60) showAnswer(event.data.spoken); }   // asked from the phone or the web app: the answer drops down here too
   };
   ws.onclose = () => setTimeout(connect, 2500);
 }

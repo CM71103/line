@@ -39,7 +39,7 @@ TOOLS: dict[str, tuple[str, str | None]] = {
     "add_todo": ("Adding to your to-dos", "line"), "session_recap": ("Recalling our conversation", "line"),
     "my_calendar": ("Reading your calendar", "googlecalendar"), "read_inbox": ("Reading your email", "gmail"),
     "message_someone": ("Drafting a message to {who}", None),
-    "open_site": ("Opening {site}", "web"),
+    "open_site": ("Opening {site}", "web"), "open_app": ("Opening {app}", None), "move_window": ("Moving {app}", None),
     "update_memory": ("Updating your memory", "line"),
     "add_reminder": ("Setting a reminder", "googlecalendar"), "schedule_task": ("Scheduling that", "googlecalendar"),
     "list_schedules": ("Checking your reminders", "googlecalendar"), "cancel_schedule": ("Cancelling a reminder", "googlecalendar"),
