@@ -3,7 +3,7 @@
   "utterances": 38,
   "utterance_accuracy": 1.0,
   "clause_accuracy": 1.0,
-  "p95_ms": 3.2
+  "p95_ms": 3.8
  },
  "rows": [
   {
@@ -24,7 +24,7 @@
     ]
    ],
    "ok": true,
-   "ms": 130.8
+   "ms": 184.9
   },
   {
    "text": "YouTube lo Arijit Singh songs pettu",
@@ -44,7 +44,7 @@
     ]
    ],
    "ok": true,
-   "ms": 35.1
+   "ms": 4.3
   },
   {
    "text": "play arijit singh on youtube",
@@ -84,7 +84,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.8
+   "ms": 0.7
   },
   {
    "text": "open whatsapp on my laptop",
@@ -194,7 +194,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.2
+   "ms": 1.1
   },
   {
    "text": "prepare the Atlas weekly report on my PC tonight",
@@ -214,7 +214,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.1
+   "ms": 0.9
   },
   {
    "text": "laptop lo invoice download chesi folder lo save cheyyi",
@@ -254,7 +254,7 @@
     ]
    ],
    "ok": true,
-   "ms": 3.2
+   "ms": 3.0
   },
   {
    "text": "aaj kya hai mera schedule",
@@ -314,7 +314,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.6
+   "ms": 1.4
   },
   {
    "text": "dentist appointment eppudu",
@@ -334,7 +334,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.7
+   "ms": 0.6
   },
   {
    "text": "remember that my gym is at 6 am",
@@ -354,7 +354,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.1
+   "ms": 1.0
   },
   {
    "text": "gurthu pettuko, my car service is on Monday",
@@ -374,7 +374,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.0
+   "ms": 0.9
   },
   {
    "text": "remind me to pay rent on the 1st",
@@ -414,7 +414,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.8
+   "ms": 0.7
   },
   {
    "text": "send the deck to Priya",
@@ -434,7 +434,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.6
+   "ms": 0.5
   },
   {
    "text": "yes send it",
@@ -474,7 +474,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.4
+   "ms": 0.3
   },
   {
    "text": "haan kar do",
@@ -494,7 +494,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.5
+   "ms": 0.4
   },
   {
    "text": "no don't send",
@@ -514,7 +514,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.6
+   "ms": 0.4
   },
   {
    "text": "vaddu",
@@ -594,7 +594,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.6
+   "ms": 1.5
   },
   {
    "text": "when is my gym",
@@ -634,7 +634,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.1
+   "ms": 0.9
   },
   {
    "text": "naa flight eppudu",
@@ -674,7 +674,7 @@
     ]
    ],
    "ok": true,
-   "ms": 0.8
+   "ms": 0.7
   },
   {
    "text": "search for best biryani near Kondapur",
@@ -734,7 +734,7 @@
     ]
    ],
    "ok": true,
-   "ms": 1.1
+   "ms": 1.0
   },
   {
    "text": "యూట్యూబ్ లో పాటలు పెట్టు",
@@ -754,7 +754,7 @@
     ]
    ],
    "ok": true,
-   "ms": 2.5
+   "ms": 3.8
   },
   {
    "text": "यूट्यूब पर गाने चलाओ",
