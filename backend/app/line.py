@@ -23,6 +23,19 @@ def visible() -> bool:
     return setting is None or setting["value"] == "1"
 
 
+def style() -> str:
+    """How Line shows on the desktop, the user's choice: "bar" (the notification bar) or "round" (a floating circle
+    that opens the bar when clicked)."""
+    setting = db.get("app_settings", "key", "line_style")
+    return setting["value"] if setting and setting["value"] in ("bar", "round") else "bar"
+
+
+def set_style(value: str) -> str:
+    value = value if value in ("bar", "round") else "bar"
+    db.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", ["line_style", value])
+    return value
+
+
 def heartbeat() -> bool:
     global _last_seen
     _last_seen = time.monotonic()

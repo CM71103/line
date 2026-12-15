@@ -30,3 +30,18 @@ def test_tile_intent_fast_path():
     assert parse("open 3 browsers on my phone") is None
     assert parse("open youtube") is None
     assert parse("open 4 browsers with my favourite stuff") is None
+
+
+def test_open_app_parse_and_match(monkeypatch):
+    from app import app_launch as a
+    monkeypatch.setattr(a, "_apps", [{"name": "Adobe Premiere Pro 2023", "id": "x\\Premiere.exe"},
+                                     {"name": "Camera", "id": "Microsoft.WindowsCamera!App"},
+                                     {"name": "Calendar", "id": "cal!App"}, {"name": "Uninstall Premiere", "id": "u"}])
+    monkeypatch.setattr(a, "_loaded_at", 9e18)
+    assert a.parse("open premiere pro") == "premiere pro"
+    assert a.find("premiere pro")["name"] == "Adobe Premiere Pro 2023"
+    assert a.find("premiere")["name"] == "Adobe Premiere Pro 2023"
+    assert a.find("webcam")["name"] == "Camera"
+    assert a.parse("open youtube") is None and a.parse("open 4 browsers") is None
+    assert a.parse("open zomato on my phone") is None
+    assert a.find("photoshop") is None

@@ -480,3 +480,14 @@ async def arrange_windows(app: str = "", count: int = 0) -> str:
     if not windows_layout.available():
         return _j({"status": "failed", "error": "Arranging windows needs Line running on the user's Windows PC."})
     return _j(await asyncio.to_thread(windows_layout.tile_existing, app, count))
+
+
+@tool
+async def open_app(name: str) -> str:
+    """Open an installed program on the PC by name, the way the Start menu does: "Premiere Pro", "Camera", "Calendar",
+    "Settings", "File Explorer", "Downloads" (a folder). Use this before any pc_* tool whenever the user asks to open an app."""
+    import asyncio
+    from . import app_launch
+    if not app_launch.available():
+        return _j({"status": "failed", "error": "Opening apps needs Line running on the user's Windows PC."})
+    return _j(await asyncio.to_thread(app_launch.open_app, name))

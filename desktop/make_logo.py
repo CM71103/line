@@ -12,7 +12,7 @@ S = 4096                      # drawn 4x larger, then scaled down for smooth edg
 INK, WHITE = (26, 23, 20, 255), (255, 255, 255, 255)
 
 
-def path(n=2400):
+def path(n=2400, scale=0.76):
     """One horizontal pen line with a single loop in the middle (a prolate cycloid over one period, flat tails)."""
     a, b = 1.0, 2.3
     pts = []
@@ -27,22 +27,32 @@ def path(n=2400):
     for i in range(1, 301):
         pts.append((x1 + tail * i / 300, y0))
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-    k = 0.76 * S / (max(xs) - min(xs))
+    k = scale * S / (max(xs) - min(xs))
     cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
     return [(S / 2 + (x - cx) * k, S / 2 + (y - cy) * k) for x, y in pts]
 
 
-img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-d = ImageDraw.Draw(img)
-d.rounded_rectangle([0, 0, S - 1, S - 1], radius=int(S * 0.22), fill=WHITE)
-pts = path()
-r = S * 0.032
-for i, (x, y) in enumerate(pts):              # a stroke that tapers a little at both ends, like a pen line
-    f = min(1.0, i / 120, (len(pts) - 1 - i) / 120) ** 0.5
-    rr = r * (0.45 + 0.55 * f)
-    d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=INK)
+def mark(size: int, ink=INK, bg=WHITE, rounded: bool = True, scale: float = 0.76, weight: float = 0.032) -> Image.Image:
+    """The logo at `size` px: the ink line on a rounded white square (bg=None: transparent, no square)."""
+    s = size * 4
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    if bg is not None:
+        if rounded:
+            d.rounded_rectangle([0, 0, s - 1, s - 1], radius=int(s * 0.22), fill=bg)
+        else:
+            d.rectangle([0, 0, s - 1, s - 1], fill=bg)
+    pts = [(x * s / S, y * s / S) for x, y in path(scale=scale)]
+    r = s * weight
+    for i, (x, y) in enumerate(pts):          # a stroke that tapers a little at both ends, like a pen line
+        f = min(1.0, i / 120, (len(pts) - 1 - i) / 120) ** 0.5
+        rr = r * (0.45 + 0.55 * f)
+        d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=ink)
+    return img.resize((size, size), Image.LANCZOS)
 
-big = img.resize((1024, 1024), Image.LANCZOS)
-big.save(OUT / "line.png")
-big.save(OUT / "line.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-print("wrote", OUT / "line.png", OUT / "line.ico")
+
+if __name__ == "__main__":
+    big = mark(1024)
+    big.save(OUT / "line.png")
+    big.save(OUT / "line.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    print("wrote", OUT / "line.png", OUT / "line.ico")

@@ -59,6 +59,9 @@ async def lifespan(app: FastAPI):
     schedules.init()
     if not staging:
         from . import mcp_hub
+        from . import app_launch
+        if not mcp_hub._under_tests():
+            app_launch.warm()    # list installed Windows apps once, so "open Premiere Pro" is instant
         mcp_hub.start()          # PC control (Windows-MCP) and any MCP servers in mcp_servers.json, in the background
         if not mcp_hub._under_tests() and line.available() and line.visible() and not line.running():
             try:
@@ -146,7 +149,8 @@ def line_remote() -> bool:
 
 
 class LineVisibility(BaseModel):
-    visible: bool
+    visible: bool | None = None
+    style: str | None = None        # "bar" or "round"
 
 
 @app.get(f"{API}/line", dependencies=[Depends(auth)])
@@ -156,14 +160,14 @@ def line_state(request: Request):
     # `visible` is the user's choice (what the switch shows); `running` says whether the bar process is checking in.
     # Reporting running-and-visible here made the switch flip to "Web app" during a restart while the bar stayed up.
     return {"available": available, "visible": available and line.visible(), "running": line.running(),
-            "locked": embeddings.live()}          # a voice call is in progress: don't move it between surfaces
+            "style": line.style(), "locked": embeddings.live()}          # a voice call is in progress: don't move it between surfaces
 
 
 @app.post(f"{API}/line/heartbeat", dependencies=[Depends(auth)])
 async def line_heartbeat(request: Request):
     if not (line_local(request) or line_remote()):
         raise HTTPException(403, "Line bar runs on this computer.")
-    return {"visible": line.heartbeat(), "commands": line.take_commands()}
+    return {"visible": line.heartbeat(), "style": line.style(), "commands": line.take_commands()}
 
 
 @app.put(f"{API}/line", dependencies=[Depends(auth)])
@@ -173,6 +177,13 @@ async def line_visibility(request: Request, body: LineVisibility):
     allowed_origins = {str(request.base_url).rstrip("/"), settings.public_base_url.rstrip("/")} - {""}
     if not (local or line_remote()) or (origin and origin not in allowed_origins):
         raise HTTPException(403, "Line bar must be controlled from your Line app.")
+    if body.style is not None:
+        line.set_style(body.style)
+        bus.publish("line.style", {"style": line.style()}, actor="desktop")
+        if body.visible is None:
+            return {"available": True, "visible": line.visible(), "style": line.style()}
+    if body.visible is None:
+        raise HTTPException(422, "Send visible or style.")
     if body.visible and not local and not line.running():
         raise HTTPException(409, "Start Line bar on your Windows desktop and connect it to this server.")
     from . import embeddings
@@ -183,7 +194,7 @@ async def line_visibility(request: Request, body: LineVisibility):
     except OSError as exc:
         raise HTTPException(503, "Line bar couldn't start.") from exc
     bus.publish("line.visibility", {"visible": body.visible}, actor="desktop")
-    return {"available": True, "visible": body.visible}
+    return {"available": True, "visible": body.visible, "style": line.style()}
 
 
 # ---- tasks -----------------------------------------------------------------------

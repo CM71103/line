@@ -11,6 +11,7 @@ Run:  desktop/.venv/Scripts/python desktop/the_line.py      (backend must be run
 from __future__ import annotations
 
 import os
+import pathlib
 import json
 import threading
 import time
@@ -52,6 +53,9 @@ def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
         print("shape:", e)
 
 
+DESKTOP_DIR = pathlib.Path(__file__).resolve().parent
+
+
 def _keep_on_top(win: "webview.Window") -> None:
     """Re-assert always-on-top. Windows can drop it after a hide/show or when other apps raise themselves, which left
     the bar under the user's windows; this runs every second and costs nothing when the flag is still set."""
@@ -69,6 +73,56 @@ def _keep_on_top(win: "webview.Window") -> None:
         pass
 
 
+# Line has two looks, the user's choice (You > Line on desktop, or PUT /api/v1/line {"style": ...}):
+#   "bar"   the notification bar in the top-right corner (the default);
+#   "round" a small circle in that corner, above every window; click it and it opens into the bar, close the bar and it
+#           goes back to the circle. Drag the circle to move it. Both live in this one app.
+HEAD_D = 58
+HEAD_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100%;height:100%;background:#fff;overflow:hidden;user-select:none;cursor:pointer}
+#b{position:absolute;left:0;top:0;width:__D__px;height:__D__px;border-radius:50%;background:#fff;box-sizing:border-box;border:2px solid #D4D4D8;
+display:flex;align-items:center;justify-content:center;transition:border-color .2s}
+#b.on{border-color:#1A1714}
+#b svg{width:78%;height:78%}
+</style></head><body><div id="b" title="Line: click to open, drag to move">__SVG__</div><script>
+let down=null, moved=false;
+addEventListener('pointerdown',e=>{down={x:e.screenX,y:e.screenY};moved=false;document.body.setPointerCapture(e.pointerId)});
+addEventListener('pointermove',e=>{if(!down)return;const dx=e.screenX-down.x,dy=e.screenY-down.y;
+  if(!moved&&Math.hypot(dx,dy)<4)return;moved=true;down={x:e.screenX,y:e.screenY};pywebview.api.head_move(dx,dy)});
+addEventListener('pointerup',e=>{if(down&&!moved)pywebview.api.head_click();down=null});
+window.setOn=v=>document.getElementById('b').classList.toggle('on',!!v);
+</script></body></html>"""
+
+
+def _round(title: str, d: int) -> None:
+    """Clip a window to a circle."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+        hwnd = user32.FindWindowW(None, title)
+        if not hwnd:
+            return
+        dpi = user32.GetDpiForWindow(wintypes.HWND(hwnd)) or 96
+        px = round(d * dpi / 96)
+        rgn = gdi32.CreateEllipticRgn(0, 0, px + 1, px + 1)
+        user32.SetWindowRgn(wintypes.HWND(hwnd), wintypes.HANDLE(rgn), True)
+    except Exception:
+        pass
+
+
+def _topmost(title: str) -> None:
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, title)
+        if hwnd and user32.IsWindowVisible(hwnd) and not (user32.GetWindowLongW(hwnd, -20) & 0x8):
+            user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+    except Exception:
+        pass
+
+
 class LineApi:
     def __init__(self) -> None:
         self.win: webview.Window | None = None
@@ -76,6 +130,9 @@ class LineApi:
         self.screen_h = 1080
         self.sections: list[tuple[int, int]] = []
         self.visible = True
+        self.head: webview.Window | None = None
+        self.style = "bar"
+        self.head_shown = False
 
     def move_by(self, dx: float, dy: float = 0) -> None:
         """Free drag anywhere on screen, kept fully visible."""
@@ -104,6 +161,41 @@ class LineApi:
             return False
         return webbrowser.open(url, new=2)
 
+    def head_move(self, dx: float, dy: float) -> None:
+        h = self.head
+        if h:
+            h.move(max(0, min(int(h.x + dx), self.screen_w - HEAD_D)), max(0, min(int(h.y + dy), self.screen_h - HEAD_D)))
+
+    def _apply_head(self) -> None:
+        """The circle shows only in the round look, and only while the bar is closed."""
+        want = self.style == "round" and not self.visible
+        if not self.head or want == self.head_shown:
+            return
+        if want:
+            self.head.show()
+            _round("Line head", HEAD_D)
+        else:
+            self.head.hide()
+        self.head_shown = want
+
+    def set_style(self, style: str) -> None:
+        if style == self.style:
+            return
+        self.style = style
+        if style == "round" and self.visible:          # switching to the circle: fold the bar into it
+            self.head_click(show=False)
+        self._apply_head()
+
+    def head_click(self, show: bool = True) -> None:
+        """Open the bar from the circle (or fold it back), and tell Line so every surface agrees."""
+        self._sync_visibility(show)
+        try:
+            req = urllib.request.Request(f"{BACKEND}/api/v1/line", data=json.dumps({"visible": show}).encode(), method="PUT",
+                                         headers={"content-type": "application/json", **HEADERS})
+            urllib.request.urlopen(req, timeout=3).read()
+        except OSError:
+            pass
+
     def _sync_visibility(self, visible: bool) -> None:
         if not self.win or self.visible == visible:
             return
@@ -117,6 +209,7 @@ class LineApi:
             finally:
                 self.win.hide()
         self.visible = visible
+        self._apply_head()
 
 
 def _follow_visibility(api: LineApi) -> None:
@@ -130,10 +223,13 @@ def _follow_visibility(api: LineApi) -> None:
                 if command.get("cmd") == "open_url":
                     api.open_link(str(command.get("url") or ""))
             api._sync_visibility(visible)
+            api.set_style(body.get("style") or "bar")
         except (OSError, ValueError, KeyError):
             pass
         if api.win and api.visible:
             _keep_on_top(api.win)
+        if api.head_shown:
+            _topmost("Line head")
         time.sleep(1)
 
 
@@ -188,6 +284,13 @@ def main() -> None:
     api.win = win
     win.expose(api.move_by, api.resize_sections, api.open_link)
     win.events.shown += lambda: _shape(win, api.sections)
+    svg = (DESKTOP_DIR / "assets" / "line.svg").read_text(encoding="utf-8") if (DESKTOP_DIR / "assets" / "line.svg").exists() else "Line"
+    head = webview.create_window("Line head", html=HEAD_HTML.replace("__SVG__", svg).replace("__D__", str(HEAD_D)), width=HEAD_D, height=HEAD_D,
+                                 x=api.screen_w - HEAD_D - RIGHT_GAP, y=TOP_GAP,      # the bar's own corner
+                                 frameless=True, hidden=True, on_top=True, resizable=False, shadow=False, focus=False,
+                                 background_color="#FFFFFF", min_size=(HEAD_D, HEAD_D))
+    api.head = head
+    head.expose(api.head_move, api.head_click)
 
     def started() -> None:
         _shape(win, api.sections)

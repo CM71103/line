@@ -86,7 +86,12 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
         bus.publish("intent.understood", {"text": text, "tier": "demo", "shortcut": shortcut["shortcut"]}, actor="router", session_id=session_id)
         return {"understood": {"tier": "demo", "clauses": []}, "reply": shortcut["reply"], "task_ids": [], "plan_task": None,
                 "desktop_urls": [], "agent": None}
-    from . import tile_intent
+    from . import app_launch, tile_intent
+    opened = await app_launch.try_handle(text, device or devices.active())     # "open Premiere Pro / camera": no model
+    if opened:
+        bus.publish("intent.understood", {"text": text, "tier": "rule", "tools": ["open_app"]}, actor="router", session_id=session_id)
+        return {"understood": {"tier": "rule", "clauses": []}, "reply": opened, "task_ids": [], "plan_task": None,
+                "desktop_urls": [], "agent": None}
     tiled = await tile_intent.try_handle(text, device or devices.active())     # "open 4 browsers": ~2 s, no model
     if tiled:
         bus.publish("intent.understood", {"text": text, "tier": "rule", "tools": ["open_windows_side_by_side"]},

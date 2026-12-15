@@ -54,6 +54,18 @@ function ModeSwitch({ onMode }) {
       <span className="web">Web app</span>
       <span className="line">Line bar</span>
     </button>
+    <div className="line-style" role="radiogroup" aria-label="How Line looks on the desktop">
+      {[["bar", "Bar"], ["round", "Round"]].map(([v, label]) => (
+        <button key={v} role="radio" aria-checked={(s.style || "bar") === v} className={(s.style || "bar") === v ? "on" : ""}
+          title={v === "round" ? "A small circle in the corner that opens into the bar" : "The notification bar in the corner"}
+          onClick={async () => {
+            try {
+              const r = await api("/api/v1/line", { method: "PUT", body: JSON.stringify({ style: v }) });
+              setS((p) => ({ ...p, ...r }));
+            } catch (err) { setError(err.message); }
+          }}>{label}</button>
+      ))}
+    </div>
     {error && <p role="alert">{error}</p>}
     </div>
   );

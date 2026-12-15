@@ -341,7 +341,15 @@ class BubbleService : Service() {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; setShadowLayer(10f, 0f, 4f, Color.argb(70, 0, 0, 0)) }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val logo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#0A0A0A") }
+        private val logo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 4.2f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+            color = Color.parseColor("#1A1714")
+        }
+        /** The Line logo (one ink line with a single loop), the same points as res/drawable/ic_fg.xml, in its 108-unit box. */
+        private val logoPath = android.graphics.Path().apply {
+            val p = floatArrayOf(23.76f, 40.98f, 24.26f, 40.98f, 24.76f, 40.98f, 25.25f, 40.98f, 25.75f, 40.98f, 26.25f, 40.98f, 26.75f, 40.98f, 27.25f, 40.98f, 27.75f, 40.98f, 28.24f, 40.98f, 28.74f, 40.98f, 29.24f, 40.98f, 29.74f, 40.98f, 30.24f, 40.98f, 30.73f, 40.98f, 31.23f, 40.98f, 31.73f, 40.98f, 32.23f, 40.98f, 32.73f, 40.98f, 33.23f, 40.98f, 33.72f, 40.98f, 34.22f, 40.98f, 34.72f, 40.98f, 35.22f, 40.98f, 35.72f, 40.98f, 36.21f, 40.98f, 43.92f, 42.12f, 50.70f, 45.33f, 55.78f, 50.06f, 58.69f, 55.48f, 59.34f, 60.64f, 58.03f, 64.64f, 55.41f, 66.78f, 52.35f, 66.68f, 49.80f, 64.37f, 48.64f, 60.25f, 49.47f, 55.03f, 52.56f, 49.63f, 57.81f, 45.00f, 64.70f, 41.94f, 71.83f, 40.98f, 72.32f, 40.98f, 72.82f, 40.98f, 73.32f, 40.98f, 73.82f, 40.98f, 74.32f, 40.98f, 74.82f, 40.98f, 75.31f, 40.98f, 75.81f, 40.98f, 76.31f, 40.98f, 76.81f, 40.98f, 77.31f, 40.98f, 77.81f, 40.98f, 78.30f, 40.98f, 78.80f, 40.98f, 79.30f, 40.98f, 79.80f, 40.98f, 80.30f, 40.98f, 80.79f, 40.98f, 81.29f, 40.98f, 81.79f, 40.98f, 82.29f, 40.98f, 82.79f, 40.98f, 83.29f, 40.98f, 83.78f, 40.98f, 84.20f, 40.98f)
+            moveTo(p[0], p[1]); var i = 2; while (i < p.size) { lineTo(p[i], p[i + 1]); i += 2 }
+        }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E23744") }
         private val slash = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0A0A0A"); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
         private var animator: ValueAnimator? = null
@@ -390,10 +398,10 @@ class BubbleService : Service() {
             }
             c.drawCircle(cx, cx, r - 2f, ring)
             logo.alpha = if (state == State.OFFLINE) 90 else 255
-            // The app's own logo (ic_fg: three bars, two long and one short), drawn black on the white disc
-            val k = (r * 2f * 0.50f) / 36f                          // the bars are 36 units wide in the 108-unit icon
-            c.save(); c.translate(cx, cx); c.scale(k, k); c.translate(-54f, -54.5f)
-            c.drawRect(36f, 40f, 72f, 47f, logo); c.drawRect(36f, 51f, 72f, 58f, logo); c.drawRect(36f, 62f, 60f, 69f, logo)
+            // The app's own logo (ic_fg: one ink line with a loop), drawn on the white disc
+            val k = (r * 2f * 0.80f) / 60.5f                        // the line is about 60 units wide in the 108-unit icon
+            c.save(); c.translate(cx, cx); c.scale(k, k); c.translate(-54f, -54f)
+            c.drawPath(logoPath, logo)
             c.restore()
             if (state == State.MUTED) c.drawLine(cx - r * 0.55f, cx - r * 0.55f, cx + r * 0.55f, cx + r * 0.55f, slash)
             if (state == State.NEEDS) c.drawCircle(cx + r * 0.72f, cx - r * 0.72f, 9f, dot)
