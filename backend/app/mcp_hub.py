@@ -151,8 +151,27 @@ async def call(name: str, args: dict, timeout: float = 120) -> str:
     session = _sessions.get(server)
     if session is None or _loop is None:
         return json.dumps({"status": "unavailable", "message": f"PC control is not connected ({_status.get(server, 'off')})."})
+    import time
+    from . import db, sessions
+    from .events import bus
+    sid, cid, t0 = sessions.current_id(), db.new_id("call"), time.perf_counter()
+    bus.publish("mcp.call", {"tool": name, "args": {k: str(v)[:200] for k, v in (args or {}).items()}, "call_id": cid,
+                             "device": "desktop"}, actor="mcp", session_id=sid)
+
+    def logged(ok: bool, text: str) -> str:
+        ms = round((time.perf_counter() - t0) * 1000)
+        bus.publish("mcp.result", {"tool": name, "call_id": cid, "ok": ok, "ms": ms, "result": text[:600]}, actor="mcp", session_id=sid)
+        (log.info if ok else log.warning)("pc tool %s %s in %d ms: %s", name, "ok" if ok else "FAILED", ms, text[:200].replace("\n", " "))
+        return text
+
     fut = asyncio.run_coroutine_threadsafe(session.call_tool(real, args), _loop)
-    r = await asyncio.wait_for(asyncio.wrap_future(fut), timeout)
+    try:
+        r = await asyncio.wait_for(asyncio.wrap_future(fut), timeout)
+    except asyncio.TimeoutError:
+        fut.cancel()
+        return logged(False, f"ERROR: {real} took longer than {int(timeout)} s and was stopped.")
+    except Exception as e:                                  # the server crashed or the pipe broke: say so, never hang
+        return logged(False, f"ERROR: PC control failed on {real}: {type(e).__name__}: {e}")
     parts = []
     for c in r.content:
         kind = getattr(c, "type", "")
@@ -161,6 +180,7 @@ async def call(name: str, args: dict, timeout: float = 120) -> str:
         elif kind == "image":
             parts.append("(a screenshot was taken; use the element list above to act)")
     text = "\n".join(parts).strip()
-    if getattr(r, "is_error", False) or getattr(r, "isError", False):
+    failed = bool(getattr(r, "is_error", False) or getattr(r, "isError", False))
+    if failed:
         text = "ERROR: " + text
-    return text or "(no output)"
+    return logged(not failed, text or "(no output)")

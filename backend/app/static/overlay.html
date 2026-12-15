@@ -115,8 +115,25 @@ if (IN_BUBBLE) {                                                // the Android p
 const native = () => window.pywebview?.api;
 const active = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function backendBack(maxMs = 30000) {               // the backend is restarting: wait until it answers again
+  const end = Date.now() + maxMs;
+  while (Date.now() < end) {
+    try { if ((await fetch("/health", { signal: AbortSignal.timeout(1500) })).ok) return true; } catch { /* still down */ }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+}
 async function api(path, options = {}, timeout = 15000) {
-  const response = await fetch(path, { ...options, signal: AbortSignal.timeout(timeout), headers: { ...headers, ...options.headers } });
+  let response;
+  try {
+    response = await fetch(path, { ...options, signal: AbortSignal.timeout(timeout), headers: { ...headers, ...options.headers } });
+  } catch (error) {
+    if (error.name !== "TypeError") throw error;           // "Failed to fetch": the backend was down for a moment (restart)
+    tr("net.retry", { path: path.split("?")[0], message: error.message });
+    if (!path.includes("/client-log")) status("Reconnecting…", "thinking");
+    if (!(await backendBack())) throw new Error("Line isn't running. Start it and try again.");
+    response = await fetch(path, { ...options, signal: AbortSignal.timeout(timeout), headers: { ...headers, ...options.headers } });
+  }
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Line request failed");
   return response;
 }
@@ -815,7 +832,14 @@ async function runTurn(input, spoken) {
     await showResult(task);
   } catch (error) {
     tr("turn.error", { name: error.name, message: error.message });
-    if (turn === turnNumber) status(error.name === "TimeoutError" ? "Still working. See it in Line." : error.message, "idle");
+    if (error.name === "TimeoutError" && turn === turnNumber) {    // the request is still running in Line: follow it instead of giving up
+      status("Still working…", "thinking");
+      try {
+        const recent = await (await api("/api/v1/tasks?current_session=true&limit=5")).json();
+        const mine = recent.find((t) => active.has(t.status)) || recent[0];
+        if (mine?.id) { tr("turn.follow", { task: mine.id }); void finishTask(mine.id, turn); }
+      } catch { /* the steps panel still shows progress */ }
+    } else if (turn === turnNumber) status(clip(error.message, 34), "idle");
   } finally {
     tr("turn.end", { turn, latest: turn === turnNumber });
     if (turn === turnNumber) {

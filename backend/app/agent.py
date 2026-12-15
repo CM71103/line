@@ -263,7 +263,10 @@ async def _chat(p, messages: list[dict], tools: list[dict] | None, *, spoken: bo
 NEWEST_ONLY = ("\nACT ONLY ON THE NEWEST MESSAGE. Earlier messages are context, only to understand words like 'it', 'that video' or "
                "'the first one'. Never repeat an action from an earlier turn (opening a site or app, playing a video, sending, typing) "
                "unless the newest message asks for it again. Something already open stays open: do not open it again. If the newest "
-               "message is not a request (a fragment, a name, someone talking), answer in one short line and call no tools.")
+               "message is not a request (a fragment, a name, someone talking), answer in one short line and call no tools."
+               "\nANYTHING ON THE USER'S SCREEN RIGHT NOW (scroll, click, 'open the first video', 'this page', type into an open window, "
+               "maximize, close a tab): use the pc_* tools on the real screen (pc_snapshot to see it, then pc_click / pc_scroll / pc_type / "
+               "pc_shortcut). Never use open_on_laptop for that: it runs a separate browser the user is not looking at.")
 
 
 def _history(session_id: str | None, limit: int = 8) -> list[dict]:

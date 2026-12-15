@@ -243,8 +243,9 @@ async def youtube_link(query: str, play: bool = True) -> str:
 
 @tool
 async def open_on_laptop(task: str) -> str:
-    """Open and use a website in a VISIBLE browser on the laptop so the user can watch (browser-use). Phrase `task` as
-    the end goal, e.g. "Open youtube.com and play the first Arijit Singh song"."""
+    """Do a whole web job in Line's OWN separate browser window (browser-use), e.g. "Open youtube.com and play the first
+    Arijit Singh song". It is NOT the user's open browser: to scroll, click or read what is already on their screen, use the
+    pc_* tools instead. Phrase `task` as the end goal."""
     if not devices.is_online("desktop") and devices.status():
         return do_on_device(device="desktop", instruction=task)
     from . import intent

@@ -25,6 +25,14 @@ from .llm import llm
 from .supervisor import supervisor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+try:                                                       # the backend log also goes to data/line.log (5 MB x 3), not only the console
+    from logging.handlers import RotatingFileHandler
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    _fh = RotatingFileHandler(settings.data_dir / "line.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8")
+    _fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.getLogger().addHandler(_fh)
+except OSError:
+    pass
 log = logging.getLogger("equal")
 STATIC = Path(__file__).resolve().parent / "static"
 

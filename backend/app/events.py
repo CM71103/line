@@ -67,6 +67,9 @@ class EventBus:
                     if task_id:
                         self.unsubscribe(queue, task_id)
         log.info("[%s] %s %s", task_id or "-", type, agent_id or "")
+        if type in ("task.completed", "task.failed", "task.cancelled") or (type == "task.status" and str((data or {}).get("status", "")).upper() in ("FAILED", "CANCELLED")):
+            from . import turnlog                        # one line per finished request: data/turns.jsonl
+            turnlog.write(task_id, type, data)
         return event
 
     @staticmethod
