@@ -1,0 +1,178 @@
+"""API keys that the user pastes into the app (Setup page), instead of editing .env.
+
+Saved in DATA_DIR/keys.json (never committed; it lives next to the database), applied at once to the running server and
+loaded again at startup, so nothing needs a restart. A key is checked with one tiny real call before it is saved: a wrong
+or expired key is refused with a plain reason instead of silently breaking the agent later.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+
+import httpx
+
+from .config import settings
+
+log = logging.getLogger("equal.keys")
+
+# name = the environment variable; attr = the field on `settings`
+FIELDS = [
+    {"name": "OPENAI_API_KEY", "attr": "openai_api_key", "label": "OpenAI API key", "secret": True, "check": "openai",
+     "group": "Brain", "enables": "Open-ended requests, the agent team, memory questions, research and the browser agent.",
+     "get": "https://platform.openai.com/api-keys"},
+    {"name": "OPENAI_SMART_MODEL", "attr": "openai_smart_model", "label": "OpenAI model for hard tasks", "secret": False,
+     "group": "Brain", "enables": "Optional. Leave as it is unless your key cannot use it (for example gpt-4o).", "get": ""},
+    {"name": "OPENAI_FAST_MODEL", "attr": "openai_fast_model", "label": "OpenAI model for quick tasks", "secret": False,
+     "group": "Brain", "enables": "Optional. A smaller, cheaper model (for example gpt-4o-mini).", "get": ""},
+    {"name": "SARVAM_API_KEY", "attr": "sarvam_api_key", "label": "Sarvam API key", "secret": True, "check": "sarvam",
+     "group": "Voice", "enables": "Talking to Line: speech to text and text to speech in Telugu, Hindi and English (\"Hey Line\").",
+     "get": "https://dashboard.sarvam.ai"},
+    {"name": "TAVILY_API_KEY", "attr": "tavily_api_key", "label": "Tavily API key", "secret": True, "check": "tavily",
+     "group": "Web", "enables": "Web and news search with sources.", "get": "https://app.tavily.com"},
+    {"name": "EMAIL_ADDRESS", "attr": "email_address", "label": "Gmail address", "secret": False, "private": True,
+     "group": "Mail", "enables": "Reading your inbox (and sending, always after your Yes).", "get": ""},
+    {"name": "EMAIL_APP_PASSWORD", "attr": "email_password", "label": "Gmail app password", "secret": True,
+     "group": "Mail", "enables": "A 16-letter app password, not your normal password.", "get": "https://myaccount.google.com/apppasswords"},
+    {"name": "CALENDAR_ICS_URL", "attr": "calendar_ics_url", "label": "Google Calendar secret iCal address", "secret": True,
+     "group": "Calendar", "enables": "Reading your calendar (read-only).", "get": "https://calendar.google.com/calendar/u/0/r/settings"},
+]
+BY_NAME = {f["name"]: f for f in FIELDS}
+ENV0 = {f["name"]: getattr(settings, f["attr"], "") or "" for f in FIELDS}     # what .env gave, to fall back to when an app key is removed
+
+
+def _file():
+    return settings.data_dir / "keys.json"
+
+
+def _load_file() -> dict:
+    try:
+        return json.loads(_file().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_file(data: dict) -> None:
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    _file().write_text(json.dumps(data, indent=2), encoding="utf-8")
+    try:
+        os.chmod(_file(), 0o600)                 # owner only (no effect on Windows, harmless there)
+    except OSError:
+        pass
+
+
+def _rebuild() -> None:
+    """Things that captured a key when they were built."""
+    try:
+        from .llm import _REGISTRY, llm
+        llm.providers = [_REGISTRY[n]() for n in settings.llm_providers if n in _REGISTRY]
+    except Exception as e:
+        log.warning("could not rebuild the model chain: %s", e)
+    try:
+        from . import voice
+        voice._openai_client = None              # the old client holds the old key
+    except Exception:
+        pass
+
+
+def _apply(name: str, value: str) -> None:
+    f = BY_NAME[name]
+    setattr(settings, f["attr"], value)
+    if value:
+        os.environ[name] = value
+    else:
+        os.environ.pop(name, None)
+
+
+def load() -> None:
+    """At startup: keys saved from the Setup page win over .env."""
+    for name, value in _load_file().items():
+        if name in BY_NAME and isinstance(value, str) and value:
+            _apply(name, value)
+    _rebuild()
+
+
+def mask(value: str) -> str:
+    return "" if not value else ("•" * 8 + value[-4:] if len(value) > 8 else "•" * len(value))
+
+
+def listing() -> list[dict]:
+    saved = _load_file()
+    out = []
+    for f in FIELDS:
+        value = getattr(settings, f["attr"], "") or ""
+        out.append({"name": f["name"], "label": f["label"], "group": f["group"], "enables": f["enables"], "get": f["get"],
+                    "secret": f["secret"], "private": bool(f.get("private")), "set": bool(value), "source": "app" if f["name"] in saved else ("env" if value else ""),
+                    "shown": mask(value) if (f["secret"] or f.get("private")) else value, "checkable": bool(f.get("check"))})
+    return out
+
+
+async def _get(url: str, **kw) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=12) as c:
+        return await c.get(url, **kw)
+
+
+async def _post(url: str, **kw) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=15) as c:
+        return await c.post(url, **kw)
+
+
+async def check(name: str, value: str) -> dict:
+    """{ok, tested, message}. ok False = the provider refused the key. tested False = could not reach it (saved anyway)."""
+    kind = BY_NAME[name].get("check")
+    if not kind:
+        return {"ok": True, "tested": False, "message": "Saved (this one is not tested until you use it)."}
+    try:
+        if kind == "openai":
+            r = await _get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {value}"})
+            if r.status_code == 200:
+                return {"ok": True, "tested": True, "message": "OpenAI accepted the key."}
+            if r.status_code == 429:
+                return {"ok": True, "tested": True, "message": "The key is valid, but OpenAI says you are out of quota or rate-limited."}
+            return {"ok": False, "tested": True, "message": "OpenAI refused this key (wrong, expired or revoked)." if r.status_code in (401, 403)
+                    else f"OpenAI answered HTTP {r.status_code}."}
+        if kind == "sarvam":
+            r = await _post("https://api.sarvam.ai/text-to-speech", headers={"api-subscription-key": value},
+                            json={"text": "ok", "language_code": "en-IN", "model": settings.sarvam_tts_model, "speech_sample_rate": 24000})
+            if r.status_code in (400, 422):          # the key passed authentication; the tiny request was just not to its taste
+                return {"ok": True, "tested": True, "message": "Sarvam accepted the key."}
+            if r.status_code == 200:
+                return {"ok": True, "tested": True, "message": "Sarvam accepted the key."}
+            return {"ok": False, "tested": True, "message": "Sarvam refused this key." if r.status_code in (401, 403)
+                    else f"Sarvam answered HTTP {r.status_code}."}
+        if kind == "tavily":
+            r = await _post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {value}"},
+                            json={"query": "test", "max_results": 1})
+            if r.status_code == 200:
+                return {"ok": True, "tested": True, "message": "Tavily accepted the key."}
+            return {"ok": False, "tested": True, "message": "Tavily refused this key." if r.status_code in (401, 403)
+                    else f"Tavily answered HTTP {r.status_code}."}
+    except httpx.RequestError:
+        return {"ok": True, "tested": False, "message": "Saved, but I could not reach the service to check it. Are you online?"}
+    return {"ok": True, "tested": False, "message": "Saved."}
+
+
+async def set_key(name: str, value: str, *, test: bool = True) -> dict:
+    if name not in BY_NAME:
+        return {"ok": False, "tested": False, "message": "Unknown setting."}
+    value = (value or "").strip()
+    if not value:
+        return clear_key(name)
+    result = await check(name, value) if test else {"ok": True, "tested": False, "message": "Saved."}
+    if not result["ok"]:
+        return result                              # refused keys are never stored
+    saved = _load_file()
+    saved[name] = value
+    _save_file(saved)
+    _apply(name, value)
+    _rebuild()
+    return result
+
+
+def clear_key(name: str) -> dict:
+    saved = _load_file()
+    saved.pop(name, None)
+    _save_file(saved)
+    _apply(name, ENV0.get(name, ""))
+    _rebuild()
+    return {"ok": True, "tested": False, "message": "Removed." if not ENV0.get(name) else "Removed. Using the value from .env again."}

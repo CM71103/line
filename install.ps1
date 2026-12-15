@@ -32,7 +32,7 @@ if (-not (Test-Path 'desktop\.venv\Scripts\python.exe')) { & $pyExe @pyArgs -m v
 & desktop\.venv\Scripts\python.exe -m pip install --quiet -r desktop\requirements.txt
 
 Step 'Settings file'
-if (-not (Test-Path '.env')) { Copy-Item '.env.example' '.env'; Write-Host 'Created .env. Open it and add your keys (all optional: see README).' }
+if (-not (Test-Path '.env')) { Copy-Item '.env.example' '.env'; Write-Host 'Created .env. You will paste your keys on the Setup page at the end (nothing to edit by hand).' }
 else { Write-Host '.env already exists, left as it is.' }
 
 Step 'Web app'
@@ -45,6 +45,9 @@ Step 'Desktop shortcut'
 
 Step 'Starting Line'
 Start-Process -FilePath 'desktop\.venv\Scripts\pythonw.exe' -ArgumentList ('"' + (Join-Path $root 'desktop\launch_line.pyw') + '"') -WorkingDirectory $root
+Write-Host 'Waiting for Line to start...'
+for ($i = 0; $i -lt 30; $i++) { try { Invoke-WebRequest http://127.0.0.1:8080/health -UseBasicParsing -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep 1 } }
+Start-Process 'http://localhost:8080/setup'     # the page where you paste your API keys (all optional)
 Write-Host "`nLine is starting. Look for the bar at the top right of your screen, then say or type:" -ForegroundColor Green
 Write-Host '    Hey Line, open YouTube, GitHub and Maps, and open the calculator' -ForegroundColor Green
 Write-Host 'Next time, double-click "Line" on your Desktop.'

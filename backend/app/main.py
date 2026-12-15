@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, line, memory, seed, voice
+from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, keystore, line, memory, seed, voice
 from .config import REPO_DIR, settings
 from .events import bus, task_events
 from .llm import llm
@@ -33,6 +33,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 async def lifespan(app: FastAPI):
     if settings.app_env == "production" and (len(settings.app_token) < 24 or settings.app_token.startswith("replace-with-")):
         raise RuntimeError("A random APP_TOKEN of at least 24 characters is required in production")
+    keystore.load()                 # keys pasted on the Setup page win over .env
     supervisor.start()
     db.conn()
     if settings.seed_demo and seed.seed():
@@ -1129,6 +1130,62 @@ def evals():
             except Exception:
                 pass
     return out
+
+
+def keys_guard(request: Request) -> None:
+    """Keys are written only from this computer's own pages (or with the hosted copy's token), never by another website."""
+    origin = request.headers.get("origin")
+    allowed = {str(request.base_url).rstrip("/"), settings.public_base_url.rstrip("/")} - {""}
+    if origin and origin not in allowed:
+        raise HTTPException(403, "Keys can only be changed from your own Line pages.")
+    if not settings.app_token and not line_local(request):
+        raise HTTPException(403, "Keys can only be changed on the computer that runs Line.")
+
+
+class KeyBody(BaseModel):
+    name: str
+    value: str = ""
+    test: bool = True
+
+
+@app.get(f"{API}/keys", dependencies=[Depends(auth)])
+async def keys_list(request: Request):
+    keys_guard(request)
+    return {"keys": keystore.listing(), "llm": llm.active(), "voice": voice.enabled() if hasattr(voice, "enabled") else None}
+
+
+@app.put(f"{API}/keys", dependencies=[Depends(auth)])
+async def keys_set(request: Request, body: KeyBody):
+    keys_guard(request)
+    out = await keystore.set_key(body.name, body.value, test=body.test)
+    return {**out, "keys": keystore.listing(), "llm": llm.active()}
+
+
+@app.post(API + "/keys/test", dependencies=[Depends(auth)])
+async def keys_test(request: Request, body: KeyBody):
+    """Re-check a key that is already set (from .env or the Setup page) without changing it."""
+    keys_guard(request)
+    f = keystore.BY_NAME.get(body.name)
+    if not f:
+        raise HTTPException(404, "Unknown setting.")
+    value = getattr(settings, f["attr"], "") or ""
+    if not value:
+        return {"ok": False, "tested": False, "message": "Not set."}
+    return await keystore.check(body.name, value)
+
+
+@app.delete(API + "/keys/{name}", dependencies=[Depends(auth)])
+async def keys_clear(request: Request, name: str):
+    keys_guard(request)
+    if name not in keystore.BY_NAME:
+        raise HTTPException(404, "Unknown setting.")
+    return {**keystore.clear_key(name), "keys": keystore.listing(), "llm": llm.active()}
+
+
+@app.get("/setup", response_class=HTMLResponse)
+def setup_page():
+    """Paste your API keys here; each is tested and applied without a restart."""
+    return FileResponse(STATIC / "setup.html", headers={"Cache-Control": "no-store, max-age=0"})
 
 
 @app.get("/overlay", response_class=HTMLResponse)

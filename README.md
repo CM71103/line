@@ -41,21 +41,24 @@ It builds the environments, creates your settings file, puts a **Line** icon on 
 
 Chain as many as you like in one breath: *"open YouTube, GitHub and Maps, open the calculator and search 30 plus 44, and open Zomato on my phone."* These commands are handled by plain rules, with no model call, so they take 2 to 4 seconds in total. Anything more open-ended ("summarise my mail", "remind me at 6") goes to the language model.
 
-## Settings
+## Add your keys (the Setup page)
 
-Everything is optional; Line starts with every key blank.
+Line works the moment it starts, but it needs your own API keys for the parts that think and talk. **You paste them into the app; there is no file to edit.** The installer opens the page for you; any time later, open **http://localhost:8080/setup**.
 
-| In `.env` | What it adds |
-|---|---|
-| `OPENAI_API_KEY` | open-ended requests, memory questions, research |
-| `SARVAM_API_KEY` | speech in Telugu, Hindi and English (say "Hey Line", then the request) |
-| `AGENT_MAX_CONCURRENCY=5` | how many agents work at once (default 5) |
+| Key | Gives you | Get it |
+|---|---|---|
+| OpenAI | open-ended requests, the agent team, memory, research, the browser agent | platform.openai.com/api-keys |
+| Sarvam | talking to Line: speech to text and text to speech in Telugu, Hindi and English ("Hey Line") | dashboard.sarvam.ai |
+| Tavily | web and news search with sources | app.tavily.com |
+| Gmail app password, Calendar address | mail and calendar (optional) | shown on the page |
 
-Your phone: open the home page `http://localhost:8080/` on the PC, scan the QR with the phone and install the Android app from `/download/line.apk`.
+Paste a key and press **Save & test**: Line checks it with the provider, tells you if it is wrong or expired, saves it on this computer only (`backend/data/keys.json`, never committed) and starts using it at once, with no restart. The page also re-checks the keys you already have, so an expired one shows up in red. With no keys Line still opens, tiles and moves your apps, because those commands are plain rules.
+
+Advanced: any OpenAI-compatible server (vLLM, LM Studio) works through `COMPAT_BASE_URL` in `.env`; the phone connects by scanning the QR on `http://localhost:8080/` and installing the app from `/download/line.apk`.
 
 ## Privacy and safety
 
-Line works on the devices you already own, so there is nothing to log in to again and your data stays on your machine and your own server. Anything that sends a message or moves money waits for your explicit Yes; silence cancels. Keys live only in `.env`, which is never committed.
+Line works on the devices you already own, so there is nothing to log in to again and your data stays on your machine and your own server. Anything that sends a message or moves money waits for your explicit Yes; silence cancels. Keys live only on your computer (`backend/data/keys.json` or `.env`), never in git, and the Setup page only accepts changes from your own machine.
 
 ## More
 
