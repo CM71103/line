@@ -99,6 +99,13 @@ class Supervisor:
         self._tasks: dict[str, asyncio.Task] = {}
         self._global = asyncio.Semaphore(settings.max_active_agents)
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._active: dict[str, dict] = {}         # agent run id -> what it is doing (for the bar's "agents working")
+        self._waiting = 0                          # agents queued for a free slot
+
+    def load(self) -> dict:
+        """How many agents are working right now, out of the limit, and which."""
+        return {"active": len(self._active), "max": settings.max_active_agents, "waiting": self._waiting,
+                "agents": list(self._active.values())}
 
     # ---- public API ------------------------------------------------------------
     def start(self) -> None:
@@ -321,34 +328,49 @@ class Supervisor:
     async def _run_worker(self, task: dict, run: dict, deps: dict[str, dict], snapshot: dict) -> dict:
         runner, _, retryable = REGISTRY[run["role"]]
         attempts_allowed = 1 + (settings.worker_retries if retryable else 0)
-        async with self._global:
-            last_error = ""
-            for attempt in range(1, attempts_allowed + 1):
-                db.update("agent_runs", "id", run["id"], {"status": "RUNNING", "attempts": attempt,
-                                                          "started_at": run["started_at"] or db.now()})
-                run.update(status="RUNNING", attempts=attempt)
-                bus.publish("agent.status", {"status": "RUNNING", "attempt": attempt}, task_id=task["id"],
-                            agent_id=run["id"], actor=run["role"])
-                ctx = WorkerContext(task, run, deps, snapshot)
-                try:
-                    output = await runner(ctx)
-                    return self._finish(run, "COMPLETED", output=output)
-                except asyncio.CancelledError:
-                    self._finish(run, "CANCELLED", error="Cancelled")
-                    raise
-                except approvals.ApprovalRejected as e:
-                    return self._finish(run, "FAILED", error=str(e))
-                except WorkerError as e:
-                    return self._finish(run, "FAILED", error=str(e))
-                except Exception as e:
-                    last_error = f"{type(e).__name__}: {e}"[:400]
-                    log.warning("worker %s (%s) attempt %d failed: %s", run["id"], run["role"], attempt, last_error)
-                    bus.publish("agent.error", {"error": last_error, "attempt": attempt,
-                                                "will_retry": attempt < attempts_allowed},
-                                task_id=task["id"], agent_id=run["id"], actor=run["role"])
-                    if attempt < attempts_allowed:
-                        await asyncio.sleep(1.5 * attempt)
-            return self._finish(run, "FAILED", error=last_error)
+        self._waiting += 1
+        try:
+            await self._global.acquire()
+        finally:
+            self._waiting -= 1
+        self._active[run["id"]] = {"id": run["id"], "role": run["role"], "title": run.get("title") or run["role"],
+                                   "task_id": task["id"], "since": db.now()}
+        bus.publish("agents.load", self.load(), task_id=task["id"])
+        try:
+            return await self._run_worker_slot(task, run, deps, snapshot, runner, attempts_allowed)
+        finally:
+            self._active.pop(run["id"], None)
+            self._global.release()
+            bus.publish("agents.load", self.load(), task_id=task["id"])
+
+    async def _run_worker_slot(self, task, run, deps, snapshot, runner, attempts_allowed) -> dict:
+        last_error = ""
+        for attempt in range(1, attempts_allowed + 1):
+            db.update("agent_runs", "id", run["id"], {"status": "RUNNING", "attempts": attempt,
+                                                      "started_at": run["started_at"] or db.now()})
+            run.update(status="RUNNING", attempts=attempt)
+            bus.publish("agent.status", {"status": "RUNNING", "attempt": attempt}, task_id=task["id"],
+                        agent_id=run["id"], actor=run["role"])
+            ctx = WorkerContext(task, run, deps, snapshot)
+            try:
+                output = await runner(ctx)
+                return self._finish(run, "COMPLETED", output=output)
+            except asyncio.CancelledError:
+                self._finish(run, "CANCELLED", error="Cancelled")
+                raise
+            except approvals.ApprovalRejected as e:
+                return self._finish(run, "FAILED", error=str(e))
+            except WorkerError as e:
+                return self._finish(run, "FAILED", error=str(e))
+            except Exception as e:
+                last_error = f"{type(e).__name__}: {e}"[:400]
+                log.warning("worker %s (%s) attempt %d failed: %s", run["id"], run["role"], attempt, last_error)
+                bus.publish("agent.error", {"error": last_error, "attempt": attempt,
+                                            "will_retry": attempt < attempts_allowed},
+                            task_id=task["id"], agent_id=run["id"], actor=run["role"])
+                if attempt < attempts_allowed:
+                    await asyncio.sleep(1.5 * attempt)
+        return self._finish(run, "FAILED", error=last_error)
 
     def _finish(self, run: dict, status: str, output: dict | None = None, error: str | None = None) -> dict:
         values = {"status": status, "output": output, "error": error, "finished_at": db.now(),

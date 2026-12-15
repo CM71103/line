@@ -353,8 +353,22 @@ class BubbleService : Service() {
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E23744") }
         private val slash = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0A0A0A"); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
         private var animator: ValueAnimator? = null
+        // The same glow as the PC orb (desktop/orb.py): a soft ring of colour that slowly turns around the disc,
+        // brighter and faster while Line listens, talks or works.
+        private val rainbow = intArrayOf(Color.parseColor("#7AA2FF"), Color.parseColor("#9D7CFF"), Color.parseColor("#FF8CC8"),
+            Color.parseColor("#FFC482"), Color.parseColor("#78DCCD"), Color.parseColor("#7AA2FF"))
+        private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val haloMatrix = android.graphics.Matrix()
+        private var haloFor = -1f
+        private var spin = 0f
+        private val spinner = ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 6000; repeatCount = ValueAnimator.INFINITE; interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { spin = it.animatedValue as Float; invalidate() }
+        }
 
         init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+        override fun onAttachedToWindow() { super.onAttachedToWindow(); spinner.start() }
 
         fun currentState() = state
 
@@ -364,6 +378,7 @@ class BubbleService : Service() {
             if (s == state) return
             state = s
             animator?.cancel()
+            spinner.cancel(); spinner.duration = if (glowing(s)) 1800L else 6000L; spinner.start()
             fill.setShadowLayer(if (s == State.LISTENING || s == State.TALKING || s == State.WORKING) 26f else 10f, 0f, if (glowing(s)) 0f else 4f,
                 if (s == State.NEEDS) Color.argb(160, 226, 55, 68) else if (glowing(s)) Color.argb(230, 116, 100, 233) else Color.argb(70, 0, 0, 0))
             if (glowing(s)) {
@@ -376,11 +391,23 @@ class BubbleService : Service() {
             invalidate()
         }
 
-        override fun onDetachedFromWindow() { animator?.cancel(); super.onDetachedFromWindow() }
+        override fun onDetachedFromWindow() { animator?.cancel(); spinner.cancel(); super.onDetachedFromWindow() }
 
         override fun onDraw(c: Canvas) {
             val w = width.toFloat(); val cx = w / 2; val r = w * 0.325f
             val accent = if (state == State.NEEDS) Color.parseColor("#E23744") else purple
+            if (state != State.OFFLINE) {
+                if (haloFor != w) {
+                    haloFor = w
+                    halo.shader = android.graphics.SweepGradient(cx, cx, rainbow, null)
+                    halo.maskFilter = android.graphics.BlurMaskFilter(r * 0.34f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                }
+                haloMatrix.setRotate(spin, cx, cx)
+                halo.shader.setLocalMatrix(haloMatrix)
+                val breathe = 0.78f + 0.22f * kotlin.math.sin(Math.toRadians(spin * 2.0)).toFloat()
+                halo.alpha = ((if (glowing(state)) 255 else 240) * breathe).toInt()
+                c.drawCircle(cx, cx, r * 1.24f, halo)
+            }
             if (glowing(state)) {                                   // three soft waves moving outward
                 for (i in 0..2) {
                     val t = (pulse + i / 3f) % 1f
@@ -391,7 +418,7 @@ class BubbleService : Service() {
             c.drawCircle(cx, cx, r, fill)
             ring.strokeWidth = if (glowing(state)) 7f else 4f
             ring.color = when (state) {
-                State.IDLE -> Color.parseColor("#D4D4D8")
+                State.IDLE -> Color.parseColor("#DCD6F5")
                 State.OFFLINE -> Color.parseColor("#E9E9EC")
                 State.MUTED -> Color.parseColor("#A1A1AA")
                 else -> accent

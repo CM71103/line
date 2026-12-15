@@ -199,6 +199,37 @@ async def line_visibility(request: Request, body: LineVisibility):
     return {"available": True, "visible": body.visible, "style": line.style()}
 
 
+@app.get(f"{API}/agents/load", dependencies=[Depends(auth)])
+def agents_load():
+    """Agents working now (out of the limit) and memory: shown under the Line bar."""
+    return {**supervisor.load(), **_memory()}
+
+
+def _memory() -> dict:
+    if sys.platform != "win32":
+        return {}
+    import ctypes
+    from ctypes import wintypes
+
+    class PMC(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + \
+                   [(n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                                   "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                                   "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+
+    class MS(ctypes.Structure):
+        _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD)] + \
+                   [(n, ctypes.c_ulonglong) for n in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                                                      "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual")]
+    pmc = PMC(); pmc.cb = ctypes.sizeof(PMC)
+    ctypes.windll.psapi.GetProcessMemoryInfo(wintypes.HANDLE(-1), ctypes.byref(pmc), pmc.cb)   # -1: this process
+    ms = MS(); ms.dwLength = ctypes.sizeof(MS)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+    mb = 1024 * 1024
+    return {"server_mb": round(pmc.WorkingSetSize / mb), "ram_used_pct": ms.dwMemoryLoad,
+            "ram_free_mb": round(ms.ullAvailPhys / mb), "ram_total_mb": round(ms.ullTotalPhys / mb)}
+
+
 # ---- tasks -----------------------------------------------------------------------
 class TaskIn(BaseModel):
     instruction: str = Field(min_length=1, max_length=4000)

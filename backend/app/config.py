@@ -97,8 +97,8 @@ class Settings:
     groww_orders_enabled = _bool("GROWW_ORDERS_ENABLED", False)   # master switch, OFF until you set it to 1; every order still needs your Yes
     groww_max_order_value = float(_env("GROWW_MAX_ORDER_VALUE", "25000") or 25000)    # rupees per order, hard cap
     agent_mode = _bool("AGENT_MODE", True)             # typed requests go through the tool-calling agent
-    max_active_agents = _int("AGENT_MAX_CONCURRENCY", 3)   # at most 3 agents run at once; others queue for a slot
-    max_browser_workers = _int("BROWSER_MAX_CONCURRENCY", 2)
+    max_active_agents = _int("AGENT_MAX_CONCURRENCY", 5)   # at most 5 agents run at once; others queue for a slot
+    max_browser_workers = _int("BROWSER_MAX_CONCURRENCY", 5)
     task_timeout_s = _int("TASK_TIMEOUT_SECONDS", 600)
     worker_retries = _int("WORKER_RETRIES", 2)
     approval_timeout_s = _int("APPROVAL_TIMEOUT_SECONDS", 300)

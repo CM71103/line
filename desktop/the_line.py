@@ -77,47 +77,6 @@ def _keep_on_top(win: "webview.Window") -> None:
 #   "bar"   the notification bar in the top-right corner (the default);
 #   "round" a small circle in that corner, above every window; click it and it opens into the bar, close the bar and it
 #           goes back to the circle. Drag the circle to move it. Both live in this one app.
-HEAD_D = 62
-HEAD_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;width:100%;height:100%;background:#fff;overflow:hidden;user-select:none;cursor:pointer}
-#b{position:absolute;left:0;top:0;width:__D__px;height:__D__px;border-radius:50%;background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 0 9px rgba(140,130,255,.55)}#b::before{content:'';position:absolute;inset:-30%;background:conic-gradient(#7AA2FF,#B98CFF,#FF9EC4,#FFC98A,#8EE3D0,#7AA2FF);animation:spin 5s linear infinite;filter:blur(3px)}#b::after{content:'';position:absolute;inset:4px;border-radius:50%;background:#fff;box-shadow:0 0 6px 2px rgba(255,255,255,.9)}#b svg{position:relative;z-index:1;width:72%;height:72%}#b.on::before{animation-duration:1.6s}@keyframes spin{to{transform:rotate(360deg)}}
-</style></head><body><div id="b" title="Line: click to open, drag to move">__SVG__</div><script>
-let down=null, moved=false;
-addEventListener('pointerdown',e=>{down={x:e.screenX,y:e.screenY};moved=false;document.body.setPointerCapture(e.pointerId)});
-addEventListener('pointermove',e=>{if(!down)return;const dx=e.screenX-down.x,dy=e.screenY-down.y;
-  if(!moved&&Math.hypot(dx,dy)<4)return;moved=true;down={x:e.screenX,y:e.screenY};pywebview.api.head_move(dx,dy)});
-addEventListener('pointerup',e=>{if(down&&!moved)pywebview.api.head_click();down=null});
-window.setOn=v=>document.getElementById('b').classList.toggle('on',!!v);
-</script></body></html>"""
-
-
-def _round(title: str, d: int) -> None:
-    """Clip a window to a circle."""
-    try:
-        import ctypes
-        from ctypes import wintypes
-        user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
-        hwnd = user32.FindWindowW(None, title)
-        if not hwnd:
-            return
-        dpi = user32.GetDpiForWindow(wintypes.HWND(hwnd)) or 96
-        px = round(d * dpi / 96)
-        rgn = gdi32.CreateEllipticRgn(0, 0, px + 1, px + 1)
-        user32.SetWindowRgn(wintypes.HWND(hwnd), wintypes.HANDLE(rgn), True)
-    except Exception:
-        pass
-
-
-def _topmost(title: str) -> None:
-    try:
-        import ctypes
-        from ctypes import wintypes
-        user32 = ctypes.windll.user32
-        hwnd = user32.FindWindowW(None, title)
-        if hwnd and user32.IsWindowVisible(hwnd) and not (user32.GetWindowLongW(hwnd, -20) & 0x8):
-            user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
-    except Exception:
-        pass
 
 
 class LineApi:
@@ -127,7 +86,7 @@ class LineApi:
         self.screen_h = 1080
         self.sections: list[tuple[int, int]] = []
         self.visible = True
-        self.head: webview.Window | None = None
+        self.orb = None                       # the round look: a native glowing circle (orb.py)
         self.style = "bar"
         self.head_shown = False
 
@@ -158,21 +117,12 @@ class LineApi:
             return False
         return webbrowser.open(url, new=2)
 
-    def head_move(self, dx: float, dy: float) -> None:
-        h = self.head
-        if h:
-            h.move(max(0, min(int(h.x + dx), self.screen_w - HEAD_D)), max(0, min(int(h.y + dy), self.screen_h - HEAD_D)))
-
     def _apply_head(self) -> None:
         """The circle shows only in the round look, and only while the bar is closed."""
         want = self.style == "round" and not self.visible
-        if not self.head or want == self.head_shown:
+        if not self.orb or want == self.head_shown:
             return
-        if want:
-            self.head.show()
-            _round("Line head", HEAD_D)
-        else:
-            self.head.hide()
+        self.orb.show(want)
         self.head_shown = want
 
     def set_style(self, style: str) -> None:
@@ -221,12 +171,13 @@ def _follow_visibility(api: LineApi) -> None:
                     api.open_link(str(command.get("url") or ""))
             api._sync_visibility(visible)
             api.set_style(body.get("style") or "bar")
+            if api.orb and api.head_shown:            # brighter, faster glow while agents work
+                with urllib.request.urlopen(urllib.request.Request(f"{BACKEND}/api/v1/agents/load", headers=HEADERS), timeout=3) as r:
+                    api.orb.set_working(json.load(r).get("active", 0) > 0)
         except (OSError, ValueError, KeyError):
             pass
         if api.win and api.visible:
             _keep_on_top(api.win)
-        if api.head_shown:
-            _topmost("Line head")
         time.sleep(1)
 
 
@@ -281,13 +232,11 @@ def main() -> None:
     api.win = win
     win.expose(api.move_by, api.resize_sections, api.open_link)
     win.events.shown += lambda: _shape(win, api.sections)
-    svg = (DESKTOP_DIR / "assets" / "line.svg").read_text(encoding="utf-8") if (DESKTOP_DIR / "assets" / "line.svg").exists() else "Line"
-    head = webview.create_window("Line head", html=HEAD_HTML.replace("__SVG__", svg).replace("__D__", str(HEAD_D)), width=HEAD_D, height=HEAD_D,
-                                 x=api.screen_w - HEAD_D - RIGHT_GAP, y=TOP_GAP,      # the bar's own corner
-                                 frameless=True, hidden=True, on_top=True, resizable=False, shadow=False, focus=False,
-                                 background_color="#FFFFFF", min_size=(HEAD_D, HEAD_D))
-    api.head = head
-    head.expose(api.head_move, api.head_click)
+    try:
+        from orb import Orb
+        api.orb = Orb(lambda: api.head_click(True), diameter=58)
+    except Exception as exc:                      # Pillow missing etc.: the bar still works, the round look falls back to it
+        print("round look unavailable:", exc)
 
     def started() -> None:
         _shape(win, api.sections)

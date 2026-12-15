@@ -62,6 +62,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .work-title, .work-detail { display: block; overflow-wrap: anywhere; }
 .work-title { font-size: 13px; font-weight: 600; }
 .work-detail { color: #555764; font-size: 12px; margin-top: 3px; white-space: pre-wrap; }
+#agentLoad { display: flex; align-items: center; gap: 8px; padding: 6px 0 8px; font-size: 12px; color: #555764; border-bottom: 1px solid #ebebef; }
+#agentLoad b { color: #1a1714; font-weight: 600; }
+#agentLoad .slots { display: inline-flex; gap: 3px; }
+#agentLoad .slots i { width: 8px; height: 8px; border-radius: 50%; background: #e4e4ea; }
+#agentLoad .slots i.on { background: #7464e9; box-shadow: 0 0 6px #7464e9aa; animation: blink 1.2s ease-in-out infinite; }
+#agentLoad .ram { margin-left: auto; }
+@keyframes blink { 50% { opacity: .35; } }
 #pill:is([data-working="true"], [data-mood="thinking"]) { border-color: #7464e9; box-shadow: inset 0 0 12px #8173f445; }
 #pill:is([data-working="true"], [data-mood="thinking"]) #status { color: #4939b9; }
 </style>
@@ -86,7 +93,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <input id="message" aria-label="Message to Line" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
 </form>
 <section id="answer" aria-label="Answer" aria-live="polite" hidden></section>
-<section id="work" aria-label="Task progress" aria-live="polite" hidden><div id="stepRows"></div><div id="jobRows"></div></section>
+<section id="work" aria-label="Task progress" aria-live="polite" hidden><div id="agentLoad" hidden></div><div id="stepRows"></div><div id="jobRows"></div></section>
 <script>
 "use strict";
 const $ = (selector) => document.querySelector(selector);
@@ -263,8 +270,31 @@ function renderJobs() {
   $("#pill").dataset.working = String([...jobs.values()].some((job) => active.has(job.status)));
   refreshWork();
 }
+// ---- how many agents are working, out of the limit, and the PC's memory (GET /api/v1/agents/load) ----
+const load = { active: 0, max: 5, waiting: 0 };
+async function pollLoad() {
+  try {
+    const r = await fetch("/api/v1/agents/load" + (token ? "?token=" + encodeURIComponent(token) : ""));
+    if (r.ok) Object.assign(load, await r.json());
+  } catch { /* offline: keep the last numbers */ }
+  const el = $("#agentLoad");
+  const show = load.active > 0 || load.waiting > 0;
+  if (show) {
+    const slots = document.createElement("span");
+    slots.className = "slots";
+    for (let i = 0; i < load.max; i++) { const d = document.createElement("i"); if (i < load.active) d.className = "on"; slots.append(d); }
+    const text = document.createElement("span");
+    text.innerHTML = `<b>${load.active} of ${load.max}</b> agents working` + (load.waiting ? ` · ${load.waiting} waiting` : "");
+    const ram = document.createElement("span");
+    ram.className = "ram";
+    ram.textContent = load.ram_used_pct != null ? `RAM ${load.ram_used_pct}%` : "";
+    el.replaceChildren(slots, text, ram);
+  }
+  if (el.hidden === show) { el.hidden = !show; refreshWork(); }
+}
+setInterval(pollLoad, 1000);
 function refreshWork() {
-  $("#work").hidden = !(feed.rows.length || feed.handoffs.length || jobs.size);
+  $("#work").hidden = !(feed.rows.length || feed.handoffs.length || jobs.size || load.active || load.waiting);
   sizeBar();
 }
 
