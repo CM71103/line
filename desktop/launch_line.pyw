@@ -29,7 +29,7 @@ def healthy() -> bool:
 def start_backend() -> None:
     logs = BACKEND / "data"
     logs.mkdir(parents=True, exist_ok=True)
-    python = BACKEND / ".venv" / "Scripts" / "pythonw.exe"
+    python = BACKEND / ".venv" / "Scripts" / "python.exe"     # not pythonw: the firewall lets python.exe take the phone's connections
     subprocess.Popen([str(python), "-m", "app.main"], cwd=BACKEND, creationflags=HIDDEN,
                      stdin=subprocess.DEVNULL, stdout=open(logs / "line_app.out.log", "ab"),
                      stderr=open(logs / "line_app.err.log", "ab"))
