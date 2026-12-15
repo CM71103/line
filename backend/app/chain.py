@@ -238,7 +238,10 @@ async def try_handle(text: str, device: str) -> str | None:
             step(False)
     problems = [s for s in said if s and re.match(r"(?i)(couldn|i couldn|no |say )", s)]
     # the bar shows each step with its logo; the spoken answer stays short
-    reply = ("Done." if not problems else "; ".join(problems) + ".") if any(said) else "I couldn't do any of that."
+    opened = [p["label"] for p in parsed if p["kind"] in ("web", "app")]
+    moved = [s for s in said if s.startswith("moved ")]
+    done = ("Opened " + _join(opened) if opened else "") + ("; " if opened and moved else "") + "; ".join(moved)
+    reply = ((done or "Done") + "." if not problems else "; ".join(problems) + ".") if any(said) else "I couldn't do any of that."
     if skipped:
         reply += " I didn't understand: " + "; ".join(skipped) + "."
     return reply
