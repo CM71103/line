@@ -53,8 +53,44 @@ def strip_wake(text: str) -> str:
 _OPEN_AT = re.compile(r"^(open|launch|start)\s+(.+?)\s+(?:on|at|in|to)\s+(?:the\s+)?((?:top|bottom|upper|lower)[\s-]*(?:left|right)|(?:left|right)[\s-]*(?:top|bottom|upper|lower)|left|right)(?:\s+(?:corner|side|quarter|half))?$", re.I)
 
 
+_TAB = re.compile(r"\b(?:in|on|at)\s+(?:the\s+)?(?:first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|next|last|other)\s+(?:tab|window|corner|one)\b[\s,:]*", re.I)
+_SITE_WORDS = r"(?:google\s+maps|maps|youtube|google|amazon|flipkart|spotify|github)"
+
+
+def _tab_clause(seg: str) -> str:
+    """One 'In the second tab ...' part -> one clause classify() understands ('search X on youtube')."""
+    c = re.sub(r"^(?:you\s+|just\s+|please\s+|and\s+|then\s+)+", "", seg.strip(" .,;"), flags=re.I)
+    c = re.sub(r"\b(?:help me|can you|for me|please)\b\s*", "", c, flags=re.I).strip(" .,;")
+    m = re.match(rf"^(?:open|go to)\s+(?:the\s+)?{_SITE_WORDS}\s+(?:and\s+)?(?:search|look up|find|show me)\s+(?:for\s+)?(.+)$", c, re.I)
+    if m:
+        site = re.match(rf"^(?:open|go to)\s+(?:the\s+)?({_SITE_WORDS})", c, re.I).group(1).lower()
+        d = re.match(r"^(?:the\s+)?(?:distance|route|directions?|way)\s+(?:from|between)\s+(.+?)\s+(?:to|and)\s+(.+)$", m.group(1), re.I)
+        if d and "maps" in site:
+            return f"directions from {d.group(1)} to {d.group(2)}"
+        return f"search {m.group(1)} on {site}"
+    m = re.match(r"^(?:open|play|show me|find)\s+(?:a|an|any|some|the)?\s*(?:youtube\s+)?videos?\s+(?:of|from|by|about|on)\s+(.+?)(?:\s+on\s+youtube)?$", c, re.I)
+    if m:
+        return f"search {m.group(1)} on youtube"
+    m = re.match(r"^open\s+(?:the\s+|a\s+)?(.+)$", c, re.I)
+    if m and (len(m.group(1).split()) > 2 or classify(c)["kind"] == "unknown"):    # "open ChatGPT Skydive use cases" is a search
+        return f"search {m.group(1)}"
+    return c
+
+
+def _tabs(t: str) -> list[str] | None:
+    """'Open 4 tabs in 4 corners. In the first tab ..., in the second tab ...' -> one clause per tab, in order."""
+    if len(_TAB.findall(t)) < 2:
+        return None
+    parts = _TAB.split(t)[1:]                     # the part before the first tab ("open 4 tabs in 4 corners") only sets the layout
+    return [_tab_clause(p) for p in parts if p.strip(" .,;")]
+
+
+
 def split(text: str) -> list[str]:
     t = re.sub(r"[,\s]*\b(?:please|for me|right now)\b[.!]?", "", strip_wake(text), flags=re.I).strip(" .!?,;")
+    tabs = _tabs(t)
+    if tabs:
+        return tabs
     parts = [p.strip(" .!?,;") for p in _SPLIT.split(t) if p and p.strip(" .!?,;")]
     out: list[str] = []
     placed = []                                       # "open YouTube on the top left" -> "open YouTube", then "move YouTube to the top left"
@@ -84,6 +120,10 @@ def classify(clause: str) -> dict:
     phone = bool(_ON_PHONE.search(c))
     c = _ON_PHONE.sub(" ", c).strip(" ,.")
     c = re.sub(r"\s+(?:on|in)\s+(?:my\s+|the\s+)?(?:pc|laptop|computer|desktop)\b", "", c, flags=re.I)
+    d = re.match(r"^(?:directions|route)\s+from\s+(.+?)\s+to\s+(.+)$", c, re.I)
+    if d and not phone:
+        a, b = d.group(1).strip(), d.group(2).strip()
+        return {"kind": "web", "urls": [f"https://www.google.com/maps/dir/{quote_plus(a)}/{quote_plus(b)}"], "label": f"Maps: {a} to {b}"}
     mv = _MOVE.match(c)
     if mv:
         from . import windows_layout
