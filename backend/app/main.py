@@ -57,6 +57,14 @@ async def lifespan(app: FastAPI):
     from . import maintenance as db_maintenance
     from . import schedules
     schedules.init()
+    if not staging:
+        from . import mcp_hub
+        mcp_hub.start()          # PC control (Windows-MCP) and any MCP servers in mcp_servers.json, in the background
+        if not mcp_hub._under_tests() and line.available() and line.visible() and not line.running():
+            try:
+                line.set_visible(True)   # open Line bar in the top-right corner with the app (unless the user switched it off)
+            except OSError:
+                log.warning("Line bar could not start")
     maintenance = [] if staging else [asyncio.create_task(consolidate.scheduler()),   # consolidates quiet conversations
                    asyncio.create_task(db_maintenance.loop())]     # keeps the database tidy (retention rules)
     if not staging:

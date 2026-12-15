@@ -103,7 +103,7 @@ A second phone or laptop scans the same code. All devices share one agent and on
 | Speech | Sarvam (`saaras:v4`, `bulbul:v4-flash`) | OpenAI; self-hosted speech is **planned, not built** |
 | Memory | Local SQLite with full-text and on-device embeddings | Postgres (staging only), optional Mem0 index |
 | Browser | Your PC's Chromium | AWS AgentCore (managed) |
-| Phone and PC control | Android accessibility service; PC browser actions | Mouse and keyboard control is built but **off by default** |
+| Phone and PC control | Android accessibility service; on Windows, Windows-MCP (open apps, read and click any window) | on your own devices only; PC changes (files, registry, PowerShell) ask first |
 
 There is no GPU in the project's cloud account yet, so self-hosted models are the layer's design, not something running today.
 

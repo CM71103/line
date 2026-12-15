@@ -73,6 +73,14 @@ How to work:
 - "Near me / nearest <places>": you do NOT know where the user is and must never guess, so use nearby (it asks which area, and searches that area). Do not claim a location you were not told.
 - "Open <website>" -> open_site (about a second), also when they say "on my PC/laptop" (device="desktop") or "on my phone" (device="phone"); never do_on_device for that. Use the visible-browser agent (open_on_laptop) only when the user wants
   something DONE on a page (search, click, fill), never just to open one.
+- Anything on the PC that is not a website (an app such as Camera, Spotify, Excel, Settings, File Explorer; a folder; a
+  file; a setting) -> the pc_* tools when they are listed: pc_app to launch or switch to an app, pc_snapshot to read the
+  window's elements (each has a label), then pc_click / pc_type with that label, and pc_snapshot again to check it worked.
+  Prefer pc_app and pc_filesystem over clicking when they can do it directly. Heavy apps such as Premiere Pro: open them
+  with pc_app, then use their keyboard shortcuts (pc_shortcut) where you can, because their panels expose few labels.
+  "Search my PC / Windows search for X": pc_shortcut "win", then pc_type the words, then pc_snapshot to read the results.
+  Changes to files, the registry, processes
+  and any pc_powershell command ask the user first (the tool enforces it).
 - Several independent things at once -> call all their tools in the same step.
 - Anything long or multi-step (research + documents + messages) -> run_task, then tell the user it's running.
 - Work for a device that is offline gets queued by the tool; say so, don't pretend it ran.
@@ -102,7 +110,8 @@ async def tool_specs() -> dict[str, dict]:
             _specs[t.name] = {"description": (t.description or "")[:1000],
                               "schema": t.input_schema or {"type": "object", "properties": {}},
                               "readonly": bool(getattr(ann, "read_only_hint", False))}
-    return _specs
+    from . import mcp_hub                         # outside MCP servers (PC control) join as soon as they are ready
+    return {**_specs, **mcp_hub.specs()}
 
 
 def openai_tools(specs: dict[str, dict]) -> list[dict]:
@@ -122,6 +131,9 @@ def classify(exc: BaseException) -> str:
 
 
 async def _invoke(name: str, args: dict) -> str:
+    from . import mcp_hub
+    if mcp_hub.has(name):
+        return (await mcp_hub.call(name, args))[:RESULT_CHARS]
     from .mcp_tools import mcp
     r = await mcp.call_tool(name, args)
     text = "".join(c.text for c in r.content if getattr(c, "type", "") == "text")
@@ -264,7 +276,8 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
     if device == "desktop" and not allow_phone:
         specs = {name: spec for name, spec in specs.items() if name not in devices.PHONE_TOOLS}
     if chosen == "phone":                              # the user chose the phone: nothing may open on the PC
-        specs = {name: spec for name, spec in specs.items() if name not in devices.PC_TOOLS}
+        from . import mcp_hub
+        specs = {name: spec for name, spec in specs.items() if name not in devices.PC_TOOLS and not mcp_hub.is_pc_tool(name)}
     tools = openai_tools(specs)
     if spoken:
         from .persona import ASK_POLICY, ROUTING_RULES, SPOKEN_STYLE, TOOL_RULES

@@ -1,4 +1,5 @@
-"""Line bar: Line as a thin floating bar at the top of the screen, over every app and the desktop.
+"""Line bar: Line as a thin floating bar in the top-right corner of the screen, over every app and the desktop.
+It stays on top while you work, and keeps running in the background when you hide it from the app.
 
 Drag it to move, use the keyboard button to type, or press Ctrl+Space to mute and unmute.
 Uses Windows' built-in Edge WebView2 (via pywebview) —
@@ -25,6 +26,7 @@ HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
 W, PILL_H = 440, 46
 H_COLLAPSED, H_MAX = PILL_H, 470
 RADIUS = 12                      # corner radius in CSS px; overlay.html uses the same value
+RIGHT_GAP, TOP_GAP = 16, 12      # the bar opens in the top-right corner, clear of the screen edge
 
 
 def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
@@ -161,7 +163,7 @@ def main() -> None:
         pass
     url = f"{BACKEND}/overlay?v={int(time.time())}" + (f"&token={TOKEN}" if TOKEN else "")      # fresh each start: no stale bar
     win = webview.create_window("Line", url, width=W, height=H_COLLAPSED,
-                                x=(api.screen_w - W) // 2, y=4, frameless=True, on_top=True, transparent=False, background_color="#FFFFFF",   # shape = SetWindowRgn, never a black backdrop
+                                x=max(0, api.screen_w - W - RIGHT_GAP), y=TOP_GAP, frameless=True,   # top-right corner on_top=True, transparent=False, background_color="#FFFFFF",   # shape = SetWindowRgn, never a black backdrop
 
                                 easy_drag=False, resizable=False, shadow=False, focus=True, min_size=(W, H_COLLAPSED))
     api.win = win

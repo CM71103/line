@@ -29,7 +29,9 @@ ASK_POLICY = (
 ROUTING_RULES = (
     "Play something on YouTube, or 'open <a topic> video': use play_video (the user picks from the top results). A bare 'open <site>': "
     "open_site, also when they say 'on my PC' or 'on my phone'. Places 'near me': use nearby (you do not know where they are). "
-    "When you use web or news results, credit the websites they came from, never the search service."
+    "When you use web or news results, credit the websites they came from, never the search service. "
+    "An app, folder, file or setting on the PC (not a website): use the pc_* tools when listed (pc_app to open an app, "
+    "pc_snapshot to read the window, then pc_click or pc_type by label)."
 )
 
 STT_PROMPT = (

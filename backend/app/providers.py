@@ -67,8 +67,20 @@ def capabilities() -> list[dict]:
              _opt("hands", "Line Phone hands (Android accessibility service)", "self-hosted", hands,
                   "on and connected" if hands else "turn on in Settings > Accessibility > Line; offline now" if not phone.status().get("online") else "phone online, accessibility off", ""),
          ]},
-        {"id": "access_pc", "name": "PC control (accessibility)", "where": "pc", "current": "browser actions; mouse and keyboard off",
-         "options": [
-             _opt("browser", "Open and drive pages in your browser", "self-hosted", True, "in use and tested", ""),
-         ]},
+        _pc_control(),
     ]
+
+
+def _pc_control() -> dict:
+    from . import mcp_hub
+    pc = mcp_hub.status().get(mcp_hub.PC_SERVER, {"status": "off", "tools": 0})
+    ready = pc["status"] == "ready"
+    state = (f"connected: {pc['tools']} tools" if ready else "starting (the first start downloads it)" if pc["status"] == "starting"
+             else "off: Windows only, set PC_CONTROL=1" if pc["status"] == "off" else pc["status"])
+    return {"id": "access_pc", "name": "PC control (accessibility)", "where": "pc",
+            "current": "any app, file and setting (Windows-MCP)" if ready else "browser actions only",
+            "options": [
+                _opt("windows_mcp", "Windows-MCP: open apps, read each window's buttons, click and type (asks before changes)",
+                     "self-hosted", ready, state, "PC_CONTROL, PC_CONTROL_COMMAND"),
+                _opt("browser", "Open and drive pages in your browser", "self-hosted", True, "in use and tested", ""),
+            ]}
