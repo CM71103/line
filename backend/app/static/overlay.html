@@ -917,7 +917,7 @@ function connect() {
     else if (oldTasks.has(event.task_id)) return;                        // an earlier request finishing: not what you are looking at
     else if (busy || playback || micOn || asking) return;                // keep the main pill available for the mic
     else if (event.type === "plan.created") status(`${(event.data.steps || []).length} agents working…`, "thinking");
-    else if (event.type === "task.completed" && event.data.spoken) status(clip(event.data.spoken, 70), "idle");
+    else if (event.type === "task.completed" && event.data.spoken) { status(clip(event.data.spoken, 70), "idle"); showAnswer(event.data.spoken); }   // asked from the phone or the web app: the answer drops down here too
   };
   ws.onclose = () => setTimeout(connect, 2500);
 }

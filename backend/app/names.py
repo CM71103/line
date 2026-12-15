@@ -103,6 +103,10 @@ class NameIndex:
 COMMON = {"and", "the", "for", "to", "send", "call", "mail", "message", "pampu", "chey", "cheyi", "bhejo",
           "ki", "ko", "ke", "ku", "deck", "report", "status", "about", "with", "please", "tell", "ask", "remind", "me",
           "what", "is", "bill", "due", "today", "tomorrow", "email", "that", "this", "on", "in", "at", "my", "a"}
+# everyday English words the phonetic match must never turn into a contact ("I am" -> "I Amma")
+COMMON |= {"i", "am", "an", "are", "be", "do", "go", "so", "up", "us", "we", "he", "she", "it", "of", "or", "if", "no", "yes", "hi",
+           "hey", "can", "you", "your", "open", "all", "one", "on", "off", "out", "now", "then", "next", "new", "own", "our", "line",
+           "maps", "map", "move", "put", "top", "left", "right", "play", "show", "find", "make", "say", "has", "had", "was", "will", "any"}
 
 
 def find_names(transcript: str, idx: NameIndex | None = None) -> tuple[str, list[NameHit]]:
