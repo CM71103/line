@@ -77,12 +77,12 @@ def test_line_visibility_is_shared_and_only_local(monkeypatch):
         local.post("/api/v1/line/heartbeat", headers=headers)
         hidden = local.put("/api/v1/line", json={"visible": False}, headers={**headers, "Origin": local_url})
         assert hidden.json() == {"available": True, "visible": False, "style": "bar"}
-        assert local.post("/api/v1/line/heartbeat", headers=headers).json() == {"visible": False, "commands": []}
+        assert local.post("/api/v1/line/heartbeat", headers=headers).json() == {"visible": False, "style": "bar", "commands": []}
         cross_origin = local.put("/api/v1/line", json={"visible": True}, headers={**headers, "Origin": "http://other.test"})
         assert cross_origin.status_code == 403
         assert local.get("/api/v1/line", headers=headers).json()["visible"] is False
         assert local.put("/api/v1/line", json={"visible": True}, headers=headers).status_code == 200
-        assert local.post("/api/v1/line/heartbeat", headers=headers).json() == {"visible": True, "commands": []}
+        assert local.post("/api/v1/line/heartbeat", headers=headers).json() == {"visible": True, "style": "bar", "commands": []}
     with TestClient(app, base_url=local_url, client=("192.0.2.10", 50000)) as remote:
         assert remote.put("/api/v1/line", json={"visible": True}, headers=headers).status_code == 403
 
