@@ -14,7 +14,7 @@ import re
 import sys
 from urllib.parse import quote_plus
 
-WAKE = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hai|hay)[\s,.!]+(?:line|lion|lyne|lines|lain|friday)\b|line\s*,)[,.!:\s]*", re.I)
+WAKE = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hai|hay)[\s,.!]*(?:line|lion|lyne|lines|lain|friday)\b|line\s*,)[,.!:\s]*", re.I)
 _VERB = r"(?:open|launch|start|play|search|look up|look for|go to|take me to|show me|bring up|find|google)"
 _PHONE_LEAD = r"(?:(?:on|in)\s+(?:my\s+|the\s+)?(?:phone|mobile)[,\s]+)?"
 _SPLIT = re.compile(r"\s*(?:[,;]\s*(?:and\s+then\s+|and\s+|then\s+|next\s+)?|\b(?:and then|and also|and next|and after that|after that|"
@@ -50,11 +50,20 @@ def strip_wake(text: str) -> str:
     return WAKE.sub("", text or "", count=1).strip()
 
 
+_OPEN_AT = re.compile(r"^(open|launch|start)\s+(.+?)\s+(?:on|at|in|to)\s+(?:the\s+)?((?:top|bottom|upper|lower)[\s-]*(?:left|right)|(?:left|right)[\s-]*(?:top|bottom|upper|lower)|left|right)(?:\s+(?:corner|side|quarter|half))?$", re.I)
+
+
 def split(text: str) -> list[str]:
     t = re.sub(r"[,\s]*\b(?:please|for me|right now)\b[.!]?", "", strip_wake(text), flags=re.I).strip(" .!?,;")
     parts = [p.strip(" .!?,;") for p in _SPLIT.split(t) if p and p.strip(" .!?,;")]
     out: list[str] = []
-    for p in parts:                                   # "open A, B and the calculator" -> "open A", "open B", "open the calculator"
+    placed = []                                       # "open YouTube on the top left" -> "open YouTube", then "move YouTube to the top left"
+    for p in parts:
+        m = _OPEN_AT.match(p)
+        if m:
+            out.append(f"{m.group(1)} {m.group(2)}")
+            placed.append(f"move {m.group(2)} to the {m.group(3)}")
+            continue                                   # "open A, B and the calculator" -> "open A", "open B", "open the calculator"
         m = _OPEN.match(p)
         items = [i.strip() for i in re.split(r",|\band\b|&", m.group(1)) if i.strip()] if m else []
         if (m and len(items) > 1 and not _ON_PHONE.search(p)
@@ -65,7 +74,7 @@ def split(text: str) -> list[str]:
                 out += sub
                 continue
         out.append(p)
-    return out
+    return out + placed
 
 
 def classify(clause: str) -> dict:

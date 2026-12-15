@@ -191,8 +191,8 @@ function status(text, mood) {
   clearTimeout(settleTimer);
   $("#status").textContent = text;
   if (mood === "thinking" || mood === "listening") showUsed([]);
-  if (mood === "idle" && text.length > 24) {            // an answer stays a few seconds, then the pill is ready again
-    settleTimer = setTimeout(() => { if (!busy && !playback && !asking) { showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle"); } }, 9000);
+  if (mood === "idle" && text.length > 12) {            // an answer stays about 12 s, then the pill is ready again
+    settleTimer = setTimeout(() => { if (!busy && !playback && !asking) { showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle"); } }, 12000);
   }
   if (mood) {
     th.mood = mood;
@@ -496,7 +496,7 @@ function micButton() {
 }
 function muteLine() {
   tr("mic.off", { was_on: micOn, capturing: !!capture });
-  micOn = false;
+  micOn = false; inFlow = false;
   micEpoch++;
   const unsent = capture;                                // you spoke and muted before the pause was detected: still send it
   capture = null;
@@ -693,7 +693,7 @@ $("#keyboardForm").onsubmit = (event) => {
 
 // Only act on speech meant for Line ("Hey Friday, ..."), or a follow-up shortly after it answered. A script you are
 // recording or a conversation in the room is ignored and never saved.
-let lastExchange = 0;
+let lastExchange = 0, inFlow = false;          // after the first "Hey Line" the conversation flows: no wake word until you mute
 // ---- wake phrase (same logic as web/src/wake.js; the speech recognizer spells the name many ways, so near-misses count) ----
 const WAKE_GREET = new Set(["hey", "hi", "hello", "ok", "okay", "yo", "hai", "hay", "హే", "హేయ్", "హాయ్", "ఓకే", "హలో", "हे", "हाय", "ओके"]);
 const WAKE_FRIDAY = ["friday", "ఫ్రైడే", "ఫ్రైడె", "ఫ్రైడా", "फ्राइडे", "फ्राईडे", "फ्रायडे"];
@@ -727,11 +727,12 @@ function wakeReason(text) {
 
 // "Hey Line" / "Hi Line" / "OK Line" (or Friday) anywhere in the sentence: returns the words from the wake phrase on, else ""
 function wakeTail(text) {
-  const m = /(?:^|[\s,.!?])((?:hey|hi|hai|hay|hello|ok|okay|yo)[\s,]+(?:line|lyne|lain|lion|fine|friday)\b)/iu.exec(text || "");
+  const m = /(?:^|[\s,.!?])((?:hey|hi|hai|hay|hello|ok|okay|yo)[\s,.!]*(?:line|lyne|lain|lion|fine|friday)\b)/iu.exec(text || "");
   return m ? text.slice(m.index + m[0].indexOf(m[1])) : "";
 }
 function addressed(text) {
   if (HEAD) return true;                                         // the user held the head to talk: everything is meant for Line
+  if (inFlow) return true;
   if (wakeReason(text) || wakeTail(text)) return true;           // "Hey Line" at the start or in the middle of what you said
   return Date.now() - lastExchange < 25000;
 }
@@ -766,6 +767,13 @@ async function runTurn(input, spoken) {
         settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Line”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
         return;
       }
+      if (!text.replace(/^[\s,.!?]*(?:hey|hi|hai|hay|hello|ok|okay|yo)?[\s,.!]*(?:line|lyne|lain|lion|friday)?[\s,.!?]*$/iu, "")) {
+        lastExchange = Date.now(); inFlow = true;        // just "Hey Line": listen for the next sentence, no request sent
+        tr("wake.only", {});
+        status("Listening…", "listening");
+        return;
+      }
+      inFlow = true;
       tr("wake.accepted", { text: text.slice(0, 40), followup: !wakeReason(text) });
     } else {
       await audio().resume().catch(() => {});
@@ -820,11 +828,7 @@ function showAnswer(text) {                              // the full answer, in 
 async function showResult(result) {
   lastExchange = Date.now();
   const reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
-  status(clip(reply || result.status, 70), "idle");
-  requestAnimationFrame(() => {                          // open the answer panel whenever the pill cannot show it all (long OR cut off by width)
-    const pill = $("#status");
-    if (reply && (reply.length > 70 || pill.scrollWidth > pill.clientWidth + 1)) showAnswer(reply);
-  });
+  status(clip(reply || result.status, 34), "idle");     // a short line only: the steps with logos show what happened
   void usedNow();
   if (reply && !paused) await speakReply(reply, result.language);
 }
@@ -944,7 +948,7 @@ function connect() {
     else if (oldTasks.has(event.task_id)) return;                        // an earlier request finishing: not what you are looking at
     else if (busy || playback || micOn || asking) return;                // keep the main pill available for the mic
     else if (event.type === "plan.created") status(`${(event.data.steps || []).length} agents working…`, "thinking");
-    else if (event.type === "task.completed" && event.data.spoken) { status(clip(event.data.spoken, 70), "idle"); if (event.data.spoken.length > 60) showAnswer(event.data.spoken); }   // asked from the phone or the web app: the answer drops down here too
+    else if (event.type === "task.completed" && event.data.spoken) status(clip(event.data.spoken, 34), "idle");   // asked from the phone or the web app: the answer drops down here too
   };
   ws.onclose = () => setTimeout(connect, 2500);
 }
