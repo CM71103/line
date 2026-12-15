@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections import defaultdict
 from threading import Lock
@@ -66,7 +67,14 @@ class EventBus:
                     self.unsubscribe(queue)
                     if task_id:
                         self.unsubscribe(queue, task_id)
-        log.info("[%s] %s %s", task_id or "-", type, agent_id or "")
+        d = data or {}
+        if type == "mcp.call":
+            log.info("  TOOL  -> %s %s", d.get("tool"), json.dumps(d.get("args") or {}, ensure_ascii=False)[:240])
+        elif type == "mcp.result":
+            (log.info if d.get("ok") else log.warning)("  TOOL  <- %s %s in %s ms: %s", d.get("tool"), "ok" if d.get("ok") else "FAILED",
+                                                       d.get("ms"), str(d.get("result") or "")[:240].replace("\n", " "))
+        else:
+            log.info("[%s] %s %s", task_id or "-", type, agent_id or "")
         if type in ("task.completed", "task.failed", "task.cancelled") or (type == "task.status" and str((data or {}).get("status", "")).upper() in ("FAILED", "CANCELLED")):
             from . import turnlog                        # one line per finished request: data/turns.jsonl
             turnlog.write(task_id, type, data)

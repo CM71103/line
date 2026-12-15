@@ -56,7 +56,7 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
     text = strip_address(text)                    # "Hey Friday, ..." -> the request itself
     device = device or "desktop"
     _t0 = __import__("time").perf_counter()
-    log.info("request in : surface=%s source=%s device=%s lang=%s | %r", "", source, device, language, text[:40])
+    log.info("REQUEST IN  source=%s device=%s act_on=%s lang=%s | %r", source, device, devices.target() or "-", language, text[:300])
     chosen = devices.target()                      # the "act on PC | Phone | Both" toggle: actions go there, wherever you asked from
     if chosen and chosen != "hybrid":
         device = chosen
@@ -69,9 +69,9 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
         log.exception("request FAILED after %.1f s: %s", __import__("time").perf_counter() - _t0, type(e).__name__)
         raise
     agent_out = out.get("agent") if isinstance(out, dict) else None
-    log.info("request out: %.1f s | path=%s | tools=%s | reply %d chars", __import__("time").perf_counter() - _t0,
-             "agent" if agent_out else ("plan" if out.get("plan_task") else "fast"),
-             [t["name"] for t in (agent_out or {}).get("tools", [])] if isinstance(agent_out, dict) else [], len(out.get("reply") or ""))
+    log.info("REQUEST OUT %.2f s | path=%s | tools=%s | reply=%r", __import__("time").perf_counter() - _t0,
+             "agent" if agent_out else ("plan" if out.get("plan_task") else "fast:" + str((out.get("understood") or {}).get("tier", "?"))),
+             [t["name"] for t in (agent_out or {}).get("tools", [])] if isinstance(agent_out, dict) else [], (out.get("reply") or "")[:200])
     return out
 
 

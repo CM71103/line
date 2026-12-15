@@ -247,6 +247,25 @@ def available() -> bool:
 
 
 async def _chat(p, messages: list[dict], tools: list[dict] | None, *, spoken: bool = False):
+    """One model call, logged: which model, how long, and which tools it asked for (or the start of its answer)."""
+    import time
+    t0 = time.perf_counter()
+    try:
+        r = await _chat_raw(p, messages, tools, spoken=spoken)
+    except Exception as e:
+        log.warning("  MODEL %s FAILED after %.2f s: %s: %s", p._fast if spoken else p._smart, time.perf_counter() - t0, type(e).__name__, str(e)[:200])
+        raise
+    try:
+        msg = r.choices[0].message
+        calls = [c.function.name for c in (msg.tool_calls or [])]
+        log.info("  MODEL %s %.2f s -> %s", p._fast if spoken else p._smart, time.perf_counter() - t0,
+                 ("tools " + ",".join(calls)) if calls else repr((msg.content or "")[:160]))
+    except Exception:
+        pass
+    return r
+
+
+async def _chat_raw(p, messages: list[dict], tools: list[dict] | None, *, spoken: bool = False):
     kwargs: dict = {"model": p._fast if spoken else p._smart, "messages": messages,
                     "max_completion_tokens": 450 if spoken else 1500}
     if tools:

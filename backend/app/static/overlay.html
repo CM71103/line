@@ -405,7 +405,11 @@ async function pollFeed() {
   let stillRunning = false;
   try {
     const d = await (await api(`/api/v1/session/activity?after=${feed.since ?? 1e12}`)).json();
-    if (feed.since != null) { feed.rows = feedRows(d); feed.handoffs = d.handoffs || []; }
+    if (feed.since != null) {
+      const rows = feedRows(d);
+      feed.rows = rows.length || !feed.on ? rows : feed.rows;   // keep "Understanding…" until the first real step arrives
+      feed.handoffs = d.handoffs || [];
+    }
     stillRunning = d.active;
     renderSteps();
   } catch { /* try again */ }
@@ -416,8 +420,10 @@ async function pollFeed() {
   }
   feed.timer = setTimeout(pollFeed, 600);
 }
+const PLACEHOLDER = { key: "work", label: "Understanding…", state: "running", color: "#7464e9", logo: null, sources: [], detail: "" };
 async function feedBegin() {
-  feed.on = true; feed.tail = false; feed.rows = []; feed.seen = new Set();
+  feed.on = true; feed.tail = false; feed.rows = [{ ...PLACEHOLDER }]; feed.seen = new Set();
+  renderSteps();                                          // a row appears at once, before the server has anything to show
   try { feed.since = (await (await api("/api/v1/session/activity?after=1e12")).json()).now - 0.5; } catch { feed.since = null; }
   pollFeed();
 }
@@ -791,7 +797,7 @@ async function runTurn(input, spoken) {
     let text = input, language;
     if (spoken) {
       if (!input.size) return;
-      status("Transcribing…", "thinking");
+      status("Got it…", "thinking");                     // you stopped talking: say so at once, then transcribe
       tr("stt.request", { bytes: input.size });
       const t0 = performance.now();
       const form = new FormData();
@@ -821,7 +827,8 @@ async function runTurn(input, spoken) {
     } else {
       await audio().resume().catch(() => {});
     }
-    status((spoken ? "Heard: " : "Working: ") + text, "thinking");
+    lastText = text;
+    status("“" + clip(text, 30) + "”", "thinking");
     if (paused) return;
     void feedBegin();                                    // live steps for this request, polled while it runs
     tr("task.post", { chars: text.length, source: spoken ? "voice" : "text" });
@@ -851,7 +858,7 @@ async function runTurn(input, spoken) {
         const mine = recent.find((t) => active.has(t.status)) || recent[0];
         if (mine?.id) { tr("turn.follow", { task: mine.id }); void finishTask(mine.id, turn); }
       } catch { /* the steps panel still shows progress */ }
-    } else if (turn === turnNumber) status(clip(error.message, 34), "idle");
+    } else if (turn === turnNumber) showError(error.message);
   } finally {
     tr("turn.end", { turn, latest: turn === turnNumber });
     if (turn === turnNumber) {
@@ -875,12 +882,54 @@ function showAnswer(text) {                              // the full answer, in 
   box.hidden = !text;
   sizeBar();
 }
+let lastText = "", finishTimer = null;
+function settleSoon(ms) {                                 // back to "Listening" once the answer has been shown and spoken
+  clearTimeout(finishTimer);
+  const end = Date.now() + 20000;
+  const tick = () => {
+    if (busy || asking) return;
+    if (playback && Date.now() < end) { finishTimer = setTimeout(tick, 500); return; }
+    showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle");
+  };
+  finishTimer = setTimeout(tick, ms);
+}
+function shortLine(reply) {                               // the pill never holds a paragraph: a number or a few words, else "Done"
+  const r = (reply || "").replace(/\s+/g, " ").trim();
+  if (r.length <= 28) return r.replace(/[.!]$/, "");
+  const first = r.split(/(?<=[.!?])\s/)[0];
+  return first.length <= 28 ? first.replace(/[.!]$/, "") : "Done";
+}
+function spokenShort(reply) {                             // speak one or two short sentences, never a paragraph
+  const r = (reply || "").replace(/\s+/g, " ").trim();
+  if (r.length <= 170) return r;
+  const m = r.match(/^[\s\S]{20,170}?[.!?।](?=\s|$)/);
+  return m ? m[0] : r.slice(0, 160).replace(/\s+\S*$/, "") + ".";
+}
+function showError(message) {                             // one short line and a Retry button, never paragraphs
+  tr("ui.error", { message: (message || "").slice(0, 160), retry: !!lastText });
+  status("⚠ " + clip(message || "Something went wrong", 26), "idle");
+  if (asking || !lastText) return;
+  const box = $("#ask");
+  box.replaceChildren();
+  const label = document.createElement("span"); label.id = "askText"; label.textContent = "Didn't work"; box.append(label);
+  const again = document.createElement("button"); again.type = "button"; again.className = "yes"; again.textContent = "Retry";
+  again.onclick = () => { tr("ui.retry", { text: lastText.slice(0, 80) }); box.hidden = true; sizeBar(); void runTurn(lastText, false); };
+  const close = document.createElement("button"); close.type = "button"; close.textContent = "×";
+  close.onclick = () => { box.hidden = true; sizeBar(); };
+  box.append(again, close);
+  box.hidden = false; sizeBar();
+  setTimeout(() => { if (!asking && !box.hidden && box.contains(again)) { box.hidden = true; sizeBar(); } }, 9000);
+}
 async function showResult(result) {
   lastExchange = Date.now();
+  const failed = result.status === "FAILED" || (!!result.error && !result.result?.spoken);
   const reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
-  status(clip(reply || result.status, 34), "idle");     // a short line only: the steps with logos show what happened
+  tr("ui.finish", { status: result.status, failed, reply: (reply || "").slice(0, 120) });
+  if (failed) showError(result.error || "Couldn't finish");
+  else status("✓ " + (shortLine(reply) || "Done"), "idle");   // a tick and a few words; the steps showed what happened
   void usedNow();
-  if (reply && !paused) await speakReply(reply, result.language);
+  settleSoon(4000);
+  if (reply && !paused) await speakReply(spokenShort(reply), result.language);
 }
 async function finishTask(id, turn) {
   try {
@@ -928,16 +977,16 @@ async function speakReply(text, language) {
       clip.buffer = buffer;
       clip.connect(ctx.destination);
       pending.stop = () => { pending.cancelled = true; try { clip.stop(); } catch { /* not started */ } };
-      if (first) { echo = 0; playStart = performance.now(); status(text, "speaking"); tr("tts.play", { chars: text.length, seconds: +buffer.duration.toFixed(1) }); first = false; }
+      if (first) { echo = 0; playStart = performance.now(); status($("#status").textContent, "speaking"); /* the pill keeps its short line */ tr("tts.play", { chars: text.length, seconds: +buffer.duration.toFixed(1) }); first = false; }
       await new Promise((resolve) => { clip.onended = resolve; clip.start(); });
     }
   } catch (error) {
     tr("tts.error", { name: error.name, message: error.message });
-    if (!paused) status(text + " · Audio unavailable", "idle");
+    if (!paused) status($("#status").textContent || "Done", "idle");     // the answer is still on screen; only the voice failed
   } finally {
     if (playback === pending) playback = null;
     if (th.mood === "speaking") th.mood = "idle";
-    if (!paused) { clearTimeout(settleTimer); settleTimer = setTimeout(() => { if (!busy && !playback && !asking) { showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle"); } }, 9000); }
+    if (!paused) { clearTimeout(settleTimer); settleTimer = setTimeout(() => { if (!busy && !playback && !asking) { showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle"); } }, 3000); }
   }
 }
 window.pauseLine = () => {

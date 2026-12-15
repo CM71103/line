@@ -268,6 +268,8 @@ async def try_handle(text: str, device: str) -> str | None:
         done = _step("open_app", {"app": "Calculator"})       # a "Calculator" row in the bar's steps
         ok = await asyncio.to_thread(calculator_type, expr)
         done(ok)
+        import logging
+        logging.getLogger("line.calc").info("  CALC  %r -> typed %s into Calculator: %s", text[:120], expr, "ok" if ok else "FAILED (window not found or focus refused)")
         _last_opened.update(name="Calculator", at=time.time())
         value = _value(expr)
         return (f"{value}. It's on the calculator." if value else "Typed it into the calculator.") if ok else None
