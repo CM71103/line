@@ -39,7 +39,10 @@ def _under_tests() -> bool:
 def servers() -> dict[str, dict]:
     out: dict[str, dict] = {}
     if os.name == "nt" and os.getenv("PC_CONTROL", "1") != "0":
-        cmd = os.getenv("PC_CONTROL_COMMAND", "uvx windows-mcp@0.9.1 serve").split()
+        launch = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pc_control", "launch.py")
+        # default: Windows-MCP through Line's launcher (no text panel over the screen, the pointer glides to each click)
+        cmd = (os.getenv("PC_CONTROL_COMMAND", "").split()
+               or ["uvx", "--from", "windows-mcp@0.9.1", "python", launch, "serve"])
         out[PC_SERVER] = {"command": cmd[0], "args": cmd[1:], "prefix": "pc_",
                           "where": "On the user's Windows PC (Windows-MCP)"}
     path = os.getenv("MCP_SERVERS_FILE") or str(settings.data_dir / "mcp_servers.json")
