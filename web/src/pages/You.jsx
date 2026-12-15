@@ -1,3 +1,4 @@
+import ApiKeys from "../ApiKeys.jsx";
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { Card, Empty, Page, ago, useApi } from "../ui.jsx";
@@ -106,6 +107,7 @@ export default function You() {
   return (
     <Page title="You" sub="What Line knows, where it came from, and how to change it. Old versions are kept, never overwritten.">
       <Ask />
+      <ApiKeys />
       <MemoryUpdates onDone={() => mem.reload()} />
       {native && (
         <Card title="This phone">

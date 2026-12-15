@@ -41,6 +41,19 @@ BY_NAME = {f["name"]: f for f in FIELDS}
 ENV0 = {f["name"]: getattr(settings, f["attr"], "") or "" for f in FIELDS}     # what .env gave, to fall back to when an app key is removed
 
 
+PROVIDERS = [   # what the Keys card offers in its dropdown, besides "Add your own type"
+    {"id": "openai", "label": "OpenAI (language model)", "fields": ["OPENAI_API_KEY", "OPENAI_SMART_MODEL", "OPENAI_FAST_MODEL"]},
+    {"id": "sarvam", "label": "Sarvam (speech: Telugu, Hindi, English)", "fields": ["SARVAM_API_KEY"]},
+    {"id": "tavily", "label": "Tavily (web and news search)", "fields": ["TAVILY_API_KEY"]},
+    {"id": "gmail", "label": "Gmail (read mail)", "fields": ["EMAIL_ADDRESS", "EMAIL_APP_PASSWORD"]},
+    {"id": "calendar", "label": "Google Calendar (read only)", "fields": ["CALENDAR_ICS_URL"]},
+]
+COMPAT0 = {"base_url": settings.compat_base_url, "api_key": settings.compat_api_key,
+           "smart": settings.compat_smart_model, "fast": settings.compat_fast_model}
+if not hasattr(settings, "custom_keys"):
+    settings.custom_keys = {}
+
+
 def _file():
     return settings.data_dir / "keys.json"
 
@@ -85,11 +98,89 @@ def _apply(name: str, value: str) -> None:
 
 
 def load() -> None:
-    """At startup: keys saved from the Setup page win over .env."""
+    """At startup: keys saved in the app win over .env."""
     for name, value in _load_file().items():
         if name in BY_NAME and isinstance(value, str) and value:
             _apply(name, value)
+    _apply_customs()
     _rebuild()
+
+
+# ---- the user's own types: any OpenAI-compatible model server, or any other named secret --------------------------
+def customs() -> list[dict]:
+    return list(_load_file().get("_custom", []))
+
+
+def _slug(label: str) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:24] or "custom"
+
+
+def _apply_customs() -> None:
+    active = None
+    settings.custom_keys = {}
+    for c in customs():
+        if c["kind"] == "llm":
+            active = c                                   # the one saved last is the one in use
+        else:
+            settings.custom_keys[c["id"]] = c["key"]
+            os.environ[f"CUSTOM_{c['id'].upper()}_KEY"] = c["key"]
+    if active:
+        settings.compat_base_url, settings.compat_api_key = active["base_url"], active["key"]
+        settings.compat_smart_model, settings.compat_fast_model = active["smart_model"], active.get("fast_model") or active["smart_model"]
+        if "compat" not in settings.llm_providers:
+            settings.llm_providers = [*settings.llm_providers, "compat"]
+    else:
+        settings.compat_base_url, settings.compat_api_key = COMPAT0["base_url"], COMPAT0["api_key"]
+        settings.compat_smart_model, settings.compat_fast_model = COMPAT0["smart"], COMPAT0["fast"]
+
+
+def custom_listing() -> list[dict]:
+    return [{"id": c["id"], "label": c["label"], "kind": c["kind"], "base_url": c.get("base_url", ""), "shown": mask(c["key"]),
+             "smart_model": c.get("smart_model", ""), "fast_model": c.get("fast_model", "")} for c in customs()]
+
+
+async def check_custom(c: dict) -> dict:
+    if c["kind"] != "llm":
+        return {"ok": True, "tested": False, "message": "Saved. It is used when a tool asks for it by name."}
+    url = c["base_url"].rstrip("/") + "/models"
+    try:
+        r = await _get(url, headers={"Authorization": f"Bearer {c['key']}"})
+    except httpx.RequestError:
+        return {"ok": False, "tested": True, "message": "Could not reach that address. Check the base URL (it usually ends in /v1)."}
+    if r.status_code == 200:
+        return {"ok": True, "tested": True, "message": "The server accepted the key."}
+    if r.status_code in (401, 403):
+        return {"ok": False, "tested": True, "message": "The server refused this key."}
+    return {"ok": False, "tested": True, "message": f"The server answered HTTP {r.status_code} at {url}. Check the base URL."}
+
+
+async def set_custom(label: str, kind: str, key: str, base_url: str = "", smart_model: str = "", fast_model: str = "") -> dict:
+    label, key, base_url = (label or "").strip(), (key or "").strip(), (base_url or "").strip()
+    if not label or not key:
+        return {"ok": False, "tested": False, "message": "Give it a name and paste the key."}
+    if kind == "llm" and not (base_url.startswith("http") and smart_model.strip()):
+        return {"ok": False, "tested": False, "message": "A model server needs its base URL (https://…/v1) and a model name."}
+    c = {"id": _slug(label), "label": label, "kind": "llm" if kind == "llm" else "other", "key": key, "base_url": base_url,
+         "smart_model": smart_model.strip(), "fast_model": fast_model.strip()}
+    result = await check_custom(c)
+    if not result["ok"]:
+        return result
+    saved = _load_file()
+    saved["_custom"] = [x for x in saved.get("_custom", []) if x["id"] != c["id"]] + [c]
+    _save_file(saved)
+    _apply_customs()
+    _rebuild()
+    return result
+
+
+def clear_custom(cid: str) -> dict:
+    saved = _load_file()
+    saved["_custom"] = [x for x in saved.get("_custom", []) if x["id"] != cid]
+    _save_file(saved)
+    _apply_customs()
+    _rebuild()
+    return {"ok": True, "tested": False, "message": "Removed."}
 
 
 def mask(value: str) -> str:

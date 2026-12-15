@@ -1151,20 +1151,25 @@ class KeyBody(BaseModel):
 @app.get(f"{API}/keys", dependencies=[Depends(auth)])
 async def keys_list(request: Request):
     keys_guard(request)
-    return {"keys": keystore.listing(), "llm": llm.active(), "voice": voice.enabled() if hasattr(voice, "enabled") else None}
+    return {"keys": keystore.listing(), "providers": keystore.PROVIDERS, "custom": keystore.custom_listing(), "llm": llm.active()}
 
 
 @app.put(f"{API}/keys", dependencies=[Depends(auth)])
 async def keys_set(request: Request, body: KeyBody):
     keys_guard(request)
     out = await keystore.set_key(body.name, body.value, test=body.test)
-    return {**out, "keys": keystore.listing(), "llm": llm.active()}
+    return {**out, "keys": keystore.listing(), "custom": keystore.custom_listing(), "llm": llm.active()}
 
 
 @app.post(API + "/keys/test", dependencies=[Depends(auth)])
 async def keys_test(request: Request, body: KeyBody):
     """Re-check a key that is already set (from .env or the Setup page) without changing it."""
     keys_guard(request)
+    if body.name.startswith("custom:"):
+        c = next((x for x in keystore.customs() if x["id"] == body.name[7:]), None)
+        if not c:
+            raise HTTPException(404, "Unknown custom type.")
+        return await keystore.check_custom(c)
     f = keystore.BY_NAME.get(body.name)
     if not f:
         raise HTTPException(404, "Unknown setting.")
@@ -1174,18 +1179,41 @@ async def keys_test(request: Request, body: KeyBody):
     return await keystore.check(body.name, value)
 
 
+class CustomBody(BaseModel):
+    label: str
+    kind: str = "llm"            # llm = an OpenAI-compatible model server; other = any named secret
+    key: str
+    base_url: str = ""
+    smart_model: str = ""
+    fast_model: str = ""
+
+
+@app.put(API + "/keys/custom", dependencies=[Depends(auth)])
+async def keys_custom_set(request: Request, body: CustomBody):
+    keys_guard(request)
+    out = await keystore.set_custom(body.label, body.kind, body.key, body.base_url, body.smart_model, body.fast_model)
+    return {**out, "keys": keystore.listing(), "custom": keystore.custom_listing(), "llm": llm.active()}
+
+
+@app.delete(API + "/keys/custom/{cid}", dependencies=[Depends(auth)])
+async def keys_custom_clear(request: Request, cid: str):
+    keys_guard(request)
+    return {**keystore.clear_custom(cid), "keys": keystore.listing(), "custom": keystore.custom_listing(), "llm": llm.active()}
+
+
 @app.delete(API + "/keys/{name}", dependencies=[Depends(auth)])
 async def keys_clear(request: Request, name: str):
     keys_guard(request)
     if name not in keystore.BY_NAME:
         raise HTTPException(404, "Unknown setting.")
-    return {**keystore.clear_key(name), "keys": keystore.listing(), "llm": llm.active()}
+    return {**keystore.clear_key(name), "keys": keystore.listing(), "custom": keystore.custom_listing(), "llm": llm.active()}
 
 
-@app.get("/setup", response_class=HTMLResponse)
-def setup_page():
-    """Paste your API keys here; each is tested and applied without a restart."""
-    return FileResponse(STATIC / "setup.html", headers={"Cache-Control": "no-store, max-age=0"})
+@app.get("/setup", include_in_schema=False)
+def setup_redirect():
+    """Old address: the keys live in the app (You > API keys)."""
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse("/app2/#you")
 
 
 @app.get("/overlay", response_class=HTMLResponse)

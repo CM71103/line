@@ -37,3 +37,28 @@ def test_a_refused_key_is_not_stored(tmp_path, monkeypatch):
     monkeypatch.setattr(keystore, "check", refuse)
     out = asyncio.run(keystore.set_key("TAVILY_API_KEY", "bad"))
     assert not out["ok"] and settings.tavily_api_key == "" and not (tmp_path / "keys.json").exists()
+
+
+def test_custom_model_server_becomes_the_compat_provider(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "compat_base_url", "")
+    monkeypatch.setattr(settings, "compat_api_key", "")
+    monkeypatch.setattr(settings, "llm_providers", ["openai"])
+
+    async def accept(c):
+        return {"ok": True, "tested": True, "message": "accepted"}
+    monkeypatch.setattr(keystore, "check_custom", accept)
+    out = asyncio.run(keystore.set_custom("My Qwen", "llm", "sekret-key-9999", "http://localhost:8000/v1", "Qwen/Qwen2.5-7B-Instruct"))
+    assert out["ok"] and settings.compat_base_url == "http://localhost:8000/v1" and "compat" in settings.llm_providers
+    assert "compat" in llm.active()
+    assert keystore.custom_listing()[0]["id"] == "my_qwen" and "sekret" not in str(keystore.custom_listing())
+    keystore.clear_custom("my_qwen")
+    assert settings.compat_base_url == ""
+
+
+def test_other_custom_type_is_stored_by_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    out = asyncio.run(keystore.set_custom("Weather Co", "other", "abc123"))
+    assert out["ok"] and settings.custom_keys["weather_co"] == "abc123"
+    keystore.clear_custom("weather_co")
+    assert "weather_co" not in settings.custom_keys

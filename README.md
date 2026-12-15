@@ -41,20 +41,22 @@ It builds the environments, creates your settings file, puts a **Line** icon on 
 
 Chain as many as you like in one breath: *"open YouTube, GitHub and Maps, open the calculator and search 30 plus 44, and open Zomato on my phone."* These commands are handled by plain rules, with no model call, so they take 2 to 4 seconds in total. Anything more open-ended ("summarise my mail", "remind me at 6") goes to the language model.
 
-## Add your keys (the Setup page)
+## Add your keys (inside the app)
 
-Line works the moment it starts, but it needs your own API keys for the parts that think and talk. **You paste them into the app; there is no file to edit.** The installer opens the page for you; any time later, open **http://localhost:8080/setup**.
+Line works the moment it starts, but it needs your own API keys for the parts that think and talk. **You paste them in the app, not in a file:** open Line, go to **You → API keys** (the installer opens it for you; direct link `http://localhost:8080/app2/#you`).
 
-| Key | Gives you | Get it |
+1. Pick the **type** from the drop-down: OpenAI, Sarvam, Tavily, Gmail or Google Calendar. Or choose **＋ Add your own type** to connect any OpenAI-compatible model server (OpenRouter, Groq, vLLM, LM Studio) by name, base URL, model and key, or to save any other API key under a name.
+2. Paste the key and press **Save & test**. Line checks it with the provider, tells you if it is wrong or expired, saves it on this computer only (`backend/data/keys.json`, never committed) and starts using it at once, with no restart.
+
+| Type | Gives you | Get it |
 |---|---|---|
 | OpenAI | open-ended requests, the agent team, memory, research, the browser agent | platform.openai.com/api-keys |
 | Sarvam | talking to Line: speech to text and text to speech in Telugu, Hindi and English ("Hey Line") | dashboard.sarvam.ai |
 | Tavily | web and news search with sources | app.tavily.com |
-| Gmail app password, Calendar address | mail and calendar (optional) | shown on the page |
+| Gmail app password, Calendar address | mail and calendar (optional) | shown in the app |
+| Your own type | any OpenAI-compatible model server, or any named key | your provider |
 
-Paste a key and press **Save & test**: Line checks it with the provider, tells you if it is wrong or expired, saves it on this computer only (`backend/data/keys.json`, never committed) and starts using it at once, with no restart. The page also re-checks the keys you already have, so an expired one shows up in red. With no keys Line still opens, tiles and moves your apps, because those commands are plain rules.
-
-Advanced: any OpenAI-compatible server (vLLM, LM Studio) works through `COMPAT_BASE_URL` in `.env`; the phone connects by scanning the QR on `http://localhost:8080/` and installing the app from `/download/line.apk`.
+The list under the form re-checks the keys you already have, so an expired one shows in red. With no keys Line still opens, tiles and moves your apps, because those commands are plain rules.
 
 ## Privacy and safety
 
