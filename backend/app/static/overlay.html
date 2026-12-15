@@ -730,9 +730,23 @@ function wakeTail(text) {
   const m = /(?:^|[\s,.!?])((?:hey|hi|hai|hay|hello|ok|okay|yo)[\s,.!]*(?:line|lyne|lain|lion|fine|friday)\b)/iu.exec(text || "");
   return m ? text.slice(m.index + m[0].indexOf(m[1])) : "";
 }
+// In listening mode only commands and questions go to Line; talking (a script, a chat in the room) is ignored.
+const CMD_WORDS = new Set(("open close play pause resume stop search find look move put place snap show go take scroll click tap type send write email mail " +
+  "message call remind set add schedule cancel delete remove read tell what what's whats who why how when where which is are can could would will " +
+  "do does maximize maximise minimize minimise make start launch bring switch turn summarize summarise translate calculate check give get create " +
+  "draft reply answer yes no yeah yep nope mute unmute skip back select choose pick first second third fourth last zoom full fullscreen " +
+  "remember note save copy paste refresh reload sort list buy order book compare explain").split(" "));
+const FILLER = /^(?:(?:ok|okay|so|now|and|then|please|um|uh|hmm|yeah|alright|all right|right|next|also|just|line|hey line|hi line)[\s,.!]+)+/iu;
+function looksLikeCommand(text) {
+  const t = (text || "").trim().toLowerCase();
+  if (!t) return false;
+  if (t.endsWith("?")) return true;
+  const first = t.replace(FILLER, "").split(/[\s,.!]+/)[0] || "";
+  return CMD_WORDS.has(first);
+}
 function addressed(text) {
   if (HEAD) return true;                                         // the user held the head to talk: everything is meant for Line
-  if (inFlow) return true;
+  if (inFlow && looksLikeCommand(text)) return true;
   if (wakeReason(text) || wakeTail(text)) return true;           // "Hey Line" at the start or in the middle of what you said
   return Date.now() - lastExchange < 25000;
 }

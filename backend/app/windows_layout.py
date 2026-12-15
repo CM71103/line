@@ -194,7 +194,15 @@ def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", tim
     profile = last_profile(exe)
     t0 = time.monotonic()
     order: list[int] = []                        # windows in the order they appeared
+    reused: dict[int, int] = {}
+    for i, u in enumerate(urls):
+        h = existing_window(u, exclude=tuple(reused.values())) if u else 0
+        if h:
+            reused[i] = h
     for i in range(count):
+        if i in reused:
+            order.append(reused[i])
+            continue
         args = [exe_path, "--new-window"] + ([f"--profile-directory={profile}"] if profile else []) \
             + ([urls[i]] if i < len(urls) and urls[i] else [])        # no URL: the browser's new-tab page
         subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -332,3 +340,59 @@ def move_to(hwnd: int, region: str) -> bool:
             if other != hwnd and _user32.IsWindow(other) and _region_at(*_centre(other)) == region and old != region:
                 place(other, old)
     return place(hwnd, region)
+
+
+# ---- reuse: a site that is already open is brought to the front, never opened a second time ----
+_BROWSER_TITLES = (" - brave", " - google chrome", " - microsoft edge", " - mozilla firefox", " - opera", " - vivaldi", " - arc")
+_SITE_NAME = {"youtube.com": "youtube", "youtu.be": "youtube", "github.com": "github", "maps.google.com": "google maps",
+              "mail.google.com": "gmail", "web.whatsapp.com": "whatsapp", "chatgpt.com": "chatgpt", "x.com": " / x",
+              "linkedin.com": "linkedin", "instagram.com": "instagram", "amazon.in": "amazon", "flipkart.com": "flipkart",
+              "open.spotify.com": "spotify", "calendar.google.com": "google calendar"}
+
+
+def _title_hints(url: str) -> list[str]:
+    """Words the browser tab title will contain for this URL, e.g. ['varun mayya', 'youtube']."""
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    u = urlsplit(url if "://" in url else "https://" + url)
+    host = (u.hostname or "").removeprefix("www.")
+    path = u.path or "/"
+    q = parse_qs(u.query)
+    query = (q.get("search_query") or q.get("q") or q.get("k") or [""])[0]
+    if host == "google.com" and path.startswith("/maps"):
+        host = "maps.google.com"
+        parts = [unquote_plus(p) for p in path.split("/")[2:] if p]
+        if parts and parts[0] == "dir" and len(parts) >= 3:
+            query = parts[1]                                  # "Bangalore to Faridkot - Google Maps"
+        elif parts and parts[0] == "search" and len(parts) >= 2:
+            query = parts[1]
+    if host == "google.com" and path.startswith("/search"):
+        name = "google search"
+    else:
+        name = _SITE_NAME.get(host, host.split(".")[0] if host else "")
+    if host == "github.com" and path.strip("/") and not query:
+        return [path.strip("/").lower(), "github"]            # "GitHub - PHANTOMTONYT/line: ..."
+    if host == "open.spotify.com" and "/search/" in path:
+        query = unquote_plus(path.split("/search/", 1)[1])
+    return [h for h in (query.strip().lower(), name) if h]
+
+
+def existing_window(url: str, exclude: tuple = ()) -> int:
+    """A browser window already showing this page (or this search), else 0."""
+    hints = _title_hints(url)
+    if not hints:
+        return 0
+    for hwnd, title in visible_windows():
+        t = title.lower()
+        if hwnd in exclude or not t.endswith(_BROWSER_TITLES) and " - brave" not in t:
+            continue
+        if all(h in t for h in hints):
+            return hwnd
+    return 0
+
+
+def bring_front(hwnd: int) -> None:
+    if not _user32 or not hwnd:
+        return
+    if _user32.IsIconic(hwnd):
+        _user32.ShowWindow(hwnd, 9)                               # SW_RESTORE
+    _user32.SetForegroundWindow(hwnd)

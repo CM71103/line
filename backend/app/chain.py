@@ -77,17 +77,45 @@ def _tab_clause(seg: str) -> str:
     return c
 
 
+_CORNER_END = re.compile(r"[\s,]+(?:on|at|in|to)\s+(?:the\s+)?((?:top|bottom|upper|lower)[\s-]*(?:left|right)|(?:left|right)[\s-]*(?:top|bottom|upper|lower)|left|right)"
+                         r"(?:\s+(?:corner|side|quarter|half))?[\s.,;]*$", re.I)
+
+
+def _window_name(clause: str) -> str:
+    """What the window title will contain for a tab clause, to move it afterwards."""
+    for pat in (r"^search\s+(.+?)\s+on\s+\S.*$", r"^search\s+(.+)$", r"^directions\s+from\s+(.+?)\s+to\s+", r"^open\s+(?:the\s+)?(.+)$"):
+        m = re.match(pat, clause, re.I)
+        if m:
+            return m.group(1).strip()
+    return clause
+
+
 def _tabs(t: str) -> list[str] | None:
-    """'Open 4 tabs in 4 corners. In the first tab ..., in the second tab ...' -> one clause per tab, in order."""
+    """'Open 4 tabs in 4 corners. In the first tab ..., in the second tab ...' -> one clause per tab, in order.
+    A corner named inside a tab ('... Google Maps on the top right') moves that tab there afterwards."""
     if len(_TAB.findall(t)) < 2:
         return None
     parts = _TAB.split(t)[1:]                     # the part before the first tab ("open 4 tabs in 4 corners") only sets the layout
-    return [_tab_clause(p) for p in parts if p.strip(" .,;")]
+    out, moves = [], []
+    for p in parts:
+        if not p.strip(" .,;"):
+            continue
+        corner = _CORNER_END.search(p)
+        if corner:
+            p = p[:corner.start()]
+        clause = _tab_clause(p)
+        out.append(clause)
+        if corner:
+            moves.append(f"move {_window_name(clause)} to the {corner.group(1)}")
+    return out + moves
 
 
 
 def split(text: str) -> list[str]:
     t = re.sub(r"[,\s]*\b(?:please|for me|right now)\b[.!]?", "", strip_wake(text), flags=re.I).strip(" .!?,;")
+    t = re.sub(r"\band\s+(?!(?:open|launch|start|play|search|move|put|then|also)\b)((?:[\w'.-]+\s+){0,3}?[\w'.-]+)\s+(?:on|at|in)\s+(?:the\s+)?"
+               r"((?:top|bottom|upper|lower)[\s-]*(?:left|right)|(?:left|right)[\s-]*(?:top|bottom|upper|lower))\b",
+               r"and open \1 on the \2", t, flags=re.I)          # "open YouTube on the top left and Maps on the top right"
     tabs = _tabs(t)
     if tabs:
         return tabs
@@ -212,7 +240,8 @@ async def try_handle(text: str, device: str) -> str | None:
     clauses = split(text)
     if not clauses:
         return None
-    if re.search(r"\b(?:summar\w*|mails?|emails?|remind\w*|schedule\w*|news|weather|explain|tell me|what|why|how|who)\b", text, re.I):
+    if (re.search(r"\b(?:summar\w*|mails?|emails?|remind\w*|schedule\w*|news|weather|explain|tell me)\b", text, re.I)
+            or re.match(r"^\s*(?:what|why|how|who|when|where|which|can|could|should|is|are|do|does)\b", strip_wake(text), re.I)):
         return None                                                              # open-ended: the agent takes it
     parsed = [classify(c) for c in clauses]
     if any(p["kind"] == "unknown" for p in parsed):

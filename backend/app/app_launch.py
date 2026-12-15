@@ -112,6 +112,15 @@ def open_app(name: str) -> dict:
     app = find(name)
     if not app:
         return {"status": "not_found", "error": f"I couldn't find an app called {name} on this PC."}
+    if os.name == "nt":                              # already open: bring it up instead of starting a second copy
+        try:
+            from . import windows_layout
+            h = windows_layout.find_by_title(app["name"])
+            if h:
+                windows_layout.bring_front(h)
+                return {"status": "opened", "app": app["name"], "reused": True}
+        except Exception:
+            pass
     subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app['id']}"], creationflags=subprocess.CREATE_NO_WINDOW)
     return {"status": "opened", "app": app["name"]}
 

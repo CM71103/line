@@ -260,6 +260,12 @@ async def _chat(p, messages: list[dict], tools: list[dict] | None, *, spoken: bo
     return await p._get().chat.completions.create(**kwargs)
 
 
+NEWEST_ONLY = ("\nACT ONLY ON THE NEWEST MESSAGE. Earlier messages are context, only to understand words like 'it', 'that video' or "
+               "'the first one'. Never repeat an action from an earlier turn (opening a site or app, playing a video, sending, typing) "
+               "unless the newest message asks for it again. Something already open stays open: do not open it again. If the newest "
+               "message is not a request (a fragment, a name, someone talking), answer in one short line and call no tools.")
+
+
 def _history(session_id: str | None, limit: int = 8) -> list[dict]:
     out = []
     for t in sessions.transcript(session_id, limit + 1)[:-1]:       # the newest user turn is added separately
@@ -295,6 +301,7 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
     messages: list[dict] = [{"role": "system", "content": system},
                             *_history(session_id, limit=6 if spoken else 8), {"role": "user", "content": numbers.normalize(text)}]
     messages[0]["content"] += "\n" + lang.prompt(text)      # language lock: the current message's language, named outright
+    messages[0]["content"] += NEWEST_ONLY
     if chosen == "hybrid":
         messages[0]["content"] += ("\nHYBRID MODE: the user uses the PC and the phone together. Do each part of their request on the device THEY NAME in that "
                                    "part, in any language (PC, laptop, computer, 'PC lo', 'PC par' mean the PC: device=\"desktop\"; phone, mobile, 'phone lo', "

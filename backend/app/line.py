@@ -58,6 +58,16 @@ def relay_ready() -> bool:
 def open_url(url: str) -> bool:
     """Open a link on the user's PC. On this PC's own backend that is the local browser; on a hosted server the link goes to
     Line bar, which picks it up on its next heartbeat (within a second) and opens it on the PC."""
+    import sys
+    if sys.platform == "win32":                   # already open on this PC: bring that window up instead of opening it again
+        try:
+            from . import windows_layout
+            h = windows_layout.existing_window(url)
+            if h:
+                windows_layout.bring_front(h)
+                return True
+        except Exception:
+            pass
     if relay_ready():
         _commands.append({"cmd": "open_url", "url": url})
         del _commands[:-20]                       # never let a disconnected bar build up a pile of old links

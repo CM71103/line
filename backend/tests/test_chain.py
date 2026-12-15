@@ -32,3 +32,20 @@ def test_move_and_regions():
 
 def test_open_list_splits_into_sites_and_apps():
     assert chain.split("open YouTube, GitHub, Maps and the calculator") == ["open YouTube", "open GitHub", "open Maps", "open the calculator"]
+
+
+def test_tabs_any_names_any_count_and_corners():
+    from app import chain
+    two = chain.split("Hey Line, open 2 tabs. In the first tab open Google Maps and search the distance from Hyderabad to Chennai. "
+                      "In the second tab open a YouTube video of MrBeast on the top right.")
+    assert two[:2] == ["directions from Hyderabad to Chennai", "search MrBeast on youtube"]
+    assert two[2] == "move MrBeast to the top right"
+    assert chain.split("hey line, open YouTube on the top left and Google Maps on the top right") == [
+        "open YouTube", "open Google Maps", "move YouTube to the top left", "move Google Maps to the top right"]
+
+
+def test_reuse_title_hints():
+    from app import windows_layout as w
+    assert w._title_hints("https://www.youtube.com/results?search_query=Varun+Mayya") == ["varun mayya", "youtube"]
+    assert w._title_hints("https://github.com/PHANTOMTONYT/line") == ["phantomtonyt/line", "github"]
+    assert w._title_hints("https://www.google.com/maps/dir/Bangalore/Faridkot") == ["bangalore", "google maps"]
