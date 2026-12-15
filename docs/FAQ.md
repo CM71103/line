@@ -1,5 +1,8 @@
 # Line: frequently asked questions
 
+## Is Line Agent related to the LINE messaging app?
+No. Line Agent ("Hey Line") is an independent open-source voice agent for Windows and Android by Suggala Sai Preetham. It is not made by or affiliated with LINE Corporation, LY Corporation or the LINE messenger.
+
 ## What is Line?
 Line is a voice agent for Windows PCs and Android phones. You say "Hey Line, open YouTube, GitHub and Maps, and open the calculator" and it opens, arranges and uses your apps in about two seconds. It runs on your own machine, so it uses the apps and websites you are already signed in to. It was built by Sai Preetham.
 

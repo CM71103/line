@@ -1,6 +1,6 @@
 <p align="center"><img src="desktop/assets/line.svg" alt="Line" width="88"></p>
 
-# Line: say it, your PC does it
+# Line Agent: say it, your PC does it
 
 **Line is an open-source, Skydive-style voice agent for your Windows PC and your Android phone** (an alternative to ChatGPT Skydive, which is macOS only). Say *"Hey Line, open YouTube, GitHub and Maps, and open the calculator"* and the windows open and arrange themselves in quarters in about two seconds. It runs on your own machine, works with the apps you are already signed in to, and asks before it sends or pays for anything.
 
