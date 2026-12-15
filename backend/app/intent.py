@@ -172,7 +172,9 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
                       {"task": re.sub(BACKGROUND, "", text, flags=re.I).strip(" ,.")})
     if len(set(re.findall(ACTION_VERBS, t))) >= 2 and not device:   # several actions -> multi-agent plan
         return Clause(text, "task", 0.85, "plan", device, {})
-    if device == "desktop" and not app and len(t.split()) > 3:
+    on_screen = re.search(r"\b(?:app|application|window|screen|calculator|notepad|premiere|capcut|this|that|opened|already open|which is open|"
+                          r"scroll|click|type|maximi[sz]e|minimi[sz]e)\b", t)
+    if device == "desktop" and not app and len(t.split()) > 3 and not on_screen:      # a web job; things on the screen go to PC control
         return Clause(text, "device_task", 0.88, "tool:do_on_device", "desktop", {"instruction": text})
     if app and (re.search(PLAY, t) or query or len(t.split()) <= 3):
         dev = device or ("phone" if active_device == "phone" else "desktop")

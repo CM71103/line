@@ -126,6 +126,7 @@ def open_app(name: str) -> dict:
 
 
 _last_opened = {"name": "", "at": 0.0}
+_last_sum = {"expr": "", "at": 0.0}
 _CALC_OPEN = re.compile(r"^\s*(?:please\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?calculator(?:\s+app)?\s*(?:,|and|then)\s*(.+)$", re.I)
 _MATH_VERB = re.compile(r"^\s*(?:and\s+|then\s+)?(?:please\s+)?(?:search|calculate|compute|type|do|work out|enter|put|find|"
                         r"what(?:'s| is)|how much is)\s+(?:for\s+|in\s+)?(.+?)\s*(?:(?:in|on|using)\s+(?:the\s+)?calculator)?[?.!]*\s*$", re.I)
@@ -247,11 +248,21 @@ async def try_handle(text: str, device: str) -> str | None:
         return None
     import asyncio
     m = _CALC_OPEN.match(text)
+    said_sum = calc_expr(text)
+    if said_sum:
+        _last_sum.update(expr=said_sum, at=time.time())        # "do it on the calculator" later means this sum
     calc_recent = _last_opened["name"] == "Calculator" and time.time() - _last_opened["at"] < 900
+    if not calc_recent and said_sum:                              # a Calculator window open on screen counts too
+        from . import win_input
+        calc_recent = bool(await asyncio.to_thread(win_input.find, "Calculator"))
     math_m = _MATH_VERB.match(m.group(1)) if m else (_MATH_VERB.match(text) if calc_recent or "calculator" in text.lower() else None)
     expr = math_expr(math_m.group(1)) if math_m else (math_expr(m.group(1)) if m else None)
-    if not expr and (calc_recent or "calculator" in text.lower() or re.search(r"\bcalc\b", text, re.I)):
-        expr = calc_expr(text)                          # the sum anywhere in a sentence about the calculator
+    names_calc = "calculator" in text.lower() or bool(re.search(r"\bcalc\b", text, re.I))
+    if not expr and (calc_recent or names_calc):
+        expr = said_sum                                 # the sum anywhere in a sentence about the calculator
+    if not expr and names_calc and _last_sum["expr"] and time.time() - _last_sum["at"] < 600 \
+            and not _CALC_OPEN.match(text) and not re.match(r"^\s*(?:open|launch|start)\s+(?:the\s+|my\s+)?calc", text, re.I):
+        expr = _last_sum["expr"]                        # "do it on my calculator" right after saying the sum
     if expr:
         from .chain import _step
         done = _step("open_app", {"app": "Calculator"})       # a "Calculator" row in the bar's steps
