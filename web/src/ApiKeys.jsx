@@ -35,7 +35,8 @@ export default function ApiKeys() {
   if (!data) return <Card title="API keys">{msg ? <p className={msg.bad ? "keymsg bad" : "keymsg"}>{msg.text}</p> : <p className="muted">Loading…</p>}</Card>;
   const byName = Object.fromEntries(data.keys.map((k) => [k.name, k]));
   const provider = data.providers.find((p) => p.id === pick);
-  const customPick = data.custom.find((c) => "custom:" + c.id === pick);
+  const preset = provider && provider.preset;
+  const customPick = data.custom.find((c) => "custom:" + c.id === pick) || (preset && data.custom.find((c) => c.base_url === preset.base_url));
   const status = (k) => {
     const h = health[k.name];
     if (!k.set) return <span className="keypill">not set</span>;
@@ -60,11 +61,12 @@ export default function ApiKeys() {
     setVals({}); setMsg({ text: "✓ " + (last?.message || "Saved") + " It is in use now." }); setBusy(false);
     verify({ keys: last.keys, custom: last.custom });
   }
-  async function saveCustom() {
+  async function saveCustom(body = custom) {
     setBusy(true); setMsg({ text: "Checking…" });
     try {
-      const r = await post("/api/v1/keys/custom", custom);
-      if (r.ok) { apply(r); setPick("custom:" + custom.label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 24)); setCustom({ label: "", kind: "llm", key: "", base_url: "", smart_model: "", fast_model: "" }); setMsg({ text: "✓ " + r.message + " Added to your list." }); }
+      const r = await post("/api/v1/keys/custom", body);
+      if (r.ok && preset) { apply(r); setVals({}); setMsg({ text: "✓ " + r.message + " Line now uses " + body.smart_model + " (quick: " + body.fast_model + ")." }); }
+      else if (r.ok) { apply(r); setPick("custom:" + custom.label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 24)); setCustom({ label: "", kind: "llm", key: "", base_url: "", smart_model: "", fast_model: "" }); setMsg({ text: "✓ " + r.message + " Added to your list." }); }
       else setMsg({ bad: true, text: r.message });
     } catch (e) { setMsg({ bad: true, text: String(e.message || e) }); }
     setBusy(false);
@@ -81,7 +83,7 @@ export default function ApiKeys() {
         <label className="keylabel">Type
           <select value={pick} onChange={(e) => { setPick(e.target.value); setMsg(null); setVals({}); }}>
             {data.providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-            {data.custom.map((c) => <option key={c.id} value={"custom:" + c.id}>{c.label} (yours)</option>)}
+            {data.custom.filter((c) => !data.providers.some((p) => p.preset && p.preset.base_url === c.base_url)).map((c) => <option key={c.id} value={"custom:" + c.id}>{c.label} (yours)</option>)}
             <option value={NEW}>＋ Add your own type…</option>
           </select>
         </label>
@@ -94,9 +96,33 @@ export default function ApiKeys() {
               onChange={(e) => setVals({ ...vals, [n]: e.target.value })} />
             <small className="muted">{k.enables} {k.get && <a href={k.get} target="_blank" rel="noreferrer">Get one</a>}</small>
           </label>); })}
-        {provider && <div className="actions"><button className="chip primary" disabled={busy} onClick={saveBuiltin}>Save &amp; test</button></div>}
+        {provider && !preset && <div className="actions"><button className="chip primary" disabled={busy} onClick={saveBuiltin}>Save &amp; test</button></div>}
 
-        {customPick && (
+        {preset && (() => {
+          const smart = vals.smart || customPick?.smart_model || preset.smart[0], fast = vals.fast || customPick?.fast_model || preset.fast[0];
+          const opts = (list, cur) => [...new Set([cur, ...list])].map((m) => <option key={m} value={m}>{m}</option>);
+          return <>
+            <label className="keylabel"><span>{preset.label} key {customPick && <span className={"keypill" + ((health["custom:" + customPick.id] || "").startsWith("bad") ? " bad" : " on")}>
+              {health["custom:" + customPick.id] === "ok" ? "✓ works" : (health["custom:" + customPick.id] || "").startsWith("bad") ? "✗ rejected" : "● set"} {customPick.shown}</span>}</span>
+              <input type="password" autoComplete="off" spellCheck="false" value={vals.key ?? ""} placeholder={customPick ? "Paste a new one to replace it" : "sk-or-…  paste here"}
+                onChange={(e) => setVals({ ...vals, key: e.target.value })} />
+              <small className="muted">One key, every model. <a href={preset.get} target="_blank" rel="noreferrer">Get one</a></small>
+            </label>
+            <label className="keylabel">Main model (thinking, tools)<select value={smart} onChange={(e) => setVals({ ...vals, smart: e.target.value })}>{opts(preset.smart, smart)}</select></label>
+            <label className="keylabel">Quick model (voice replies)<select value={fast} onChange={(e) => setVals({ ...vals, fast: e.target.value })}>{opts(preset.fast, fast)}</select></label>
+            <div className="actions">
+              <button className="chip primary" disabled={busy} onClick={() => {
+                const key = (vals.key || "").trim();
+                if (!key && !customPick) { setMsg({ bad: true, text: "Paste your key first." }); return; }
+                if (!key) { setMsg({ bad: true, text: "Paste the key again to change the models." }); return; }
+                saveCustom({ label: preset.label, kind: "llm", key, base_url: preset.base_url, smart_model: smart, fast_model: fast });
+              }}>Save &amp; test</button>
+              {customPick && <button className="chip" onClick={() => remove("/api/v1/keys/custom/" + customPick.id)}>Remove</button>}
+            </div>
+          </>;
+        })()}
+
+        {customPick && !preset && (
           <div className="keycustom">
             <div><strong>{customPick.label}</strong> <span className={"keypill" + ((health["custom:" + customPick.id] || "").startsWith("bad") ? " bad" : health["custom:" + customPick.id] === "ok" ? " on" : "")}>
               {customPick.kind === "llm" ? (health["custom:" + customPick.id] === "ok" ? "✓ works" : (health["custom:" + customPick.id] || "").startsWith("bad") ? "✗ rejected" : "● set") : "● saved"} {customPick.shown}</span></div>

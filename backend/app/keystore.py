@@ -42,12 +42,17 @@ ENV0 = {f["name"]: getattr(settings, f["attr"], "") or "" for f in FIELDS}     #
 
 
 PROVIDERS = [   # what the Keys card offers in its dropdown, besides "Add your own type"
+    {"id": "openrouter", "label": "OpenRouter (any model: Claude, GPT, Gemini…)", "fields": [], "preset": {
+        "label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "get": "https://openrouter.ai/settings/keys",
+        "smart": ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-5.6-luna-pro", "google/gemini-4-hydrogen", "x-ai/grok-4.7"],
+        "fast": ["anthropic/claude-haiku-5.5", "google/gemini-3.8-flash", "deepseek/deepseek-v4.1-flash", "qwen/qwen3.8-flash"]}},
     {"id": "openai", "label": "OpenAI (language model)", "fields": ["OPENAI_API_KEY", "OPENAI_SMART_MODEL", "OPENAI_FAST_MODEL"]},
     {"id": "sarvam", "label": "Sarvam (speech: Telugu, Hindi, English)", "fields": ["SARVAM_API_KEY"]},
     {"id": "tavily", "label": "Tavily (web and news search)", "fields": ["TAVILY_API_KEY"]},
     {"id": "gmail", "label": "Gmail (read mail)", "fields": ["EMAIL_ADDRESS", "EMAIL_APP_PASSWORD"]},
     {"id": "calendar", "label": "Google Calendar (read only)", "fields": ["CALENDAR_ICS_URL"]},
 ]
+LLM0 = list(settings.llm_providers)
 COMPAT0 = {"base_url": settings.compat_base_url, "api_key": settings.compat_api_key,
            "smart": settings.compat_smart_model, "fast": settings.compat_fast_model}
 if not hasattr(settings, "custom_keys"):
@@ -128,9 +133,9 @@ def _apply_customs() -> None:
     if active:
         settings.compat_base_url, settings.compat_api_key = active["base_url"], active["key"]
         settings.compat_smart_model, settings.compat_fast_model = active["smart_model"], active.get("fast_model") or active["smart_model"]
-        if "compat" not in settings.llm_providers:
-            settings.llm_providers = [*settings.llm_providers, "compat"]
+        settings.llm_providers = ["compat", *[n for n in settings.llm_providers if n != "compat"]]   # the model you pasted goes first
     else:
+        settings.llm_providers = list(LLM0)
         settings.compat_base_url, settings.compat_api_key = COMPAT0["base_url"], COMPAT0["api_key"]
         settings.compat_smart_model, settings.compat_fast_model = COMPAT0["smart"], COMPAT0["fast"]
 
@@ -143,7 +148,7 @@ def custom_listing() -> list[dict]:
 async def check_custom(c: dict) -> dict:
     if c["kind"] != "llm":
         return {"ok": True, "tested": False, "message": "Saved. It is used when a tool asks for it by name."}
-    url = c["base_url"].rstrip("/") + "/models"
+    url = c["base_url"].rstrip("/") + ("/key" if "openrouter.ai" in c["base_url"] else "/models")   # OpenRouter's model list is public
     try:
         r = await _get(url, headers={"Authorization": f"Bearer {c['key']}"})
     except httpx.RequestError:
