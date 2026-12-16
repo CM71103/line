@@ -90,16 +90,29 @@ def ingest_calendar(items: list[dict]) -> int:
 
 
 def ingest_contacts(items: list[dict]) -> int:
+    # One pass: look people up by phone in a map built once (it rescanned every
+    # person per contact before, which froze the server for 10 s+ on a full sync),
+    # and skip contacts that have not changed since the last sync.
+    by_phone = {memory.normalize_phone((e["identifiers"] or {}).get("phone", "")): e
+                for e in memory.list_entities("person")}
     n = 0
     for c in items:
         name = (c.get("name") or "").strip()
         phone = (c.get("phone") or "").strip()
         if not name or not phone:
             continue
-        memory.upsert_entity(type="person", canonical_name=name, aliases=c.get("aliases") or [],
-                             identifiers={"phone": phone, **({"email": c["email"]} if c.get("email") else {})},
-                             relationship=c.get("relationship", ""), source="contacts")
         n += 1
+        ids = {"phone": phone, **({"email": c["email"]} if c.get("email") else {})}
+        aliases = c.get("aliases") or []
+        key = memory.normalize_phone(phone)
+        e = by_phone.get(key)
+        if (e and e["canonical_name"] == name and set(aliases) <= set(e["aliases"] or [])
+                and all((e["identifiers"] or {}).get(k) == v for k, v in ids.items())
+                and not (c.get("relationship") and c.get("relationship") != e.get("relationship"))):
+            continue
+        by_phone[key] = memory.upsert_entity(
+            type="person", canonical_name=name, aliases=aliases, identifiers=ids,
+            relationship=c.get("relationship", ""), source="contacts", entity_id=e["id"] if e else None)
     return n
 
 
