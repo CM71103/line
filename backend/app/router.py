@@ -90,7 +90,12 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
         bus.publish("intent.understood", {"text": text, "tier": "demo", "shortcut": shortcut["shortcut"]}, actor="router", session_id=session_id)
         return {"understood": {"tier": "demo", "clauses": []}, "reply": shortcut["reply"], "task_ids": [], "plan_task": None,
                 "desktop_urls": [], "agent": None}
-    from . import app_launch, chain, tile_intent
+    from . import app_launch, chain, instant, tile_intent
+    quick = await instant.try_handle(text)                  # "scroll down", "a little more", "next tab": no model, ~50 ms
+    if quick:
+        bus.publish("intent.understood", {"text": text, "tier": "instant", "tools": ["instant_command"]}, actor="router", session_id=session_id)
+        return {"understood": {"tier": "instant", "clauses": []}, "reply": quick, "task_ids": [], "plan_task": None,
+                "desktop_urls": [], "agent": None}
     moved = chain.is_move(text) and await chain.try_handle(text, device or devices.active())     # "move YouTube to the top right"
     if moved:
         return {"understood": {"tier": "rule", "clauses": []}, "reply": moved, "task_ids": [], "plan_task": None,

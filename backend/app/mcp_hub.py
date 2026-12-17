@@ -93,7 +93,8 @@ async def _serve(name: str, cfg: dict) -> None:
                 _sessions[name] = session
                 _status[name] = "ready"
                 log.info("MCP server %s ready with %d tools", name, len(listed.tools))
-                await asyncio.Event().wait()                      # keep the connection open for the app's lifetime
+                _stops[name] = asyncio.Event()
+                await _stops[name].wait()                         # open for the app's lifetime, or until restart()
     except Exception as e:                                        # a missing uv, a crash: Line keeps working without it
         _status[name] = f"error: {type(e).__name__}: {e}"[:300]
         log.warning("MCP server %s stopped: %s", name, e)
@@ -101,6 +102,35 @@ async def _serve(name: str, cfg: dict) -> None:
         _sessions.pop(name, None)
         for k in [k for k, v in _tools.items() if v[0] == name]:
             _tools.pop(k, None)
+
+
+_stops: dict[str, asyncio.Event] = {}
+_BROKEN = ("AI control indicator failed", "CONTROL_UNAVAILABLE", "AI control indicator stopped")
+
+
+async def restart(name: str, wait: float = 40) -> bool:
+    """Stop one server and start it again (Windows-MCP stays broken after its on-screen indicator fails once)."""
+    cfg = servers().get(name)
+    if not cfg or _loop is None:
+        return False
+    log.warning("MCP server %s: restarting", name)
+    ev = _stops.pop(name, None)
+    if ev is not None:
+        _loop.call_soon_threadsafe(ev.set)
+    for _ in range(50):
+        if name not in _sessions:
+            break
+        await asyncio.sleep(0.1)
+    _status[name] = "starting"
+    asyncio.run_coroutine_threadsafe(_serve(name, cfg), _loop)
+    end = asyncio.get_running_loop().time() + wait
+    while asyncio.get_running_loop().time() < end:
+        if _status.get(name) == "ready" and name in _sessions:
+            log.info("MCP server %s: back after restart", name)
+            return True
+        await asyncio.sleep(0.25)
+    log.warning("MCP server %s: not back after %d s", name, wait)
+    return False
 
 
 def specs() -> dict[str, dict]:
@@ -144,7 +174,18 @@ async def _approved(server: str, real: str, args: dict) -> bool:
 
 
 async def call(name: str, args: dict, timeout: float = 120) -> str:
-    """Run a hub tool from any event loop. Returns the text the server sent back."""
+    """Run a hub tool from any event loop. Returns the text the server sent back. If PC control reports that its
+    on-screen indicator broke (it then refuses every later call), restart it and try the call once more."""
+    server = _tools[name][0]
+    text = await _call_once(name, args, timeout)
+    if any(b in text for b in _BROKEN) and await restart(server):
+        text = await _call_once(name, args, timeout)
+    return text
+
+
+async def _call_once(name: str, args: dict, timeout: float) -> str:
+    if name not in _tools:
+        return json.dumps({"status": "unavailable", "message": "PC control is restarting; try again in a moment."})
     server, real, _ = _tools[name]
     if needs_approval(real, args) and not await _approved(server, real, args):
         return json.dumps({"status": "cancelled", "message": "The user did not approve this on their PC, so nothing was done."})

@@ -770,7 +770,8 @@ const CMD_WORDS = new Set(("open close play pause resume stop search find look m
   "message call remind set add schedule cancel delete remove read tell what what's whats who why how when where which is are can could would will " +
   "do does maximize maximise minimize minimise make start launch bring switch turn summarize summarise translate calculate check give get create " +
   "draft reply answer yes no yeah yep nope mute unmute skip back select choose pick first second third fourth last zoom full fullscreen " +
-  "remember note save copy paste refresh reload sort list buy order book compare explain").split(" "));
+  "remember note save copy paste refresh reload sort list buy order book compare explain " +
+  "again more next previous new forward up down").split(" "));
 const FILLER = /^(?:(?:ok|okay|so|now|and|then|please|um|uh|hmm|yeah|alright|all right|right|next|also|just|line|hey line|hi line)[\s,.!]+)+/iu;
 function looksLikeCommand(text) {
   const t = (text || "").trim().toLowerCase();
@@ -929,7 +930,11 @@ async function showResult(result) {
   else status("✓ " + (shortLine(reply) || "Done"), "idle");   // a tick and a few words; the steps showed what happened
   void usedNow();
   settleSoon(4000);
-  if (reply && !paused) await speakReply(spokenShort(reply), result.language);
+  // Like Freefall: actions are silent (the tick and the step rows already show them); Line speaks only when you
+  // asked it something, so a demo is not a stream of "Opened YouTube", "Scrolling down".
+  const asked = /^\s*(?:hey\s+line[\s,]*)?(?:what|what's|whats|why|how|who|when|where|which|is|are|can|could|should|do|does|did|tell|explain|summari[sz]e|read|give me|any)\b|\?\s*$/i.test(lastText || "");
+  tr("ui.speak", { asked, text: (lastText || "").slice(0, 60) });
+  if (reply && !paused && !failed && asked) await speakReply(spokenShort(reply), result.language);
 }
 async function finishTask(id, turn) {
   try {

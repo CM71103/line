@@ -134,6 +134,8 @@ async def try_handle(text: str, device: str) -> str | None:
     from . import devices
     if devices.target() == "phone" or (device == "phone" and devices.target() != "desktop"):
         return None
+    if re.search(r"\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+(?:tab|window)\b", text, re.I):
+        return None             # "open 3 tabs. In the first tab ..., in the second ..." is chain's job (each tab named)
     import asyncio
     from . import windows_layout
     cells = corners(text)

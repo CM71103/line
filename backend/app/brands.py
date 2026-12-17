@@ -39,7 +39,7 @@ TOOLS: dict[str, tuple[str, str | None]] = {
     "add_todo": ("Adding to your to-dos", "line"), "session_recap": ("Recalling our conversation", "line"),
     "my_calendar": ("Reading your calendar", "googlecalendar"), "read_inbox": ("Reading your email", "gmail"),
     "message_someone": ("Drafting a message to {who}", None),
-    "open_site": ("Opening {site}", "web"), "pc_snapshot": ("Looking at your screen", "laptop"), "pc_click": ("Clicking on your screen", "laptop"), "pc_scroll": ("Scrolling", "laptop"), "pc_type": ("Typing", "laptop"), "pc_shortcut": ("Pressing keys", "laptop"), "pc_move": ("Moving the pointer", "laptop"), "pc_app": ("Opening an app", "laptop"), "pc_wait": ("Waiting", "laptop"), "pc_controlstatus": ("Checking the PC", "laptop"), "pc_waitfor": ("Waiting for the screen", "laptop"), "open_app": ("Opening {app}", None), "move_window": ("Moving {app}", None),
+    "open_site": ("Opening {site}", "web"), "pc_snapshot": ("Looking at your screen", "laptop"), "pc_click": ("Clicking on your screen", "laptop"), "pc_scroll": ("Scrolling", "laptop"), "instant_command": ("{label}", "laptop"), "youtube_pick": ("Opening {which} video", "youtube"), "screen_click": ("Clicking {target}", "laptop"), "pc_type": ("Typing", "laptop"), "pc_shortcut": ("Pressing keys", "laptop"), "pc_move": ("Moving the pointer", "laptop"), "pc_app": ("Opening an app", "laptop"), "pc_wait": ("Waiting", "laptop"), "pc_controlstatus": ("Checking the PC", "laptop"), "pc_waitfor": ("Waiting for the screen", "laptop"), "open_app": ("Opening {app}", None), "move_window": ("Moving {app}", None),
     "update_memory": ("Updating your memory", "line"),
     "add_reminder": ("Setting a reminder", "googlecalendar"), "schedule_task": ("Scheduling that", "googlecalendar"),
     "list_schedules": ("Checking your reminders", "googlecalendar"), "cancel_schedule": ("Cancelling a reminder", "googlecalendar"),
@@ -151,7 +151,8 @@ def _brand_from_args(args: dict) -> str | None:
 def step_info(tool: str, args: dict | None) -> dict:
     args = args if isinstance(args, dict) else {}
     template, brand = TOOLS.get(tool, (tool.replace("_", " ").capitalize(), None))
-    fill = {"site": args.get("site") or "the site", "channel": args.get("channel") or "YouTube", "who": args.get("who") or "them", "app": str(args.get("app") or "the app").strip() or "the app",
+    fill = {**{k: str(v) for k, v in args.items()},          # any argument can be named in a label ({label}, {which})
+            "site": args.get("site") or "the site", "channel": args.get("channel") or "YouTube", "who": args.get("who") or "them", "app": str(args.get("app") or "the app").strip() or "the app",
             "site": _site(str(args.get("url") or "")) or "a page", "device": args.get("device") or "device"}
     try:
         label = template.format(**fill)

@@ -288,7 +288,16 @@ NEWEST_ONLY = ("\nACT ONLY ON THE NEWEST MESSAGE. Earlier messages are context, 
                "pc_shortcut). Never use open_on_laptop for that: it runs a separate browser the user is not looking at.")
 
 
-HISTORY_WINDOW_S = 240     # older turns are not sent: the model otherwise "finishes" old requests (a past calculator sum)
+_ON_SCREEN = re.compile(r"\b(?:scroll|click|tap|type|press|select|open the (?:first|second|third|last|top)|first (?:video|result|link)|"
+                        r"this (?:page|video|tab|window)|that (?:video|one)|on (?:my|the) screen|maximi[sz]e|minimi[sz]e|close (?:this|the) tab|"
+                        r"play (?:the|this|that) (?:first|second|video)|in (?:the )?(?:calculator|notepad|window))\b", re.I)
+PC_FAST = ("\nPC CONTROL, FAST: the user's screen is in the message above, captured a moment ago. Act at once with pc_click / "
+           "pc_scroll / pc_type / pc_shortcut using the element labels or coordinates it lists. Do NOT call pc_snapshot or "
+           "pc_screenshot first. Look again only after an action that changed the screen, and only if you must find something "
+           "new. Use as few steps as possible. When done, reply in at most six words.")
+
+
+HISTORY_WINDOW_S = 240    # older turns are not sent: the model otherwise "finishes" old requests (a past calculator sum)
 
 
 def _history(session_id: str | None, limit: int = 8) -> list[dict]:
@@ -337,6 +346,22 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
                                    "and a website or desktop task with no device named goes to the PC. Only when it could really be either, ask with ask_user (options: PC, phone).")
     if device == "desktop":
         messages[0]["content"] += "\nThe current device is the user's PC."
+    if chat is None and device == "desktop" and chosen != "phone" and "pc_snapshot" in specs and _ON_SCREEN.search(text):
+        # PC control, made quick: the model used to spend 3 rounds just looking (snapshot, screenshot, snapshot) at 2-4 s
+        # each. Look once here, hand it the screen, and let the quick model act straight away.
+        from . import instant, mcp_hub
+        from .win_input import focus
+        t_snap = time.perf_counter()
+        front, front_title = instant.target_window()      # the app the user means, not Line's own bar they typed into
+        if front:
+            await asyncio.to_thread(focus, front)
+            messages[0]["content"] += f"\nThe window the user is looking at: {front_title!r} (now in front)."
+        dom = bool(re.search(r"\b(?:video|link|page|result|first|second|third|last|tab|site|button|search box)\b", text, re.I))
+        snap = await mcp_hub.call("pc_snapshot", {"use_dom": dom}, timeout=25)
+        log.info("  PC FAST: screen read up front in %.2f s (dom=%s, %d chars)", time.perf_counter() - t_snap, dom, len(snap))
+        messages.append({"role": "user", "content": "SCREEN RIGHT NOW (just captured for you):\n" + snap[:9000]})
+        messages[0]["content"] += PC_FAST
+        send = lambda m, t: _chat(p, m, t, spoken=True)          # the quick model: ~1 s a round instead of 2-4 s
     used: list[dict] = []
     seen: dict[str, int] = {}
     corrections, halted, t_start = 0, "", time.perf_counter()

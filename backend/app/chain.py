@@ -74,6 +74,14 @@ def _tab_clause(seg: str) -> str:
     m = re.match(r"^open\s+(?:the\s+|a\s+)?(.+)$", c, re.I)
     if m and (len(m.group(1).split()) > 2 or classify(c)["kind"] == "unknown"):    # "open ChatGPT Skydive use cases" is a search
         return f"search {m.group(1)}"
+    if not re.match(r"^(?:open|search|find|look up|show|play|go to|directions?)\b", c, re.I):
+        # No verb: "Varun Mayya on YouTube" is a search on that site, "GitHub" is a site to open.
+        m = re.match(rf"^(.+?)\s+on\s+(?:the\s+)?({_SITE_WORDS})$", c, re.I)
+        if m:
+            return f"search {m.group(1)} on {m.group(2).lower()}"
+        if classify(f"open {c}")["kind"] != "unknown":
+            return f"open {c}"
+        return f"search {c}"
     return c
 
 
@@ -246,8 +254,11 @@ async def try_handle(text: str, device: str) -> str | None:
     parsed = [classify(c) for c in clauses]
     if any(p["kind"] == "unknown" for p in parsed):
         return None                                                              # never half-do a sentence we do not fully understand
-    if len(parsed) == 1 and parsed[0]["kind"] in ("app", "web", "phone"):
+    single_search = (len(parsed) == 1 and parsed[0]["kind"] == "web"
+                     and re.match(r"^(?:search|directions?)\b", clauses[0].strip(), re.I))
+    if len(parsed) == 1 and parsed[0]["kind"] in ("app", "web", "phone") and not single_search:
         return None                                                              # one plain action: the normal router already does it
+                                                                                 # (a site search is done here: ~1 s, no model)
     from . import windows_layout
     web = [u for p in parsed if p["kind"] == "web" for u in p["urls"]][:6]
     apps = [p for p in parsed if p["kind"] == "app"]
