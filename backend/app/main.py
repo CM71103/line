@@ -590,7 +590,10 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
     try:
         timeout = 10 if request.headers.get("x-equal-surface") == "line" else 45
         if keyterms is None:
-            keyterms = True            # hints (contacts + the assistant's own vocabulary) on every surface
+            # Off by default (18 Dec test, same audio): with hints, "a bit" became "Sabitha", "art of" became "Haritha"
+            # (contact names) and "my GitHub" grew "my Latha 5 mails"; with none, all six demo lines came out right,
+            # "Varun Mayya" included. Ask for them explicitly (keyterms=true) only where they help.
+            keyterms = False
         result = await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
                                         language, use_keyterms=keyterms, timeout=timeout)
         trace.update(model=result.get("model"), language=result.get("language_code"), ok=True)

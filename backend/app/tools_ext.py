@@ -235,6 +235,25 @@ async def open_site(site: str, device: str = "") -> str:
             return _j({"status": "queued", "url": url, "note": "Your phone is offline, so it will open when it is back."})
         await phone.command("open_url", {"url": url})
         return _j({"status": "opened", "url": url, "device": "phone"})
+    # A site that is already open on the PC is brought to the front, never opened a second time (18 Dec: a stray
+    # sentence re-opened YouTube and Maps and a new Maps window covered the route the user had just asked for).
+    import asyncio
+    import sys
+    if sys.platform == "win32":
+        from urllib.parse import urlsplit
+        from . import windows_layout
+        from .chain import _same_site_window
+        u = urlsplit(url)
+        home = u.path.strip("/") in ("", "maps") and not u.query
+        hwnd = await asyncio.to_thread(_same_site_window, url) if home else 0
+        if not hwnd and "youtube.com/@" in url:
+            handle = u.path.strip("/@").lower()
+            hwnd = next((h for h, t in windows_layout.visible_windows() if "youtube" in t.lower()
+                         and handle and handle.replace(" ", "") in t.lower().replace(" ", "")), 0)
+        if hwnd:
+            await asyncio.to_thread(windows_layout.bring_front, hwnd)
+            return _j({"status": "already_open", "url": url, "device": "desktop",
+                       "note": "It was already open, so I brought that window to the front and opened nothing new."})
     from . import line
     return _j({"status": "opened" if line.open_url(url) else "failed", "url": url, "device": "desktop"})
 

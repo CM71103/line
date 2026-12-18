@@ -279,9 +279,12 @@ async def _chat_raw(p, messages: list[dict], tools: list[dict] | None, *, spoken
     return await p._get().chat.completions.create(**kwargs)
 
 
-NEWEST_ONLY = ("\nACT ONLY ON THE NEWEST MESSAGE. Earlier messages are context, only to understand words like 'it', 'that video' or "
+NEWEST_ONLY = ("\nNEVER RE-OPEN WHAT IS OPEN: if Google Maps, YouTube or another site is already open on the PC, use that window; never open it again. A route or directions request ('route A to B', 'road A to B', 'directions from A to B') is ONE open_site call with https://www.google.com/maps/dir/A/B, nothing else. 'Open Google Maps' alone opens plain Google Maps with no route. A sentence fragment with no request ('In Google Maps search.') gets a one-line question back, no tools."
+               "\nACT ONLY ON THE NEWEST MESSAGE. Earlier messages are context, only to understand words like 'it', 'that video' or "
                "'the first one'. Never repeat an action from an earlier turn (opening a site or app, playing a video, sending, typing) "
-               "unless the newest message asks for it again. Something already open stays open: do not open it again. If the newest "
+               "unless the newest message asks for it again. Something already open stays open: do not open it again. Your earlier "
+               "replies with no tool calls (\"Opened GitHub\", \"1540. It's on the calculator\") were done by Line's own fast code: "
+               "they really happened. Never say you did not do them, and never apologise for them. If the newest "
                "message is not a request (a fragment, a name, someone talking), answer in one short line and call no tools."
                "\nANYTHING ON THE USER'S SCREEN RIGHT NOW (scroll, click, 'open the first video', 'this page', type into an open window, "
                "maximize, close a tab): use the pc_* tools on the real screen (pc_snapshot to see it, then pc_click / pc_scroll / pc_type / "

@@ -531,7 +531,7 @@ function micButton() {
 }
 function muteLine() {
   tr("mic.off", { was_on: micOn, capturing: !!capture });
-  micOn = false; inFlow = false;
+  micOn = false; inFlow = false; mediaPlaying = false;
   micEpoch++;
   const unsent = capture;                                // you spoke and muted before the pause was detected: still send it
   capture = null;
@@ -548,7 +548,7 @@ function muteLine() {
   micButton();
   if (!busy) status("Mic muted", "idle");
 }
-async function toggleCall() {
+async function toggleCall(byHand) {
   if (paused) return;
   lastVoice = Date.now();
   if (micOn && interrupt()) return;                      // Ctrl+Space while it talks: stop talking, keep listening
@@ -556,6 +556,7 @@ async function toggleCall() {
   const epoch = ++micEpoch;
   micOn = true;
   if (IN_BUBBLE) lastExchange = Date.now();                // tapping the mic is intent enough: the first sentence needs no "Hey Friday"
+  if (byHand === true) inFlow = true;                      // you unmuted by hand: talk in a flow, commands need no "Hey Line" (18 Dec)
   tr("mic.on", { epoch });
   micButton();
   if (!busy) status("Opening microphone…", "listening");
@@ -585,7 +586,7 @@ async function toggleCall() {
   }
 }
 window.toggleCall = toggleCall;
-window.headTap = () => { if (micOn) { playback?.stop(); muteLine(); } else toggleCall(); };   // tap the floating head: mute / unmute
+window.headTap = () => { if (micOn) { playback?.stop(); muteLine(); } else toggleCall(true); };   // tap the floating head: mute / unmute
 if (HEAD) {
   document.documentElement.style.visibility = "hidden";
   addEventListener("load", () => setTimeout(() => { speakReply("Hello boss. I am listening.", "en-IN"); toggleCall(); }, 300));      // it greets you out loud, then listens
@@ -620,7 +621,7 @@ if (IN_BUBBLE && !HEAD) {
   mic.addEventListener("contextmenu", (e) => e.preventDefault());
   mic.onclick = null;
 } else {
-  $("#mic").onclick = toggleCall;
+  $("#mic").onclick = () => toggleCall(true);
 }
 
 let talkOver = 0, echo = 0, playStart = 0;
@@ -728,11 +729,13 @@ $("#keyboardForm").onsubmit = (event) => {
 
 // Only act on speech meant for Line ("Hey Friday, ..."), or a follow-up shortly after it answered. A script you are
 // recording or a conversation in the room is ignored and never saved.
-let lastExchange = 0, inFlow = false;          // after the first "Hey Line" the conversation flows: no wake word until you mute
+let lastExchange = 0, inFlow = false, mediaPlaying = false, mediaSince = 0;   // mediaPlaying: Line just started a video or song          // after the first "Hey Line" the conversation flows: no wake word until you mute
 // ---- wake phrase (same logic as web/src/wake.js; the speech recognizer spells the name many ways, so near-misses count) ----
 const WAKE_GREET = new Set(["hey", "hi", "hello", "ok", "okay", "yo", "hai", "hay", "హే", "హేయ్", "హాయ్", "ఓకే", "హలో", "हे", "हाय", "ओके"]);
 const WAKE_FRIDAY = ["friday", "ఫ్రైడే", "ఫ్రైడె", "ఫ్రైడా", "फ्राइडे", "फ्राईडे", "फ्रायडे"];
-const WAKE_LINE = ["line", "లైన్", "లయిన్", "लाइन", "लायन"];
+const WAKE_LINE = ["line", "lion", "lyne", "లైన్", "లయిన్", "लाइन", "लायन"];
+// Everyday words one letter from "line": "okay, fine" from a video or the room must not wake Line (18 Dec)
+const NOT_LINE = new Set(["fine", "mine", "nine", "wine", "dine", "pine", "five", "like", "life", "live", "lie", "lane", "lone"]);
 
 function wakeDistance(a, b) {
   const x = [...a], y = [...b];
@@ -744,7 +747,7 @@ function wakeDistance(a, b) {
   }
   return prev[y.length];
 }
-const wakeNear = (word, names) => names.some((n) => wakeDistance(word, n) <= (n.length >= 6 ? 2 : 1));
+const wakeNear = (word, names) => !NOT_LINE.has(word) && names.some((n) => wakeDistance(word, n) <= (n.length >= 6 ? 2 : 1));
 
 function wakeReason(text) {
   const raw = (text || "").trim().toLowerCase();
@@ -754,6 +757,10 @@ function wakeReason(text) {
   const at = greeted ? 1 : 0;
   const w1 = words[at] || "", w12 = (words[at] || "") + (words[at + 1] || "");
   const commaAfterName = new RegExp(`^\\s*(?:\\S+[\\s,.!-]+)?${(words[at] || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*,`, "u").test(raw);
+  // The recognizer often writes a spoken "Hey Line" as "A line." Count it only with the stop or comma straight after,
+  // so "a line of code" never wakes Line.
+  if (words[0] === "a" && wakeNear(words[1] || "", WAKE_LINE) && /^\s*a\s+\S+?\s*[.,!]/u.test(raw)) return "greeting + name";
+  if (/^(?:hey|hi|hai|hay|ok|okay)(?:line|lyne|lain|lion)$/u.test(words[0])) return "greeting + name";   // "Heyline," as one word (18 Dec)
   if (w1 === "fridays") return "";                               // "Fridays" is the day of the week, not the name
   if (wakeNear(w1, WAKE_FRIDAY) || wakeNear(w12, WAKE_FRIDAY)) return greeted ? "greeting + name" : "name first";
   if (wakeNear(w1, WAKE_LINE) || wakeNear(w12, WAKE_LINE)) return greeted || commaAfterName ? "greeting + name" : "";
@@ -762,29 +769,56 @@ function wakeReason(text) {
 
 // "Hey Line" / "Hi Line" / "OK Line" (or Friday) anywhere in the sentence: returns the words from the wake phrase on, else ""
 function wakeTail(text) {
-  const m = /(?:^|[\s,.!?])((?:hey|hi|hai|hay|hello|ok|okay|yo)[\s,.!]*(?:line|lyne|lain|lion|fine|friday)\b)/iu.exec(text || "");
+  // "hey fine" is how the recognizer sometimes writes "Hey Line"; "okay fine" is just talk, so fine only after hey/hi
+  const m = /(?:^|[\s,.!?])((?:(?:hey|hi|hai|hay|hello|ok|okay|yo)[\s,.!]*(?:line|lyne|lain|lion|friday)|(?:hey|hi|hai|hay)[\s,.!]*fine)\b)/iu.exec(text || "");
   return m ? text.slice(m.index + m[0].indexOf(m[1])) : "";
 }
 // In listening mode only commands and questions go to Line; talking (a script, a chat in the room) is ignored.
-const CMD_WORDS = new Set(("open close play pause resume stop search find look move put place snap show go take scroll click tap type send write email mail " +
+const CMD_WORDS = new Set(("operate compute multiply divide subtract route navigate directions open close play pause resume stop search find look move put place snap show go take scroll click tap type send write email mail " +
   "message call remind set add schedule cancel delete remove read tell what what's whats who why how when where which is are can could would will " +
   "do does maximize maximise minimize minimise make start launch bring switch turn summarize summarise translate calculate check give get create " +
   "draft reply answer yes no yeah yep nope mute unmute skip back select choose pick first second third fourth last zoom full fullscreen " +
   "remember note save copy paste refresh reload sort list buy order book compare explain " +
   "again more next previous new forward up down").split(" "));
-const FILLER = /^(?:(?:ok|okay|so|now|and|then|please|um|uh|hmm|yeah|alright|all right|right|next|also|just|line|hey line|hi line)[\s,.!]+)+/iu;
+const FILLER = /^(?:(?:ok|okay|so|now|and|then|please|um|uh|hmm|yeah|alright|all right|right|next|also|just|line|hey line|hi line|great|nice|cool|good|perfect|awesome|super|wow|oh|ah|fine|thanks|thank you|done|got it)[\s,.!]+)+/iu;
 function looksLikeCommand(text) {
   const t = (text || "").trim().toLowerCase();
   if (!t) return false;
   if (t.endsWith("?")) return true;
+  // any sentence that starts like a command: "Bangalore to Hyderabad right now. Route it on Maps." (18 Dec)
+  return t.split(/(?<=[.!?])\s+/).some((s) => {
+    const first = s.replace(FILLER, "").split(/[\s,.!]+/)[0] || "";
+    if (/^\s*\d+(?:\.\d+)?\s*(?:into|times|x|\*|plus|minus|by|divided by|\+|-|\/)\s*\d/.test(s.replace(FILLER, ""))) return true;   // "35 into 44."
+    return CMD_WORDS.has(first) || CMD_WORDS.has(first.replace(/s$/, ""));   // "clicks the latest video" (18 Dec)
+  });
+}
+// An action, not a question: what a video's own audio almost never starts with ("Who reports and when?" did, 18 Dec)
+const QUESTION_WORDS = new Set("what what's whats who why how when where which is are can could would will does yes no yeah yep nope".split(" "));
+function looksLikeAction(text) {
+  const t = (text || "").trim().toLowerCase();
+  if (!t || t.endsWith("?")) return false;
   const first = t.replace(FILLER, "").split(/[\s,.!]+/)[0] || "";
-  return CMD_WORDS.has(first);
+  return !QUESTION_WORDS.has(first) && looksLikeCommand(t);
 }
 function addressed(text) {
   if (HEAD) return true;                                         // the user held the head to talk: everything is meant for Line
-  if (inFlow && looksLikeCommand(text)) return true;
+  // While a video Line started is playing, its own speech reaches the mic (18 Dec: "Who reports and when?" from the
+  // video was taken as a question). Then only actions count (see below), until a pause, stop or mute.
+  if (mediaPlaying && Date.now() - mediaSince > 600000) mediaPlaying = false;    // a video paused by hand: stop guarding after 10 min
   if (wakeReason(text) || wakeTail(text)) return true;           // "Hey Line" at the start or in the middle of what you said
-  return Date.now() - lastExchange < 25000;
+  // In a flow (after one "Hey Line", or after you unmute by hand) a sentence that STARTS like a command needs no
+  // "Hey Line". Talk that merely contains a command word somewhere ("in a minute you will see why...") is ignored:
+  // it was being acted on while the user talked to the camera (18 Dec).
+  const flowing = inFlow || Date.now() - lastExchange < 60000;
+  if (mediaPlaying) return flowing && looksLikeAction(text);     // a video plays: actions only, never its questions
+  // Conversation mode (user, 18 Dec): after one "Hey Line" or a hand unmute, everything said goes to Line until mute.
+  if (inFlow && (text || "").trim().split(/\s+/).length >= 2) return true;
+  return flowing && (looksLikeCommand(text) || REQUEST_WORDS.test(text || ""));
+}
+const REQUEST_WORDS = /(?:ఓపెన్|ప్లే|చెయ్యి|చేయి|చెయ్|చూపించు|చూపు|పెట్టు|చెప్పు|ఆపు|వెతుకు|తెరువు|మూసేయ్|ఏమిటి|ఎంత|ఎలా|ఎక్కడ|ఎప్పుడు|ఎవరు|खोलो|खोल|चलाओ|चला|दिखाओ|करो|बताओ|रोको|बंद|लगाओ|ढूंढो|क्या|कितना|कैसे|कहाँ|कब|कौन|\b(?:cheyyi|chey|chupinchu|cheppu|aapu|kholo|chalao|dikhao|batao|karo|roko)\b)/iu;
+function hasRequestWord(text) {
+  const words = (text || "").toLowerCase().split(/[^\p{L}\p{M}\p{N}']+/u).filter(Boolean);
+  return words.some((w) => CMD_WORDS.has(w)) || REQUEST_WORDS.test(text || "");
 }
 async function runTurn(input, spoken) {
   const turn = ++turnNumber;
@@ -792,6 +826,11 @@ async function runTurn(input, spoken) {
   turnTask = null;
   showAnswer("");
   playback?.stop();                                      // a newer request cuts off the old answer
+  if (asking) {                                          // a new request answers an old question with "not now"
+    const old = asking; hideAsk();
+    tr("ui.ask_dropped", { id: old.id });
+    post(`/api/v1/approvals/${old.id}/decision`, { approved: false, choice: null, payload: null }).catch(() => {});
+  }
   busy = true;
   th.target = 0;
   try {
@@ -810,6 +849,11 @@ async function runTurn(input, spoken) {
       tr("stt.result", { ms: Math.round(performance.now() - t0), chars: (text || "").length, lang: language, text: (text || "").slice(0, 40) });
       if (!text) { tr("stt.empty", {}); status("Didn't catch that", "idle"); return; }
       if (!wakeReason(text) && wakeTail(text)) text = wakeTail(text);   // talk before "Hey Line" is dropped, the command after it is kept
+      if (mediaPlaying && (wakeReason(text) || wakeTail(text))) {        // a video is playing: its speech runs on after yours,
+        const body = text.replace(/^[\s,.!?]*(?:hey|hi|hai|hay|hello|ok|okay|yo|a)?[\s,.!]*(?:line|lyne|lain|lion|friday)[\s,.!?]*/iu, "");
+        const first = (body.match(/^.*?[.?!](?=\s|$)/u) || [body])[0];  // so only your first sentence after "Hey Line" counts
+        if (first && first !== body) { tr("media.trim", { kept: first.slice(0, 40) }); text = "Hey Line, " + first; }
+      }
       if (!addressed(text)) {                                // not meant for Line: ignored, nothing saved, and you are told why
         tr("wake.ignored", { text: text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
         status("Heard “" + clip(text, 30) + "” · say “Hey Line” first", micOn ? "listening" : "idle");
@@ -824,6 +868,7 @@ async function runTurn(input, spoken) {
         return;
       }
       inFlow = true;
+      if (mediaPlaying && /\b(?:pause|stop|mute|close|quit|exit)\b/i.test(text)) { mediaPlaying = false; tr("media.off", {}); }
       tr("wake.accepted", { text: text.slice(0, 40), followup: !wakeReason(text) });
     } else {
       await audio().resume().catch(() => {});
@@ -848,6 +893,7 @@ async function runTurn(input, spoken) {
       if (task.source !== "background") void finishTask(task.id, turn);
       return;
     }
+    noteMedia(task, text);                               // even when a newer turn took over the bar
     if (turn !== turnNumber) return;                     // superseded: it keeps running in the backend, the bar follows the newest
     await showResult(task);
   } catch (error) {
@@ -921,6 +967,11 @@ function showError(message) {                             // one short line and 
   box.hidden = false; sizeBar();
   setTimeout(() => { if (!asking && !box.hidden && box.contains(again)) { box.hidden = true; sizeBar(); } }, 9000);
 }
+function noteMedia(task, asked) {                      // Line just started a video or song: see addressed()
+  const spoken = task?.result?.spoken || "";
+  const played = /\bPlaying\b/.test(spoken) || /\b(?:play|watch)\b[^.]*\b(?:video|song|music|episode|trailer)\b/i.test(asked || "");
+  if (played && task?.status === "COMPLETED") { mediaPlaying = true; mediaSince = Date.now(); tr("media.on", {}); }
+}
 async function showResult(result) {
   lastExchange = Date.now();
   const failed = result.status === "FAILED" || (!!result.error && !result.result?.spoken);
@@ -930,11 +981,10 @@ async function showResult(result) {
   else status("✓ " + (shortLine(reply) || "Done"), "idle");   // a tick and a few words; the steps showed what happened
   void usedNow();
   settleSoon(4000);
-  // Like Freefall: actions are silent (the tick and the step rows already show them); Line speaks only when you
-  // asked it something, so a demo is not a stream of "Opened YouTube", "Scrolling down".
+  // Line always answers out loud (18 Dec: the user wants it to talk back after actions too, not only questions).
   const asked = /^\s*(?:hey\s+line[\s,]*)?(?:what|what's|whats|why|how|who|when|where|which|is|are|can|could|should|do|does|did|tell|explain|summari[sz]e|read|give me|any)\b|\?\s*$/i.test(lastText || "");
   tr("ui.speak", { asked, text: (lastText || "").slice(0, 60) });
-  if (reply && !paused && !failed && asked) await speakReply(spokenShort(reply), result.language);
+  if (reply && !paused && !failed) await speakReply(spokenShort(reply), result.language);
 }
 async function finishTask(id, turn) {
   try {

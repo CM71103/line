@@ -200,7 +200,7 @@ def _hotkey(api: LineApi) -> None:
         import keyboard
         def toggle() -> None:
             if api.win and api.visible:
-                api.win.run_js("void window.toggleCall?.()")
+                api.win.run_js("void window.toggleCall?.(true)")
         keyboard.add_hotkey("ctrl+space", toggle)
     except Exception as e:  # global hotkeys may need extra rights on some systems; the mic button still works
         print("Ctrl+Space unavailable:", e)
@@ -214,6 +214,36 @@ def _single_instance() -> bool:
     kernel.CreateMutexW.restype = wintypes.HANDLE
     handle = kernel.CreateMutexW(None, False, "Local\\LineTheLine")
     return bool(handle) and ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
+def _allow_mic_for_line() -> None:
+    """Answer WebView2's microphone question for Line's own page.
+
+    pywebview never answers WebView2's PermissionRequested event, and it runs in private mode, so an earlier
+    "Allow" is not remembered. WebView2 then shows its permission prompt inside the small shaped bar, where it is
+    clipped out of sight, and getUserMedia waits forever: the mic button turns on but nothing is heard
+    (seen 15-18 Dec 2026). Only the backend's own origin is allowed, and only the microphone."""
+    try:
+        from webview.platforms import edgechromium as ec
+        from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind, CoreWebView2PermissionState
+    except Exception as exc:                      # another GUI backend: nothing to do
+        print("mic permission hook unavailable:", exc)
+        return
+    own = urlsplit(BACKEND)
+    original = ec.EdgeChrome.on_webview_ready
+
+    def ready(self, sender, args):
+        original(self, sender, args)
+        if not args.IsSuccess:
+            return
+
+        def on_permission(_sender, e):
+            u = urlsplit(str(e.Uri))
+            if e.PermissionKind == CoreWebView2PermissionKind.Microphone and (u.scheme, u.netloc) == (own.scheme, own.netloc):
+                e.State = CoreWebView2PermissionState.Allow
+        sender.CoreWebView2.PermissionRequested += on_permission
+
+    ec.EdgeChrome.on_webview_ready = ready
 
 
 def main() -> None:
@@ -244,6 +274,7 @@ def main() -> None:
         threading.Thread(target=_presence, daemon=True).start()
         threading.Thread(target=_follow_visibility, args=(api,), daemon=True).start()
 
+    _allow_mic_for_line()
     webview.start(started, gui="edgechromium")
 
 

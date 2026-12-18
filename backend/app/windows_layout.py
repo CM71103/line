@@ -117,6 +117,34 @@ def _work_area() -> tuple[int, int, int, int]:
     return r.left, r.top, r.right, r.bottom
 
 
+def onto_main_screen(hwnd: int, margin: int = 24) -> bool:
+    """Keep a small app window (Calculator) visible on the main screen, in its bottom-right corner, at its own size
+    (18 Dec: Calculator reopened where it was last, on the external monitor, so the demo never showed it)."""
+    if not _user32 or not hwnd:
+        return False
+    old = None
+    try:
+        old = _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        pass
+    try:
+        if _user32.IsIconic(hwnd):
+            _user32.ShowWindow(hwnd, SW_RESTORE)
+        left, top, right, bottom = _work_area()
+        r = wintypes.RECT()
+        _user32.GetWindowRect(hwnd, ctypes.byref(r))
+        w, h = 280, 410                                   # hardcoded: half the old 560x820 (user, 18 Dec); Windows keeps it at Calculator's minimum if smaller
+        _user32.SetWindowPos(hwnd, None, right - w - margin, bottom - h - margin, w, h, SWP_NOZORDER | SWP_SHOWWINDOW)
+        time.sleep(0.15)
+        _user32.GetWindowRect(hwnd, ctypes.byref(r))          # the app may refuse to be that small: use its real size
+        aw, ah = r.right - r.left, r.bottom - r.top
+        return bool(_user32.SetWindowPos(hwnd, None, right - aw - margin, max(top, bottom - ah - margin), aw, ah,
+                                         SWP_NOZORDER | SWP_SHOWWINDOW))
+    finally:
+        if old:
+            _user32.SetThreadDpiAwarenessContext(old)
+
+
 def _border(hwnd) -> tuple[int, int, int, int]:
     """Invisible border widths (left, top, right, bottom) between GetWindowRect and what is drawn."""
     outer, inner = wintypes.RECT(), wintypes.RECT()
@@ -178,11 +206,19 @@ def navigate(hwnd: int, target: str) -> bool:
         return False
     win_input.key("ctrl", "l")
     time.sleep(0.08)
+    before = win_input.title(hwnd)
     win_input.type_text(target + "\n")
+    # The keys are queued, not yet typed: hold this window in front until the browser has taken the address (its title
+    # changes) so the next step cannot pull focus away mid-address (18 Dec: a click on YouTube cut the Maps route off
+    # after "https://www." and Brave autocompleted it to a YouTube link).
+    time.sleep(0.25 + 0.006 * len(target))
+    end = time.monotonic() + 2.5
+    while time.monotonic() < end and win_input.title(hwnd) == before:
+        time.sleep(0.05)
     return True
 
 
-def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", timeout: float = 12.0) -> dict:
+def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", timeout: float = 12.0, reuse: bool = True) -> dict:
     """Open `count` new browser windows (each with a URL if given) and tile them. Returns what happened."""
     count = max(1, min(int(count), 9))
     exe_path = browser_exe(browser)
@@ -196,7 +232,7 @@ def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", tim
     order: list[int] = []                        # windows in the order they appeared
     reused: dict[int, int] = {}
     for i, u in enumerate(urls):
-        h = existing_window(u, exclude=tuple(reused.values())) if u else 0
+        h = existing_window(u, exclude=tuple(reused.values())) if u and reuse else 0
         if h:
             reused[i] = h
     for i in range(count):
@@ -211,6 +247,9 @@ def open_tiled(count: int, urls: list[str] | None = None, browser: str = "", tim
             new = [h for h in windows_of(exe) if h not in before and h not in order]
             if new:
                 order += new[:1]
+                if i == 0 and not before:
+                    time.sleep(2.0)              # the browser was not running: let it finish starting, or the next
+                                                 # "new window" lands as a tab in this one (18 Dec)
                 break
             time.sleep(0.05)
     deadline = time.monotonic() + timeout

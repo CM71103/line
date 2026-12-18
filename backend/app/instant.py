@@ -47,7 +47,7 @@ _RULES: list[tuple[str, str, tuple]] = [
     (r"zoom out", "Zooming out", ("keys", ("ctrl", "minus"))),
     (r"reset (?:the )?zoom", "Resetting zoom", ("keys", ("ctrl", "zero"))),
     (r"(?:pause|play|resume)(?: (?:the|this|it))?(?: video)?", "Play / pause", ("video", "k")),
-    (r"mute(?: (?:it|the video))?|unmute(?: (?:it|the video))?", "Mute", ("video", "m")),
+    (r"(?:un)?mute(?: (?:it|the video|video|youtube|the youtube(?: video)?|the sound|sound|the audio|audio|this video|that video))?", "Mute", ("video", "m")),
     (r"full ?screen", "Full screen", ("video", "f")),
 ]
 _MORE = re.compile(r"^(?:again|once more|one more time|(?:a )?(?:little|bit|lil) more|more|keep (?:going|scrolling)|a bit more|do it again)$")
@@ -58,9 +58,11 @@ def _norm(text: str) -> str:
     t = (text or "").lower().strip()
     t = re.sub(r"[.!?,]+", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
-    t = re.sub(r"^(?:hey |hi |ok |okay )?line\b ?", "", t)
+    t = re.sub(r"^(?:(?:hey|hi|ok|okay|hay|a) ?)?line\b ?", "", t)
     t = re.sub(r"^" + _FILL, "", t)
     t = re.sub(r" (?:please|now|for me)$", "", t)
+    # how the recognizer writes a short "pause it" over a playing video (18 Dec: "Ozit", "Ozzit")
+    t = re.sub(r"^(?:o+z+ ?it|pose it|paws it|pores it|pours it|polls it)$", "pause it", t.strip())
     return t.strip()
 
 
@@ -135,91 +137,278 @@ def run(action: tuple, hwnd: int, title: str) -> bool:
     return True
 
 
-_ORD = {"first": 1, "1st": 1, "top": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
-_PICK = re.compile(r"^(?:open|play|click(?: on)?|start|watch)\s+(?:the\s+)?(first|1st|top|second|2nd|third|3rd|fourth|4th|fifth|5th)\s+"
-                   r"(?:video|result|one)(?:\s+(?:here|on (?:the )?screen|on youtube))?$")
+_BROWSERS = (" - brave", " - google chrome", " - microsoft edge", " - mozilla firefox", " - opera", " - vivaldi", " - arc")
+# words that say the user means something ON the screen, not a site or an app to launch
+_ON_SCREEN = re.compile(r"\b(?:video|videos|channel|link|result|short|shorts|post|thumbnail|playlist|button|tab|comment|"
+                        r"profile|folder|file|repo|repository|menu|option|item|section|card|article|story|image|photo|"
+                        r"this|that|it|one|first|second|third|fourth|fifth|last|next|top)\b")
+_VERB = re.compile(r"^(?:click|tap|open|play|watch|select|choose|pick|go (?:to|into)|show me)\b(?: on)?\s*(.*)$")
 
 
-def _youtube_query(title: str) -> str:
-    """'(12) Varun Mayya - YouTube - Brave' -> 'Varun Mayya'; '' for YouTube's home page or a video page."""
-    t = re.sub(r"^\(\d+\)\s*", "", title or "")
-    if " - YouTube" not in t:
-        return ""
-    q = t.split(" - YouTube")[0].strip()
-    return "" if q.lower() in ("", "youtube") else q
+# Words that point at one site, so "the video" looks at the YouTube window even when a Maps window opened on top of it
+_SITE_HINTS = (
+    (re.compile(r"\b(?:video|videos|channel|shorts?|playlist|subscribe|youtube)\b"), "youtube"),
+    (re.compile(r"\b(?:repo|repository|github|folder|commit|pull request|issue)\b"), "github"),
+    (re.compile(r"\b(?:route|map|maps|directions)\b"), "maps"),
+)
 
 
-async def _youtube_pick(text: str) -> str | None:
-    """'open the first video' on a YouTube results page: the same top results Line's play_video uses, opened in that
-    window. Windows-MCP cannot read Brave's page (it sees ~2 KB), so this needs no screen reading at all."""
-    m = _PICK.match(_norm(text))
-    if not m:
+def browser_window(words: str = "") -> tuple[int, str]:
+    """The browser window the words are about (a video means the YouTube window), else the front-most browser window,
+    even if another app is in front."""
+    from .windows_layout import visible_windows
+    browsers = [(h, t) for h, t in visible_windows() if t.lower().endswith(_BROWSERS) and not _tool_window(h)]
+    w = _norm(words)
+    for pattern, site in _SITE_HINTS:
+        if pattern.search(w):
+            for hwnd, title in browsers:             # front-most first
+                if site in title.lower():
+                    return hwnd, title
+            break
+    return browsers[0] if browsers else (0, "")
+
+
+def screen_request(text: str) -> str | None:
+    """The user's words when they ask to click / open / play something that is on the screen; else None.
+    'click ...' always is; 'open/play/watch ...' only when it names on-screen things (a video, a channel, this, the second
+    one), so 'open YouTube' or 'open Calculator' still launch as before. Several actions in one sentence are not."""
+    t = _norm(text)
+    m = _VERB.match(t)
+    if not m or not m.group(1).strip():
         return None
-    hwnd, title = target_window()
-    q = _youtube_query(title)
-    if not hwnd or not q:
+    if re.search(r"\b(?:and|then)\b|,|\btabs?\b.*\b(?:first|second)\b|\b(?:top|bottom) (?:left|right)\b|\bsearch\b", t):
         return None
-    n = _ORD[m.group(1)]
-    which = {1: "the first", 2: "the second", 3: "the third", 4: "the fourth", 5: "the fifth"}[n]
-    from . import screen_click, youtube
-    from .chain import _step
-    from .windows_layout import navigate
-    done = _step("youtube_pick", {"which": which, "query": q})
-    t0 = time.perf_counter()
-    # "First" means what the user SEES (their YouTube is signed in and personalised): look at the screen and click it.
-    try:
-        what = await screen_click.click(hwnd, f"the thumbnail of {which} video in the list on this YouTube page "
-                                              "(a normal video with a duration badge; not a Short, not an ad, not the channel's picture)")
-    except Exception as e:  # noqa: BLE001
-        log.warning("INSTANT youtube pick: looking failed: %s", e)
-        what = None
-    if what:
-        done(True)
-        log.info("INSTANT youtube pick %d for %r -> clicked %r in %d ms", n, q, what[:60], (time.perf_counter() - t0) * 1000)
-        return f"Playing {which} video."
-    results = await youtube.search(q, count=n)                    # could not see it: YouTube's own top results
-    if len(results) < n:
-        done(False)
-        log.info("INSTANT youtube pick: no result %d for %r", n, q)
+    if t.startswith(("click", "tap")) or _ON_SCREEN.search(m.group(1)):
+        return text.strip()
+    return None
+
+
+async def _screen_pick(text: str) -> str | None:
+    words = screen_request(text)
+    if not words:
         return None
-    pick = results[n - 1]
-    ok = await asyncio.to_thread(navigate, hwnd, pick["url"])
-    done(ok)
-    log.info("INSTANT youtube pick %d for %r -> %s (%s) in %d ms", n, q, pick["title"][:60], pick["url"],
-             (time.perf_counter() - t0) * 1000)
-    return f"Playing {pick['title'][:70]}." if ok else None
-
-
-_CLICK = re.compile(r"^(?:click|tap)(?: on)?(?:the |that |this )?(.{3,60})$")
-
-
-async def _click_on(text: str) -> str | None:
-    """'click on Art of Delegation', 'click the subscribe button': look at the window in front, click it."""
-    m = _CLICK.match(_norm(text))
-    if not m:
-        return None
-    hwnd, title = target_window()
+    web = bool(re.search(r"\b(?:video|channel|link|result|short|post|thumbnail|playlist|comment|profile|subscribe|tab|repo|repository|article)\b", _norm(text)))
+    hwnd, title = browser_window(text) if web else target_window()
+    if web and not hwnd:
+        return await _play_named(words)               # no browser open: nothing to look at
+    if not hwnd:
+        hwnd, title = target_window()
     if not hwnd:
         return None
     from . import screen_click
     from .chain import _step
-    target = re.sub(r"^(?:on\s+)?(?:the\s+)?", "", m.group(1).strip())
-    done = _step("screen_click", {"target": target})
+    done = _step("screen_click", {"target": _norm(words)[:50]})
     t0 = time.perf_counter()
     try:
-        what = await screen_click.click(hwnd, target)
+        what = await screen_click.act(hwnd, words)
     except Exception as e:  # noqa: BLE001
-        log.warning("INSTANT click %r failed: %s", target, e)
+        log.warning("INSTANT screen %r failed: %s", words, e)
         what = None
     done(bool(what))
-    log.info("INSTANT click %r on %r -> %r in %d ms", target, title[:50], what, (time.perf_counter() - t0) * 1000)
-    return f"Clicked {target}." if what else None
+    log.info("INSTANT screen %r on %r -> %r in %d ms", words[:60], title[:50], what, (time.perf_counter() - t0) * 1000)
+    if what == screen_click.ALREADY_TEXT:
+        return "It's already open."
+    if what:
+        return f"Opened {what}."
+    if re.search(r"\b(?:this|that|it|one|first|second|third|fourth|fifth|last|next|top)\b", _norm(words)):
+        return "I can't see that on your screen."    # a pure pointer to the screen: say so at once, no 30 s detour
+    return await _play_named(words)                   # a name not on screen: find it (a video) or let the normal route search
+
+
+_NAMED_VIDEO = re.compile(r"^(?:play|watch|open|show(?: me)?|put on)\s+(?:the\s+|his\s+|her\s+|their\s+)?(.+?)\s+video"
+                          r"(?:\s+(?:by|from|of|on)\s+(.+?))?(?:\s+on youtube)?$")
+
+
+async def _play_named(words: str) -> str | None:
+    """'play the art of delegation video by Varun Mayya' when it is not on screen: YouTube's best match, opened (in a
+    YouTube window already open, else a new one). Ordinals and 'this' never get here."""
+    m = _NAMED_VIDEO.match(_norm(words))
+    if not m or re.search(r"\b(?:this|that|it|first|second|third|last|next)\b", m.group(1)):
+        return None
+    q = " ".join(x for x in (m.group(1), m.group(2)) if x)
+    from . import youtube
+    from .chain import _step, _web
+    done = _step("youtube_pick", {"which": "the", "query": q})
+    t0 = time.perf_counter()
+    found = await youtube.search(q, count=1)
+    if not found:
+        done(False)
+        return None
+    err = await _web([found[0]["url"]])
+    done(not err)
+    log.info("INSTANT play named %r -> %s (%s) in %d ms", q, found[0]["title"][:60], found[0]["url"], (time.perf_counter() - t0) * 1000)
+    return None if err else f"Playing {found[0]['title'][:70]}."
+
+
+_CHANNEL = re.compile(r"^(?:open youtube and\s+)?(?:open|go to|show(?: me)?|take me to)\s+(?:the\s+)?"
+                      r"(?:youtube\s+channel\s+(?:of|for)\s+(?P<a>.+)|(?P<b>.+?)(?:'s|s')?\s+(?:youtube\s+)?channel)"
+                      r"(?:\s+on youtube)?$")
+
+
+async def _open_channel(text: str) -> str | None:
+    """'open Varun Mayya's YouTube channel': the channel's real page (its handle, else YouTube's channel search), straight
+    to its videos, with no agent detour (18 Dec: the agent took 5 model calls and 16 s for this)."""
+    if re.search(r"\b(?:and|also|then)\b|,", re.sub(r"^open youtube and\s+", "", _norm(text))):
+        return None                                   # several requests: the multi split takes it (18 Dec)
+    m = _CHANNEL.match(_norm(text))
+    if not m:
+        return None
+    name = (m.group("a") or m.group("b") or "").strip()
+    if not name or name in ("my", "the", "this", "that", "his", "her", "their"):
+        return None
+    import httpx
+    from . import youtube
+    from .chain import _step, _web
+    done = _step("open_site", {"site": f"{name} on YouTube"})
+    t0 = time.perf_counter()
+    async with httpx.AsyncClient(timeout=8, follow_redirects=True, headers=youtube.HEADERS) as c:
+        cid = await youtube.channel_id(c, name)
+    if not cid:
+        done(False)
+        return None                                   # let the normal route try
+    from . import recent_names
+    recent_names.remember(name)
+    err = await _web([f"https://www.youtube.com/channel/{cid}/videos"])
+    done(not err)
+    log.info("INSTANT channel %r -> %s in %d ms", name, cid, (time.perf_counter() - t0) * 1000)
+    return None if err else f"Opened {name.title()}'s YouTube channel."
+
+
+_LATEST = re.compile(r"^(?:open|play|show(?: me)?|click(?: on)?|watch|put on)\s+(?:the\s+)?(?:(?P<a>.+?)(?:'s|s')\s+"
+                     r"(?:latest|newest|last|most recent|recent|new)\s+video|(?:latest|newest|last|most recent|recent|new)"
+                     r"\s+video\s+(?:of|by|from)\s+(?P<b>.+?))(?:\s+on youtube)?$")
+
+
+async def _latest_video(text: str) -> str | None:
+    """'open Varun Mayya's latest video': his channel's Videos page (opened if it is not on screen), then the first
+    video there clicked like a person would (18 Dec: the agent's feed lookup failed and it pasted a link instead)."""
+    t = re.sub(r"^(?:(?:so|yeah|now|okay|ok|and|then|please|great|nice|also|just)[\s,.!]+)+", "", _norm(text).rstrip(" .!"))
+    if re.search(r"\b(?:and|also|then)\b|,", t):
+        return None                                   # several requests: the multi split takes it (18 Dec)
+    m = _LATEST.match(t)
+    if not m:
+        return None
+    name = (m.group("a") or m.group("b") or "").strip()
+    if not name:
+        return None
+    hwnd, title = browser_window("video youtube")
+    if not (hwnd and name.split()[0] in title.lower()):
+        opened = await _open_channel(f"open {name}'s youtube channel")
+        if not opened:
+            return None
+        await asyncio.sleep(3.0)                          # let the Videos page draw its thumbnails
+    return await _screen_pick("click the latest video")
+
+
+_TYPE_INTO = re.compile(r"^(?:type|write|enter)\s+(.+?)\s+(?:in|into|on|inside)\s+(?:the\s+|my\s+)?([a-z][\w .+-]{1,30}?)(?:\s+app)?$")
+
+
+async def _type_into(text: str) -> str | None:
+    """'type hello from Line in Notepad': find that app's window, bring it up, type like a person. (Sums for the
+    calculator are not here: the calculator path does those.)"""
+    m = _TYPE_INTO.match(_norm(text))
+    if not m or "calculator" in m.group(2) or "calc" == m.group(2).strip():
+        return None
+    words, app = m.group(1).strip(" '\""), m.group(2).strip()
+    from .chain import _step
+    from .windows_layout import find_by_title
+    from .win_input import focus, type_text
+    hwnd = await asyncio.to_thread(find_by_title, app, 5.0)
+    if not hwnd:
+        log.info("INSTANT type: no %r window", app)
+        return None
+    done = _step("instant_command", {"label": f"Typing in {app.title()}"})
+    keep = re.search(r"'([^']+)'|\"([^\"]+)\"", text)          # their exact words if they quoted them
+    if keep:
+        words = keep.group(1) or keep.group(2)
+    else:
+        raw = re.search(r"(?:type|write|enter)\s+(.+?)\s+(?:in|into|on|inside)\s+", text, re.I)
+        words = raw.group(1) if raw else words                    # keep their capitals
+    from .win_input import key, title as win_title
+    # Never type into one of the user's own files. Windows 11 Notepad reopens old tabs, so "open Notepad" can land on
+    # a window showing links.txt (18 Dec). A named file the user did not mention gets a fresh blank tab first.
+    named = re.match(r"^\*?\s*([^\\/]+?\.\w{1,5})\s+-\s", win_title(hwnd) or "")
+    foreign = bool(named) and named.group(1).rsplit(".", 1)[0].lower() not in text.lower()
+    if foreign and "notepad" not in app:
+        done(False)
+        log.info("INSTANT type: %r shows the file %r, not typing into it", app, named.group(1))
+        return f"{app.title()} has {named.group(1)} open, so I didn't type into it."
+
+    def go() -> bool:
+        if not focus(hwnd):
+            return False
+        time.sleep(0.25)
+        if foreign:
+            key("ctrl", "t")                          # Notepad: a new blank tab
+            time.sleep(0.6)
+            if not re.match(r"^\*?\s*untitled", (win_title(hwnd) or "").lower()):
+                return False                          # the blank tab did not come up: type nothing
+        type_text(words)
+        return True
+    ok = await asyncio.to_thread(go)
+    done(ok)
+    log.info("INSTANT typed %r into %r: %s", words[:60], app, ok)
+    return f"Typed it in {app.title()}." if ok else None
+
+
+_OPEN_FILE = re.compile(r"^(?:open|show(?: me)?)\s+(?:my\s+|the\s+)?(.+?)\s+(?:file|document|doc|pdf|sheet|spreadsheet|notes?|presentation|deck)$")
+
+
+def _find_file(name: str) -> str | None:
+    """The newest file whose name has every word of `name`, in the usual places (Desktop, Documents, Downloads...)."""
+    import os
+    from pathlib import Path
+    home = Path.home()
+    roots = [home / d for d in ("Desktop", "Documents", "Downloads", "Pictures", "Videos", "OneDrive/Desktop", "OneDrive/Documents")]
+    want = [w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in ("my", "the", "a")]
+    best, best_t = None, 0.0
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, files in os.walk(root):
+            if dirpath.count(os.sep) - str(root).count(os.sep) >= 2:
+                dirnames[:] = []
+            dirnames[:] = [d for d in dirnames if not d.startswith((".", "node_modules", "$"))]
+            for f in files:
+                low = f.lower()
+                if all(w in low for w in want):
+                    full = os.path.join(dirpath, f)
+                    try:
+                        mt = os.path.getmtime(full)
+                    except OSError:
+                        continue
+                    if mt > best_t:
+                        best, best_t = full, mt
+    return best
+
+
+async def _open_file(text: str) -> str | None:
+    m = _OPEN_FILE.match(_norm(text))
+    if not m:
+        return None
+    from .chain import _step
+    path = await asyncio.to_thread(_find_file, m.group(1))
+    if not path:
+        log.info("INSTANT open file: nothing named like %r", m.group(1))
+        return None
+    import os
+    from pathlib import Path
+    done = _step("open_app", {"app": Path(path).name})
+    try:
+        await asyncio.to_thread(os.startfile, path)
+        ok = True
+    except OSError as e:
+        log.warning("INSTANT open file %s FAILED: %s", path, e)
+        ok = False
+    done(ok)
+    log.info("INSTANT opened file %s", path)
+    return f"Opened {Path(path).name}." if ok else None
 
 
 async def try_handle(text: str) -> str | None:
     if sys.platform != "win32":
         return None
-    picked = await _youtube_pick(text) or await _click_on(text)
+    picked = await _latest_video(text) or await _open_channel(text) or await _type_into(text) or await _open_file(text) or await _screen_pick(text)
     if picked:
         return picked
     m = match(text)

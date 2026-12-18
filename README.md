@@ -2,11 +2,14 @@
 
 # Line Agent: say it, your PC does it
 
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License"></a> <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%2B%20Android-blue.svg" alt="Windows and Android"> <img src="https://img.shields.io/badge/open%20source-yes-black.svg" alt="Open source"></p>
+
 **Line is an open-source, Skydive-style voice agent for your Windows PC and your Android phone** (an alternative to ChatGPT Skydive, which is macOS only). Say *"Hey Line, open YouTube, GitHub and Maps, and open the calculator"* and the windows open and arrange themselves in quarters in about two seconds. It runs on your own machine, works with the apps you are already signed in to, and asks before it sends or pays for anything.
 
 <p align="center"><img src="docs/media/hero.gif" alt="Line opening YouTube, Premiere Pro and a calculator from one sentence" width="100%"></p>
 
 <p align="center">
+<a href="docs/media/line-demo-three-at-once-then-click.mp4"><b>Watch: one sentence opens a YouTube channel, a Maps route and the calculator, then "click the latest video" (36 s)</b></a><br>
 <a href="docs/media/line-demo-youtube-premiere-calculator.mp4"><b>Watch: play a video, edit, calculate (15 s)</b></a> &nbsp;·&nbsp;
 <a href="docs/media/line-demo-calculator-first.mp4"><b>Watch: calculator first, then the rest (15 s)</b></a>
 </p>
@@ -64,6 +67,6 @@ Line works on the devices you already own, so there is nothing to log in to agai
 
 ## More
 
-Questions about Skydive alternatives on Windows, speed, privacy and keys are answered in the [FAQ](docs/FAQ.md). Licensed under MIT.
+Questions about Skydive alternatives on Windows, speed, privacy and keys are answered in the [FAQ](docs/FAQ.md). Licensed under the [MIT License](LICENSE): use it, change it, ship it.
 
 The full overview, architecture and developer notes are in [docs/OVERVIEW.md](docs/OVERVIEW.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Windows 11 is the supported PC; the Android app is optional.

@@ -232,8 +232,16 @@ def calculator_type(expr: str) -> bool:
         open_app("calculator")
         hwnd = win_input.wait_for("Calculator", 6.0)
         time.sleep(0.6)                                   # the app draws its keypad a moment after the window appears
-    if not hwnd or not win_input.focus(hwnd):
+    if hwnd and not win_input.focus(hwnd):
+        time.sleep(0.4)                                   # Windows sometimes refuses the first focus: try once more
+        hwnd = win_input.find("Calculator") or hwnd
+        if not win_input.focus(hwnd):
+            return False
+    if not hwnd:
         return False
+    if not win_input.focus(hwnd):
+        time.sleep(0.3)
+        win_input.focus(hwnd)
     win_input.key("esc")
     win_input.type_text(expr.replace("*", "*") + "\n")
     return True
@@ -272,11 +280,16 @@ async def try_handle(text: str, device: str) -> str | None:
         logging.getLogger("line.calc").info("  CALC  %r -> typed %s into Calculator: %s", text[:120], expr, "ok" if ok else "FAILED (window not found or focus refused)")
         _last_opened.update(name="Calculator", at=time.time())
         value = _value(expr)
-        return (f"{value}. It's on the calculator." if value else "Typed it into the calculator.") if ok else None
+        if not ok:                                     # strict: a sum for the calculator never goes to a web calculator (18 Dec)
+            return "I opened the Calculator but Windows didn't let me type into it. Click it once and say it again."
+        return f"{value}. It's on the calculator." if value else "Typed it into the calculator."
     name = parse(text)
     if not name:
         return None
     key = _norm(name)
+    from .windows_layout import _SITE_NAME
+    if key in {v.strip(" /") for v in _SITE_NAME.values()} and not re.search(r"\b(?:app|desktop|application)\b", text, re.I):
+        return None             # "open GitHub" means github.com, not the GitHub Desktop app (unless they say "app")
     if key not in FOLDERS and key.removesuffix(" folder") not in FOLDERS and not await asyncio.to_thread(find, name):
         return None
     out = await asyncio.to_thread(open_app, name)

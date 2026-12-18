@@ -54,13 +54,20 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
                  session_id: str | None = None, desktop_links_on_client: bool = False) -> dict:
     from .textutil import strip_address
     text = strip_address(text)                    # "Hey Friday, ..." -> the request itself
+    from . import recent_names
+    mended = recent_names.mend(text)              # "Arun Maya" -> "Varun Mayya" when that name was used lately (18 Dec)
+    if mended != text:
+        log.info("NAMES mended %r -> %r", text[:120], mended[:120])
+        text = mended
     device = device or "desktop"
     _t0 = __import__("time").perf_counter()
     log.info("REQUEST IN  source=%s device=%s act_on=%s lang=%s | %r", source, device, devices.target() or "-", language, text[:300])
     chosen = devices.target()                      # the "act on PC | Phone | Both" toggle: actions go there, wherever you asked from
     if chosen and chosen != "hybrid":
         device = chosen
-    allow = chosen in ("phone", "hybrid") or (not chosen and devices.phone_requested(intent.to_latin(text)))   # Both: each part names its device
+    # Both: each part names its device. Saying "on my phone" always counts, even with the switch on PC (18 Dec: "open
+    # Zomato on my phone" was answered "Say 'on my phone'...").
+    allow = chosen in ("phone", "hybrid") or devices.phone_requested(intent.to_latin(text))
     try:
         with devices.request_device(device, allow_phone=allow):
             out = await _handle(text, device=device, source=source, language=language, session_id=session_id,
@@ -76,7 +83,7 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
 
 
 async def _handle(text: str, *, device: str, source: str, language: str | None, session_id: str | None,
-                  desktop_links_on_client: bool) -> dict:
+                  desktop_links_on_client: bool, _nested: bool = False) -> dict:
     from . import agent, mcp_tools, phone
     from .supervisor import Plan, PlanStep, supervisor
     from . import chain as _chain
@@ -84,8 +91,11 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
     text = fix_spoken(text)
     text = _chain.strip_wake(text) or text                    # "Hey Line, ...": the name is not part of the request
     app_routes = {"tool:open_on_phone", "tool:open_on_laptop"}
-    from . import demo_shortcuts
-    shortcut = await demo_shortcuts.try_handle(text)       # filming only (DEMO_SHORTCUTS=1); off otherwise
+    try:                                                   # private filming helper, not part of the public repo
+        from . import demo_shortcuts
+    except ImportError:
+        demo_shortcuts = None
+    shortcut = await demo_shortcuts.try_handle(text) if demo_shortcuts else None   # off unless DEMO_SHORTCUTS=1
     if shortcut:
         bus.publish("intent.understood", {"text": text, "tier": "demo", "shortcut": shortcut["shortcut"]}, actor="router", session_id=session_id)
         return {"understood": {"tier": "demo", "clauses": []}, "reply": shortcut["reply"], "task_ids": [], "plan_task": None,
@@ -96,6 +106,23 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
         bus.publish("intent.understood", {"text": text, "tier": "instant", "tools": ["instant_command"]}, actor="router", session_id=session_id)
         return {"understood": {"tier": "instant", "clauses": []}, "reply": quick, "task_ids": [], "plan_task": None,
                 "desktop_urls": [], "agent": None}
+    if not _nested:
+        from . import multi
+        parts = chain.split(text) if multi.looks_compound(text) else []
+        if not parts and re.match(r"^\s*(?:open|launch|start|show(?: me)?|play|bring up)\b", chain.strip_wake(text), re.I):
+            parts = chain.split(text)                  # "open X's channel and also Google Maps": one verb, two things (18 Dec)
+            parts = parts if len(parts) >= 2 else []
+        # the tab rules read any "open X" as an app, so typing, clicking or a file also goes to the split
+        acts = re.search(r"\b(?:type|write|click|tap|press|scroll|pause|file|folder|document)\b", text, re.I)
+        if parts and (acts or any(chain.classify(c)["kind"] == "unknown" for c in parts) or app_launch.calc_expr(text)):
+            # several requests the fast rules cannot read whole: a quick model splits them, opens run at once
+            async def one(cmd: str) -> dict:
+                return await _handle(cmd, device=device, source=source, language=language, session_id=session_id,
+                                     desktop_links_on_client=desktop_links_on_client, _nested=True)
+            done = await multi.run(text, one)
+            if done:
+                bus.publish("intent.understood", {"text": text, "tier": "multi", "tools": [c["text"] for c in done["understood"]["clauses"]]}, actor="router", session_id=session_id)
+                return done
     moved = chain.is_move(text) and await chain.try_handle(text, device or devices.active())     # "move YouTube to the top right"
     if moved:
         return {"understood": {"tier": "rule", "clauses": []}, "reply": moved, "task_ids": [], "plan_task": None,
@@ -255,7 +282,12 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                 replies.append(mcp_tools.remember(fact=fact))
             elif route == "tool:search_web":
                 hits = json.loads(await mcp_tools.search_web(query=slots.get("query") or c["text"]))
-                replies.append(hits[0]["snippet"] if hits else "I couldn't find anything on that.")
+                if isinstance(hits, dict):                  # current shape: {"answer": ..., "results": [{"snippet": ...}]}
+                    rows = hits.get("results") or []
+                    first = hits.get("answer") or (rows[0].get("snippet") if rows else "")
+                else:                                       # older shape: a plain list of hits
+                    first = hits[0].get("snippet") if hits else ""
+                replies.append(first or "I couldn't find anything on that.")
             elif route == "tool:answer_approval":
                 pend = db.query("SELECT id, title FROM approvals WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1")
                 if pend:
@@ -292,6 +324,7 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
             else:
                 plan_parts.append(c)
         except Exception as e:
+            log.exception("rule route %s failed", c.get("route") or c.get("intent"))
             replies.append(_friendly(e))
     plan_task = None
     if plan_parts:

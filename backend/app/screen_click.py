@@ -24,6 +24,9 @@ if sys.platform == "win32":
     _u.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
 
 _PER_MONITOR_V2 = ctypes.c_void_p(-4)
+ALREADY = (-1, -1, "already")      # the screen already shows what they asked for
+ALREADY_TEXT = "__already__"
+NOT_THERE = (-2, -2, "not there")   # the model answered clearly that it is not on screen
 
 
 class _Physical:
@@ -35,12 +38,15 @@ class _Physical:
 
 
 def _grab(hwnd: int):
+    """Screenshot of the window (real pixels), its top-left corner, and the mouse pointer position."""
     from PIL import ImageGrab
     with _Physical():
         r = (ctypes.c_long * 4)()
         _u.GetWindowRect(hwnd, ctypes.byref(r))
         img = ImageGrab.grab(bbox=(r[0], r[1], r[2], r[3]), all_screens=True)
-    return img, (r[0], r[1])
+        c = (ctypes.c_long * 2)()
+        _u.GetCursorPos(ctypes.byref(c))
+    return img, (r[0], r[1]), (c[0], c[1])
 
 
 def _glide_click(x: int, y: int, dur: float = 0.45) -> None:
@@ -66,7 +72,7 @@ async def locate(hwnd: int, target: str) -> tuple[int, int, str] | None:
     if p is None:
         return None
     t0 = time.perf_counter()
-    img, (ox, oy) = await asyncio.to_thread(_grab, hwnd)
+    img, (ox, oy), _cur = await asyncio.to_thread(_grab, hwnd)
     scale = img.width / 1100 if img.width > 1100 else 1.0     # smaller image, quicker answer; still enough to find a thumbnail
     small = img.resize((round(img.width / scale), round(img.height / scale))) if scale > 1 else img
     buf = io.BytesIO()
@@ -76,7 +82,8 @@ async def locate(hwnd: int, target: str) -> tuple[int, int, str] | None:
               'Reply with JSON only, on one line: {"x": <int>, "y": <int>, "what": "<at most 6 words>"} giving the '
               'pixel centre of the thing to click. If it is not visible, reply {"x": null}.')
     resp = await p._get().chat.completions.create(
-        model=p._fast, max_completion_tokens=300,
+        model=p._fast, max_completion_tokens=1200,        # room even if the model thinks first (300 ran out: empty answer)
+        extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,   # OpenRouter: answer, don't think
         messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
                                                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
     raw = (resp.choices[0].message.content or "").strip()
@@ -105,3 +112,110 @@ async def click(hwnd: int, target: str) -> str | None:
     x, y, what = spot
     await asyncio.to_thread(_glide_click, x, y)
     return what or target
+
+
+async def act(hwnd: int, words: str) -> str | None:
+    """The general case: the user's own words ("click this video", "open Varun Mayya's channel", "play the second one")
+    and a look at the window; the model decides which one thing they mean, the real pointer clicks it. Returns what was
+    clicked, or None when it is not on the screen (the caller then does the normal thing)."""
+    from .agent import _provider
+    from .win_input import focus
+    p = _provider()
+    if p is None:
+        return None
+    await asyncio.to_thread(focus, hwnd)
+    await asyncio.sleep(0.15)
+    for attempt in (1, 2):           # a page that is still loading gets a second look a moment later
+        spot = await _find(p, hwnd, words)
+        if spot is ALREADY:
+            return ALREADY_TEXT
+        if spot is NOT_THERE:
+            return None                  # the model looked and said it is not on this screen: no second look
+        if spot:
+            x, y, what = spot
+            await asyncio.to_thread(_glide_click, x, y)
+            return what
+        if attempt == 1:
+            await asyncio.sleep(1.2)     # an unreadable answer (a page still loading): look once more
+    return None
+
+
+async def _find(p, hwnd: int, words: str) -> tuple[int, int, str] | None:
+    t0 = time.perf_counter()
+    img, (ox, oy), (cx, cy) = await asyncio.to_thread(_grab, hwnd)
+    scale = img.width / 1100 if img.width > 1100 else 1.0
+    small = img.resize((round(img.width / scale), round(img.height / scale))) if scale > 1 else img
+    px, py = round((cx - ox) / scale), round((cy - oy) / scale)
+    pointer = (f"The mouse pointer is at ({px}, {py}) in this image." if 0 <= px < small.width and 0 <= py < small.height
+               else "The mouse pointer is not over this window.")
+    buf = io.BytesIO()
+    small.convert("RGB").save(buf, "JPEG", quality=82)
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    prompt = (f'The user is looking at this window ({small.width}x{small.height} pixels) and said: "{words}". '
+              "Work out the ONE thing on screen they want clicked: a video, a channel name, a link, a button, a tab. "
+              f"{pointer} 'This', 'that' or 'it' means the item under or nearest the pointer, or the most prominent one "
+              "if the pointer is not on an item. 'First', 'second' and so on count the normal items of the main list, "
+              "top to bottom then left to right (skip ads; skip Shorts only when normal videos are also shown). If the screen already IS what they asked for (that page or video is already open), reply {\"x\": null, \"already\": true}. A name ('the art of "
+              "delegation video', 'Varun Mayya channel') means the item whose title or name best matches it. "
+              'Reply with JSON only, on one line: {"x": <int>, "y": <int>, "what": "<its title or name as shown, at most 6 words>"} '
+              'at the centre of that item, or {"x": null, "why": "<at most 8 words>"} if it is not on this screen.')
+    resp = await p._get().chat.completions.create(
+        model=p._fast, max_completion_tokens=1200,        # room even if the model thinks first (300 ran out: empty answer)
+        extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,   # OpenRouter: answer, don't think
+        messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
+                                               {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
+    raw = (resp.choices[0].message.content or "").strip()
+    m = re.search(r"\{.*\}", raw, re.S)
+    try:
+        d = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        d = {}
+    if d.get("already"):
+        log.info("ACT %r: already open (%.2f s)", words[:60], time.perf_counter() - t0)
+        return ALREADY
+    if not isinstance(d.get("x"), (int, float)) or not isinstance(d.get("y"), (int, float)):
+        log.info("ACT %r: not on screen in %.2f s (finish=%s) %s", words[:60], time.perf_counter() - t0,
+                 resp.choices[0].finish_reason, raw[:140] or "(empty answer)")
+        return NOT_THERE if ("x" in d and d.get("x") is None) else None
+    x, y = ox + round(d["x"] * scale), oy + round(d["y"] * scale)
+    what = str(d.get("what") or "it")
+    t1 = time.perf_counter()
+    fine = await _refine(p, img, (ox, oy), (x, y), what, words)     # a close-up at full size: the first guess can be ~40 px off
+    if fine:
+        log.info("ACT refine %r: (%d, %d) -> (%d, %d) in %.2f s", what[:40], x, y, fine[0], fine[1], time.perf_counter() - t1)
+        x, y = fine
+    log.info("ACT %r -> click (%d, %d) %r in %.2f s via %s", words[:60], x, y, what[:60], time.perf_counter() - t0, p._fast)
+    return x, y, what
+
+
+async def _refine(p, img, origin, point, what: str, words: str) -> tuple[int, int] | None:
+    """Crop 560x400 real pixels around the first guess and ask for the exact centre of `what` inside it."""
+    ox, oy = origin
+    W, H = 560, 400
+    cx, cy = point[0] - ox, point[1] - oy
+    left = max(0, min(img.width - W, cx - W // 2))
+    top = max(0, min(img.height - H, cy - H // 2))
+    crop = img.crop((left, top, left + W, top + H))
+    buf = io.BytesIO()
+    crop.convert("RGB").save(buf, "JPEG", quality=90)
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    prompt = (f'Close-up ({crop.width}x{crop.height} px) of part of the screen. The user said "{words}" and the target is: {what}. '
+              'Reply with JSON only, on one line: {"x": <int>, "y": <int>} at the centre of the clickable target in THIS '
+              'image (for a video, its thumbnail or its title), or {"x": null} if it is not in this image.')
+    try:
+        resp = await p._get().chat.completions.create(
+            model=p._fast, max_completion_tokens=600,
+            extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,
+            messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
+                                                   {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
+        raw = (resp.choices[0].message.content or "").strip()
+        m = re.search(r"\{.*\}", raw, re.S)
+        d = json.loads(m.group(0)) if m else {}
+    except Exception as e:  # noqa: BLE001
+        log.info("ACT refine failed: %s", e)
+        return None
+    if not isinstance(d.get("x"), (int, float)) or not isinstance(d.get("y"), (int, float)):
+        return None
+    if not (0 <= d["x"] <= crop.width and 0 <= d["y"] <= crop.height):
+        return None
+    return ox + left + round(d["x"]), oy + top + round(d["y"])

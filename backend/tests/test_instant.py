@@ -29,10 +29,30 @@ def test_more_repeats_only_after_a_recent_command():
     assert label("a little more") == "Scrolling a little"
 
 
-def test_youtube_pick_reads_the_search_from_the_window_title():
-    assert instant._youtube_query("(12) Varun Mayya - YouTube - Brave") == "Varun Mayya"
-    assert instant._youtube_query("YouTube - Brave") == ""
-    assert instant._youtube_query("GitHub - Brave") == ""
-    assert instant._PICK.match(instant._norm("Hey Line, open the first video."))
-    assert instant._PICK.match(instant._norm("play the second one"))
-    assert not instant._PICK.match(instant._norm("open the first video of MrBeast on YouTube and like it"))
+def test_screen_requests_are_told_apart_from_launching_things():
+    on = instant.screen_request
+    assert on("click this video")
+    assert on("Hey Line, open Varun Mayya channel.")
+    assert on("open the art of delegation video")
+    assert on("play the second one")
+    assert on("click on subscribe")
+    assert not on("open YouTube")
+    assert not on("open calculator")
+    assert not on("open YouTube and GitHub")
+    assert not on("search Varun Mayya on YouTube")
+    assert not on("open 3 tabs. In the first tab GitHub")
+    assert not on("open Google Maps on the top right")
+
+
+def test_named_video_type_into_and_open_file_shapes():
+    assert instant._NAMED_VIDEO.match(instant._norm("play the art of delegation video by Varun Mayya")).groups() == ("art of delegation", "varun mayya")
+    m = instant._TYPE_INTO.match(instant._norm("type hello from Line in Notepad"))
+    assert m and m.group(2) == "notepad"
+    assert instant._OPEN_FILE.match(instant._norm("open my line demo notes file")).group(1) == "line demo notes"
+
+
+def test_compound_sentences_are_spotted():
+    from app import multi
+    assert multi.looks_compound("open YouTube and GitHub, then do 35 times 44 on the calculator")
+    assert not multi.looks_compound("open YouTube")
+    assert not multi.looks_compound("scroll down a bit")

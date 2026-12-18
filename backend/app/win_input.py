@@ -12,7 +12,7 @@ if sys.platform == "win32":
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 INPUT_KEYBOARD, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 1, 0x2, 0x4
-VK = {"enter": 0x0D, "esc": 0x1B, "ctrl": 0x11, "alt": 0x12, "shift": 0x10, "l": 0x4C, "a": 0x41, "back": 0x08}
+VK = {"enter": 0x0D, "esc": 0x1B, "ctrl": 0x11, "alt": 0x12, "shift": 0x10, "l": 0x4C, "a": 0x41, "back": 0x08, "t": 0x54, "n": 0x4E}
 
 
 class KEYBDINPUT(ctypes.Structure):

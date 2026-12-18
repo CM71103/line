@@ -10,11 +10,16 @@ clause is understood it returns None and the normal router and agent take the re
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import sys
 from urllib.parse import quote_plus
 
-WAKE = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hai|hay)[\s,.!]*(?:line|lion|lyne|lines|lain|friday)\b|line\s*,)[,.!:\s]*", re.I)
+log = logging.getLogger("line.chain")
+
+# "a line." too: the speech recognizer often writes a spoken "Hey Line" that way (18 Dec test). Only with the stop or
+# comma straight after it, so "a line of code" is not a wake phrase.
+WAKE = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|hai|hay)[\s,.!]*(?:line|lion|lyne|lines|lain|friday)\b|a\s+line\s*[.,!]|line\s*,)[,.!:\s]*", re.I)
 _VERB = r"(?:open|launch|start|play|search|look up|look for|go to|take me to|show me|bring up|find|google)"
 _PHONE_LEAD = r"(?:(?:on|in)\s+(?:my\s+|the\s+)?(?:phone|mobile)[,\s]+)?"
 _SPLIT = re.compile(r"\s*(?:[,;]\s*(?:and\s+then\s+|and\s+|then\s+|next\s+)?|\b(?:and then|and also|and next|and after that|after that|"
@@ -156,7 +161,18 @@ def classify(clause: str) -> dict:
     phone = bool(_ON_PHONE.search(c))
     c = _ON_PHONE.sub(" ", c).strip(" ,.")
     c = re.sub(r"\s+(?:on|in)\s+(?:my\s+|the\s+)?(?:pc|laptop|computer|desktop)\b", "", c, flags=re.I)
-    d = re.match(r"^(?:directions|route)\s+from\s+(.+?)\s+to\s+(.+)$", c, re.I)
+    # "route the Google Maps from X to Y", "directions from X to Y on Google Maps": the app's name is not a place (18 Dec:
+    # the destination became "Hyderabad on Google Maps")
+    cm = re.sub(r"\s*\b(?:(?:on|in|using|with|the)\s+)*(?:google\s+maps?|maps)\b", " ", c, flags=re.I).strip(" ,.")
+    cm = re.sub(r"\s+", " ", cm)
+    cm = re.sub(r"\b(?:road|rout|root|roots|routes)\b", "route", cm, flags=re.I)        # how speech-to-text writes "route" (18 Dec)
+    cm = re.sub(r"[\s,.]+(?:right now|now|please|for me|quickly)$", "", cm, flags=re.I)
+    rs = re.search(r"\b(?:directions|route|navigate|way|path|distance)\s+(?:from\s+)?([a-z][\w .'-]{1,40}?)\s+to\s+([a-z][\w .'-]{1,40}?)$", cm, re.I)
+    if rs and not re.search(r"\b(?:and|also|then)\b", cm[:rs.start()], re.I):
+        cm = cm[rs.start():]                       # "In which you have opened, route A to B": the route part
+    d = re.match(r"^(?:(?:show|give|get)(?: me)?\s+|open\s+)?(?:the\s+)?(?:directions|route|way|path|distance)\s+"
+                 r"(?:from\s+)?(.+?)\s+to\s+(.+)$", cm, re.I) or \
+        re.match(r"^(?:show me\s+)?([a-z][\w .'-]{1,40}?)\s+to\s+([a-z][\w .'-]{1,40}?)\s+(?:distance|directions)$", cm, re.I)
     if d and not phone:
         a, b = d.group(1).strip(), d.group(2).strip()
         return {"kind": "web", "urls": [f"https://www.google.com/maps/dir/{quote_plus(a)}/{quote_plus(b)}"], "label": f"Maps: {a} to {b}"}
@@ -212,10 +228,35 @@ def _step(tool: str, args: dict):
     return done
 
 
-async def _web(urls: list[str]) -> str:
+def _same_site_window(url: str) -> int:
+    """A browser window already showing this site (title '... - YouTube - Brave'): a new search there goes in that
+    window, not a new one."""
     from . import windows_layout
+    from .instant import _BROWSERS, _tool_window
+    hints = windows_layout._title_hints(url)
+    site = hints[-1] if hints else ""
+    if site not in {v.strip(" /") for v in windows_layout._SITE_NAME.values()}:
+        return 0
+    for hwnd, title in windows_layout.visible_windows():
+        t = title.lower()
+        if t.endswith(_BROWSERS) and site in t and not _tool_window(hwnd):
+            return hwnd
+    return 0
+
+
+async def _web(urls: list[str], reuse: bool = True) -> str:
+    from . import windows_layout
+    if len(urls) == 1:
+        hwnd = await asyncio.to_thread(_same_site_window, urls[0])
+        if hwnd:
+            done = _step("open_site", {"url": urls[0]})
+            ok = await asyncio.to_thread(windows_layout.navigate, hwnd, urls[0])
+            done(ok)
+            log.info("CHAIN same window for %s: %s", urls[0], "ok" if ok else "FAILED")
+            if ok:
+                return ""
     steps = [_step("open_site", {"url": u}) for u in urls]
-    out = await asyncio.to_thread(windows_layout.open_tiled, len(urls), urls)
+    out = await asyncio.to_thread(windows_layout.open_tiled, len(urls), urls, "", 12.0, reuse)
     ok = out.get("status") != "failed"
     for d in steps:
         d(ok)
@@ -256,6 +297,8 @@ async def try_handle(text: str, device: str) -> str | None:
         return None                                                              # never half-do a sentence we do not fully understand
     single_search = (len(parsed) == 1 and parsed[0]["kind"] == "web"
                      and re.match(r"^(?:search|directions?)\b", clauses[0].strip(), re.I))
+    single_site = len(parsed) == 1 and parsed[0]["kind"] == "web"     # "open GitHub": the website, at once (the app
+    single_search = single_search or single_site                        # launcher already passed on it)
     if len(parsed) == 1 and parsed[0]["kind"] in ("app", "web", "phone") and not single_search:
         return None                                                              # one plain action: the normal router already does it
                                                                                  # (a site search is done here: ~1 s, no model)
