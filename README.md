@@ -9,7 +9,7 @@
 <p align="center"><img src="docs/media/hero.gif" alt="Line opening YouTube, Premiere Pro and a calculator from one sentence" width="100%"></p>
 
 <p align="center">
-<a href="docs/media/line-demo-three-at-once-then-click.mp4"><b>Watch: one sentence opens a YouTube channel, a Maps route and the calculator, then "click the latest video" (36 s)</b></a><br>
+<a href="docs/media/line-motion.mp4"><b>Watch: Line in 25 seconds (animation)</b></a><br>
 <a href="docs/media/line-demo-youtube-premiere-calculator.mp4"><b>Watch: play a video, edit, calculate (15 s)</b></a> &nbsp;·&nbsp;
 <a href="docs/media/line-demo-calculator-first.mp4"><b>Watch: calculator first, then the rest (15 s)</b></a>
 </p>
