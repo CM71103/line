@@ -1,4 +1,4 @@
-<p align="center"><img src="desktop/assets/line.svg" alt="Line" width="88"></p>
+<p align="center"><img src="docs/media/line-logo-circle.png" alt="Line" width="110"></p>
 
 # Line Agent: say it, your PC does it
 
