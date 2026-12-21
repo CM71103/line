@@ -111,6 +111,54 @@ def windows_of(exe: str) -> list[int]:
     return found
 
 
+WM_CLOSE = 0x0010
+
+
+def close_window(hwnd: int) -> bool:
+    """Ask one window to close the way its X button does (WM_CLOSE to the window itself, never a process kill)."""
+    if not hwnd or not _user32.IsWindow(hwnd):
+        return False
+    _user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+    return True
+
+
+def gone(hwnds, wait: float = 4.0) -> tuple[int, int]:
+    """(closed, still open) once the windows are gone or `wait` s pass, whichever comes first."""
+    left = {h for h in hwnds if h}
+    end = time.monotonic() + wait
+    while left and time.monotonic() < end:
+        time.sleep(0.1)
+        left = {h for h in left if _user32.IsWindow(h)}
+    return len(hwnds) - len(left), len(left)
+
+
+def exe_name(app: str) -> str:
+    """'chrome', 'google chrome', 'edge', 'brave', 'firefox', or an exe name -> the process image name."""
+    name = (app or "").strip().lower().replace(".exe", "")
+    for prefix, (exe, _paths) in BROWSERS.items():
+        if NAMES.get(name, "").startswith(prefix) or exe[:-4] == name:
+            return exe
+    return name + ".exe"
+
+
+def close_windows(app: str = "", count: int = 0, wait: float = 4.0) -> dict:
+    """Close whole windows like the X button: every window of `app` (default: the default browser), or the
+    front-most `count` of them. Returns what really closed."""
+    exe = exe_name(app) if app.strip() else os.path.basename(browser_exe("") or "")
+    if not exe:
+        return {"status": "failed", "error": "I couldn't tell which browser is open on this PC."}
+    hs = windows_of(exe)
+    if count:
+        hs = hs[:count]
+    if not hs:
+        return {"status": "failed", "error": f"No open {exe.replace('.exe', '')} windows to close."}
+    for h in hs:
+        close_window(h)
+    closed, left = gone(hs, wait)
+    return {"status": "closed" if not left else "partly", "app": exe.replace(".exe", ""), "closed": closed,
+            "still_open": left}
+
+
 def _work_area() -> tuple[int, int, int, int]:
     r = wintypes.RECT()
     ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)      # SPI_GETWORKAREA, primary monitor

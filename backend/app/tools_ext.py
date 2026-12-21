@@ -502,6 +502,32 @@ async def arrange_windows(app: str = "", count: int = 0) -> str:
 
 
 @tool
+async def close_tabs(count: int = 1) -> str:
+    """Close tabs in the browser window the user has in front on the PC, the way Control+W does (never Line's own
+    bar). count 1 closes the tab that is showing, 2 closes it and the next two, 0 closes EVERY tab in that window:
+    that also closes the window, so tell the user the window closed. For "close this tab", "close the next two
+    tabs", "close all tabs". A tab you cannot name by its title: ask which ones when the request is about content."""
+    import asyncio
+    from . import instant, windows_layout
+    if not windows_layout.available():
+        return _j({"status": "failed", "error": "Closing tabs needs Line running on the user's Windows PC."})
+    return _j(await asyncio.to_thread(instant.close_tabs, count))
+
+
+@tool
+async def close_windows(app: str = "", count: int = 0) -> str:
+    """Close whole windows on the PC the way their X button does (it asks the app to quit; it never kills a process).
+    `app` is a browser name ("chrome", "edge", "brave", "firefox"): every window of it closes; empty closes the window
+    in front. `count` closes only the front-most N windows. For "close chrome", "close all the Chrome windows",
+    "close this window". For tabs inside a window use close_tabs."""
+    import asyncio
+    from . import instant, windows_layout
+    if not windows_layout.available():
+        return _j({"status": "failed", "error": "Closing windows needs Line running on the user's Windows PC."})
+    return _j(await asyncio.to_thread(instant.close_windows, app, count))
+
+
+@tool
 async def open_app(name: str) -> str:
     """Open an installed program on the PC by name, the way the Start menu does: "Premiere Pro", "Camera", "Calendar",
     "Settings", "File Explorer", "Downloads" (a folder). Use this before any pc_* tool whenever the user asks to open an app."""

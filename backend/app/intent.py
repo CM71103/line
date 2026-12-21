@@ -176,6 +176,9 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
                           r"scroll|click|type|maximi[sz]e|minimi[sz]e)\b", t)
     if device == "desktop" and not app and len(t.split()) > 3 and not on_screen:      # a web job; things on the screen go to PC control
         return Clause(text, "device_task", 0.88, "tool:do_on_device", "desktop", {"instruction": text})
+    # "close all the 4 Chrome tabs" names a browser but asks to CLOSE: never open_app (21 Dec: it opened Chrome)
+    if re.search(r"\b(?:close|shut|quit|exit)\b", t) and re.search(r"\b(?:tabs?|windows?|browsers?|chrome|edge|brave|firefox)\b", t):
+        return Clause(text, "device_task", 0.8, "plan", device, {})
     if app and (re.search(PLAY, t) or query or len(t.split()) <= 3):
         dev = device or ("phone" if active_device == "phone" else "desktop")
         tool = "tool:open_on_phone" if dev == "phone" else "tool:open_on_laptop"

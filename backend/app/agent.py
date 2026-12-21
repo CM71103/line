@@ -78,6 +78,10 @@ How to work:
 - "Open N browsers / windows", "split the screen", "side by side", "in quarters" -> open_windows_side_by_side (new
   windows, one call, already arranged; pass urls when the user names sites). Windows already open ->
   arrange_windows. Never arrange windows by dragging with pc_* tools.
+- Closing on the PC: "close this tab" -> close_tabs(1); "close the next two tabs" -> close_tabs(2); "close all tabs" ->
+  close_tabs(0), which also closes that window, so say the window closed; "close Chrome", "close all the Chrome
+  windows" -> close_windows("chrome"); "close this window" -> close_windows(). These really close the user's own
+  windows: never open_on_laptop for this and never say you cannot control browser tabs.
 - Anything on the PC that is not a website (an app such as Camera, Spotify, Excel, Settings, File Explorer; a folder; a
   file; a setting) -> the pc_* tools when they are listed: pc_app to launch or switch to an app, pc_snapshot to read the
   window's elements (each has a label), then pc_click / pc_type with that label, and pc_snapshot again to check it worked.
@@ -287,7 +291,7 @@ NEWEST_ONLY = ("\nNEVER RE-OPEN WHAT IS OPEN: if Google Maps, YouTube or another
                "they really happened. Never say you did not do them, and never apologise for them. If the newest "
                "message is not a request (a fragment, a name, someone talking), answer in one short line and call no tools."
                "\nANYTHING ON THE USER'S SCREEN RIGHT NOW (scroll, click, 'open the first video', 'this page', type into an open window, "
-               "maximize, close a tab): use the pc_* tools on the real screen (pc_snapshot to see it, then pc_click / pc_scroll / pc_type / "
+               "maximize): use the pc_* tools on the real screen (pc_snapshot to see it, then pc_click / pc_scroll / pc_type / "
                "pc_shortcut). Never use open_on_laptop for that: it runs a separate browser the user is not looking at.")
 
 

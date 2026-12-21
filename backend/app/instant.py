@@ -3,7 +3,8 @@
 "scroll down", "a little more", "next tab", "go back", "zoom in", "pause", "again" act on the
 window in front (never the Line bar). Only a whole sentence that is one of these matches; anything
 longer falls through to the normal router, so "scroll a bit and open the first video" still goes
-to the agent. Closing tabs or windows is deliberately not here: that stays with the agent.
+to the agent. Closing a tab, every tab, the window in front or a whole browser is here too, with
+the same rule: only a whole sentence ("close the tabs I don't need" is the agent's).
 """
 from __future__ import annotations
 
@@ -26,11 +27,25 @@ _SKIP_TITLES = {"line", "program manager", "windows input experience", "task swi
 # vk codes used here
 VK = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "tab": 0x09, "t": 0x54, "left": 0x25, "right": 0x27,
       "f5": 0x74, "plus": 0xBB, "minus": 0xBD, "zero": 0x30, "k": 0x4B, "m": 0x4D, "space": 0x20,
-      "home": 0x24, "end": 0x23, "f": 0x46}
+      "home": 0x24, "end": 0x23, "f": 0x46, "f4": 0x73, "w": 0x57}
+
+# "close every tab", "close all the 4 Chrome tabs": Ctrl+Shift+W closes the window with them
+_CLOSE_TABS = (r"close (?:all |every )(?:of )?(?:the |my |these |those |open )?(?:\d+ )?"
+               r"(?:(?:chrome|google chrome|edge|microsoft edge|brave|firefox|browser|current|active|open) )?tabs?"
+               r"(?: in (?:this|that|the) (?:window|browser))?"
+               # without "all / every" only the plural means every tab: "close the tab" is one tab, below
+               r"|close (?:the |my |these |those |open )?(?:\d+ )?"
+               r"(?:(?:chrome|google chrome|edge|microsoft edge|brave|firefox|browser) )?tabs")
+# "close chrome", "close all the edge windows": every window of that browser, the way its X button closes it
+_BROWSERS_TO_CLOSE = (("chrome.exe", r"chrome|google chrome", "Chrome"), ("msedge.exe", r"edge|microsoft edge", "Edge"),
+                      ("brave.exe", r"brave", "Brave"), ("firefox.exe", r"firefox", "Firefox"))
 
 # phrase -> (label shown in the bar, action)
 _FILL = r"(?:please |can you |could you |just |now |ok |okay |and |then )*"
 _RULES: list[tuple[str, str, tuple]] = [
+    (_CLOSE_TABS, "Closing all tabs", ("close_tabs", 0)),
+    (r"close (?:this |the |that |current |active |open )?tab", "Closing this tab", ("close_tabs", 1)),
+    (r"close (?:this|the|that|current) (?:window|app)", "Closing the window", ("close_window", None)),
     (r"scroll (?:down )?(?:a (?:little|bit|little bit)|slightly|a touch)", "Scrolling a little", ("wheel", -3)),
     (r"scroll (?:up )?(?:a (?:little|bit|little bit)|slightly) up|scroll up a (?:little|bit)", "Scrolling up a little", ("wheel", 3)),
     (r"scroll(?: it)? down|go down|page down|down", "Scrolling down", ("wheel", -8)),
@@ -50,6 +65,9 @@ _RULES: list[tuple[str, str, tuple]] = [
     (r"(?:un)?mute(?: (?:it|the video|video|youtube|the youtube(?: video)?|the sound|sound|the audio|audio|this video|that video))?", "Mute", ("video", "m")),
     (r"full ?screen", "Full screen", ("video", "f")),
 ]
+for _exe, _word, _nice in _BROWSERS_TO_CLOSE:
+    _RULES.append((rf"(?:close|exit|quit|shut)(?: (?:all|down))?(?: (?:the|my))? (?:{_word})(?: windows?| browser| tabs?)?",
+                   f"Closing {_nice}", ("close_app", _exe)))
 _MORE = re.compile(r"^(?:again|once more|one more time|(?:a )?(?:little|bit|lil) more|more|keep (?:going|scrolling)|a bit more|do it again)$")
 _last: dict = {"action": None, "at": 0.0, "label": ""}
 
@@ -118,8 +136,9 @@ def _wheel(hwnd: int, notches: int) -> None:
         time.sleep(0.03)
 
 
-def run(action: tuple, hwnd: int, title: str) -> bool:
-    from .win_input import focus
+def run(action: tuple, hwnd: int, title: str) -> bool | str:
+    """Do the action on the window in front. A close returns what really happened, as the words to say."""
+    from .win_input import focus, title as win_title
     focus(hwnd)
     time.sleep(0.08)
     kind, arg = action
@@ -127,6 +146,34 @@ def run(action: tuple, hwnd: int, title: str) -> bool:
         _wheel(hwnd, arg)
     elif kind == "keys":
         _keys(*arg)
+    elif kind == "close_tabs":
+        if not title.lower().endswith(_BROWSERS):
+            return f"{title[:40]} isn't a browser, so it has no tabs to close."     # Ctrl+W there would close a document
+        before = win_title(hwnd)
+        if arg:
+            _keys("ctrl", "w")
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end and _u.IsWindow(hwnd) and win_title(hwnd) == before:
+                time.sleep(0.05)
+            return "Closing this tab." if not _u.IsWindow(hwnd) or win_title(hwnd) != before else "I couldn't close that tab."
+        _keys("ctrl", "shift", "w")            # every tab in this window: Windows closes the window with them
+        from .windows_layout import gone
+        closed, _left = gone([hwnd], 3.0)
+        return "Closed every tab, so that window is gone too." if closed else "I closed every tab, but that window is still open."
+    elif kind == "close_window":
+        _keys("alt", "f4")
+        from .windows_layout import gone
+        closed, _left = gone([hwnd], 3.0)
+        return "Closed that window." if closed else "I sent close, but that window is still open."
+    elif kind == "close_app":
+        from .windows_layout import close_windows
+        out = close_windows(arg)
+        if out["status"] == "failed":
+            return out["error"]
+        name = out["app"].title()
+        if out["still_open"]:
+            return f"Closed {out['closed']} of {out['closed'] + out['still_open']} {name} windows; the rest are still open."
+        return f"Closed {out['closed']} {name} window{'' if out['closed'] == 1 else 's'}."
     elif kind == "video":
         if "youtube" in title.lower():
             _keys(arg)
@@ -135,6 +182,38 @@ def run(action: tuple, hwnd: int, title: str) -> bool:
         else:
             return False            # mute / full screen keys only mean that on YouTube
     return True
+
+
+def close_tabs(count: int = 1) -> dict:
+    """Close tabs in the window in front (never the Line bar): 1 is the tab showing, 2 closes it and the next,
+    0 closes every tab in that window (Ctrl+Shift+W, so the window goes with them)."""
+    hwnd, title = target_window()
+    if not hwnd:
+        return {"status": "failed", "error": "No app window in front to close tabs in."}
+    if not title.lower().endswith(_BROWSERS):
+        return {"status": "failed", "error": f"{title[:60]} isn't a browser, so it has no tabs to close."}
+    if count <= 0:
+        return {"status": "closed", "window": title[:70], "tabs": "all", "said": run(("close_tabs", 0), hwnd, title)}
+    said = []
+    for _ in range(max(1, min(int(count), 9))):
+        if not _u.IsWindow(hwnd):
+            break
+        said.append(run(("close_tabs", 1), hwnd, title))
+    return {"status": "closed" if said else "failed", "window": title[:70], "tabs": len(said),
+            "said": said[-1] if said else "No window left to close tabs in."}
+
+
+def close_windows(app: str = "", count: int = 0) -> dict:
+    """Close whole windows like the X button: every window of `app` ("chrome", "edge", ...), or the front-most
+    `count`; an empty `app` closes the window in front (never the Line bar)."""
+    if app.strip():
+        from .windows_layout import close_windows as _close_app_windows
+        return _close_app_windows(app, count)
+    hwnd, title = target_window()
+    if not hwnd:
+        return {"status": "failed", "error": "No app window in front to close."}
+    said = run(("close_window", None), hwnd, title)
+    return {"status": "closed" if said.startswith("Closed") else "failed", "window": title[:70], "said": said}
 
 
 _BROWSERS = (" - brave", " - google chrome", " - microsoft edge", " - mozilla firefox", " - opera", " - vivaldi", " - arc")
@@ -425,12 +504,12 @@ async def try_handle(text: str) -> str | None:
     done = _step("instant_command", {"label": label, "window": title[:60]})
     t0 = time.perf_counter()
     try:
-        ok = await asyncio.to_thread(run, action, hwnd, title)
+        out = await asyncio.to_thread(run, action, hwnd, title)
     except Exception as e:  # noqa: BLE001
         log.warning("INSTANT %s FAILED on %r: %s", label, title[:60], e)
         done(False)
         return None
-    done(ok)
+    done(bool(out))
     _last.update(action=action, at=time.monotonic(), label=label)
-    log.info("INSTANT %s on %r in %d ms", label, title[:60], (time.perf_counter() - t0) * 1000)
-    return f"{label}."
+    log.info("INSTANT %s on %r -> %r in %d ms", label, title[:60], out, (time.perf_counter() - t0) * 1000)
+    return out if isinstance(out, str) else f"{label}."
