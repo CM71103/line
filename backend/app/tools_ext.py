@@ -17,7 +17,15 @@ async def world_news(topic: str = "", period: str = "day") -> str:
     """What is happening right now: recent news with sources and dates. `topic` can be a subject ("Indian budget",
     "cricket", "RBI rates"); empty gives the top headlines for India and the world. period is day or week. Use this
     for 'what's happening', 'any news on...', 'what's going on with...'. Give the user the two or three facts that
-    matter most and name the source; say when the answer is from the fallback search (no dates)."""
+    matter most and name the source; say when the answer is from the fallback search (no dates).
+    With no news provider connected it returns `provider: "none"` and a `message`: say that sentence, and never present
+    page titles as headlines."""
+    if not webintel.configured():
+        # A basic metasearch returns page titles ("reuters.com reports: World News / Latest Top Stories"), which read as
+        # news but are not: with no key, say what is missing instead (21 Dec audit).
+        sentence = ("No news provider is connected, so I can't read today's news. "
+                    "Add a Tavily key in You → API keys (http://localhost:8080/app2/#you).")
+        return _j({"provider": "none", "configured": False, "answer": sentence, "message": sentence, "results": []})
     try:
         out = await webintel.news(topic, period)
         webintel.announce("world_news", [r["source"] for r in out["results"]])
