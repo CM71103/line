@@ -37,7 +37,8 @@ open opened launch start play pause stop resume close shut quit exit mute unmute
 search find google look show bring take go set make turn send tell call read check summarize summarise explain
 translate remind schedule cancel delete remove move put arrange tile maximize minimize switch next previous back
 forward refresh reload zoom skip copy paste save remember note add create fix run build download upload install
-book order buy pay compare new repeat again louder quieter louder volume brightness lock sleep restart
+book order buy pay compare new repeat again volume brightness lock sleep restart louder quieter brighter darker dim
+softer louder warmer colder faster slower bigger smaller hide unhide focus unfocus
 """.split())
 
 # A sentence that opens with one of these is somebody talking about something, not asking Line for it.
@@ -80,6 +81,10 @@ _ACK = frozenset("ok okay yes yeah yep yup no nope nah sure correct right hmm mm
 # "more", "again", "a little more": a repeat of what Line just did, so it needs an exchange to repeat.
 _CONTINUE = re.compile(r"^(?:that'?s? it|more|a (?:little|bit|bit more|little more)|once more|one more time|again|"
                        r"keep going|keep scrolling|do it again|same again|continue)$", re.I)
+
+# A question, whoever it was aimed at. Line answering one costs nothing; ignoring the owner's costs everything.
+_QUESTION_WORDS = frozenset("what what's whats how when where who why which whose is are was were can could will "
+                            "would do does did should shall may might".split())
 
 # "can you ...", "would you ...", "could you ...": a request wearing a question's clothes.
 _POLITE = re.compile(r"^(?:please\s+)?(?:can|could|would|will|do)\s+you\b", re.I)
@@ -156,16 +161,21 @@ def local(text: str, *, followup: bool = False) -> Verdict | None:
         return Verdict(True, "it answers what Line just said")
     if first in _ACK and _words(t) <= 2:
         return Verdict(False, "a bare yes/ok with nothing of Line's to answer")
+    words = re.findall(r"\w+", t.lower())
     if first in _COMMAND_WORDS or _REQUEST_WORDS.search(t):
         return Verdict(True, "it starts like a request")
+    if _words(t) <= 3 and any(w in _COMMAND_WORDS for w in words):   # "brighter", "a bit louder"
+        return Verdict(True, "a short command, and it names one Line knows")
+    if _TOPICS.search(t):
+        return Verdict(True, "it asks about something Line handles")
     if _understood(t):
         return Verdict(True, "Line understood it as a request")
     if _POLITE.match(t):
         return Verdict(True, "you asked Line to do something")
+    if first in _QUESTION_WORDS:
+        return Verdict(True, "it is a question, and answering one costs nothing")
     if first in _STATEMENT_WORDS:
         return Verdict(False, "it sounds like you talking to someone else")
-    if _TOPICS.search(t):
-        return Verdict(True, "it asks about something Line handles")
     if t.endswith("?"):
         return None                                   # a question with no clear topic: ask the fast model
     if _SCRIPT.search(t):

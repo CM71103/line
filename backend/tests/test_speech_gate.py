@@ -60,6 +60,11 @@ def test_the_owners_three_log_lines_are_ignored():
     "play the latest video of Fireship",
     "what's the weather in Bangalore",
     "can you open chrome",
+    "brighter",
+    "a bit louder",
+    "my github",
+    "whats the time",
+    "how many tabs are open",
 ])
 def test_requests_pass_without_a_model(text, monkeypatch):
     from app.llm import llm
