@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, keystore, line, memory, seed, voice
+from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, guard, keystore, line, memory, seed, voice
 from .config import REPO_DIR, settings
 from .events import bus, task_events
 from .llm import llm
@@ -39,6 +39,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    guard.check_bind()               # never serve an open port: loopback, or a network bind with a token
     if settings.app_env == "production" and (len(settings.app_token) < 24 or settings.app_token.startswith("replace-with-")):
         raise RuntimeError("A random APP_TOKEN of at least 24 characters is required in production")
     keystore.load()                 # keys pasted on the Setup page win over .env
@@ -104,7 +105,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Line", version="1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# The app, the bar and the phone all load from this same server, so the browser needs no cross-origin grant beyond
+# Line's own addresses. A wildcard here let any website the owner visits read this API's answers back.
+app.add_middleware(CORSMiddleware, allow_origins=guard.cors_origins(), allow_methods=["*"], allow_headers=["*"])
 
 try:  # MCP tools (FastMCP) in-process, so they share memory, the supervisor and the phone bridge
     from .mcp_tools import mcp as _mcp
@@ -116,7 +119,9 @@ except Exception as _e:  # backend still works without MCP
 @app.middleware("http")
 async def require_mcp_token(request: Request, call_next):
     if request.url.path == "/mcp" or request.url.path.startswith("/mcp/"):
-        if settings.app_token and request.headers.get("x-equal-token") != settings.app_token:
+        if not guard.origin_allowed(request):
+            return Response(status_code=403)
+        if settings.app_token and not guard.same_token(request.headers.get("x-equal-token")):
             return Response(status_code=401)
         from . import devices
         with devices.request_device(request.headers.get("x-equal-device", "")):
@@ -125,10 +130,16 @@ async def require_mcp_token(request: Request, call_next):
 
 
 def auth(request: Request) -> None:
+    """The gate every API route depends on.
+
+    Order matters: a foreign web page is refused first (guard.check_origin), so a localhost scan from a malicious page
+    gets nothing even when no token is configured; then the token, compared in constant time. An empty token still
+    means "open", but only because guard.check_bind refuses to start a network bind without one (loopback only)."""
+    guard.check_origin(request)
     if not settings.app_token:
         return
     token = request.headers.get("x-equal-token") or request.query_params.get("token")
-    if token != settings.app_token:
+    if not guard.same_token(token):
         raise HTTPException(401, "invalid or missing device token")
     from . import clients
     clients.touch(request)                      # remember which device used the token (see the You page)
@@ -661,7 +672,12 @@ def voice_token(request: Request, device: str = "desktop"):
 @app.websocket(f"{API}/stream")
 async def stream(ws: WebSocket, token: str | None = Query(None), task_id: str | None = Query(None),
                  after: int = Query(0)):
-    if settings.app_token and token != settings.app_token:
+    # A WebSocket is not covered by CORS: any page the owner visits could open this one and read every event
+    # (spoken answers, tool arguments, memory) unless the Origin is checked here.
+    if not guard.origin_allowed(ws):
+        await ws.close(code=4403)
+        return
+    if settings.app_token and not guard.same_token(token):
         await ws.close(code=4401)
         return
     await ws.accept()
@@ -1303,6 +1319,12 @@ def pair_qr(request: Request):
 
 def run() -> None:
     import uvicorn
+    try:
+        guard.check_bind()           # refuse to bind an open door: one sentence, before anything listens
+    except RuntimeError as exc:
+        log.error("%s", exc)
+        print(f"\nLine did not start.\n\n{exc}\n", file=sys.stderr, flush=True)
+        raise SystemExit(2)
     # loop="none": keep asyncio's default loop (Proactor on Windows) so Playwright can spawn the browser.
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets"))
     os.environ["LINE_SERVING"] = "1"
@@ -1420,5 +1442,67 @@ def _listen_watchdog() -> None:
             os._exit(0)
 
 
+_INSTANCE_MUTEX = None             # the open handle is the lock: it lives as long as this process
+
+
+def _claim_instance(wait_s: float = 8.0) -> bool:
+    """One Line per PC. Windows keeps the mutex for us, so a second start finds it and steps aside instead of loading
+    models, opening the database and fighting the first copy over the port (21 Dec: a second `python -m app.main` was
+    alive next to the one serving port 8080). The wait covers a restart, where the process being replaced is still
+    exiting."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import time
+    from ctypes import wintypes
+    global _INSTANCE_MUTEX
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    deadline = perf_counter() + wait_s
+    while True:
+        handle = kernel.CreateMutexW(None, False, f"Local\\LineBackend-{settings.port}")
+        if handle and ctypes.get_last_error() != 183:          # ERROR_ALREADY_EXISTS: a live Line holds it
+            _INSTANCE_MUTEX = handle
+            return True
+        if handle:
+            kernel.CloseHandle(handle)
+        if perf_counter() >= deadline:
+            return False
+        time.sleep(0.5)
+
+
+def _port_in_use(wait_s: float = 10.0) -> bool:
+    """Something already answering where Line wants to listen (a restarting Line frees its port in milliseconds)."""
+    import socket
+    import time
+    deadline = perf_counter() + wait_s
+    while True:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(1.0)
+            in_use = s.connect_ex(("127.0.0.1", settings.port)) == 0
+        if not in_use:
+            return False
+        if perf_counter() >= deadline:
+            return True
+        time.sleep(0.5)
+
+
+def _refuse_second_copy() -> None:
+    """Say, in one plain sentence, why this copy is not starting. A second Line is not a fault: it is already running."""
+    if not _claim_instance():
+        said = (f"Line is already running on this PC (port {settings.port}), so this second copy did not start. "
+                f"Open http://localhost:{settings.port}/app2/ to use the one that is running.")
+    elif _port_in_use():
+        said = (f"Port {settings.port} is already in use by another program, so Line did not start. "
+                "Close that program, or set PORT to a free port in .env.")
+    else:
+        return
+    log.error("%s", said)
+    print(f"\n{said}\n", file=sys.stderr, flush=True)
+    raise SystemExit(0)
+
+
 if __name__ == "__main__":
+    _refuse_second_copy()
     run()

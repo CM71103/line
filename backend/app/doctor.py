@@ -439,6 +439,19 @@ def _writable(directory: Path) -> str:
         return f"{type(exc).__name__}: {exc.strerror or exc}"
 
 
+def _reachable() -> Check:
+    """Who can reach this server. The dangerous pair (a network bind with no token) is one plain sentence, not a log line."""
+    from . import guard
+    problem = guard.bind_problem()
+    if problem:
+        return Check("install", "reachable from", BROKEN, f"open to the network without a token ({settings.host})",
+                     problem, required=True)
+    if guard.on_network():
+        return Check("install", "reachable from", OK,
+                     f"your Wi-Fi, behind an access token ({settings.host})")
+    return Check("install", "reachable from", OK, f"this computer only ({settings.host}); nothing else on your Wi-Fi")
+
+
 async def _install(live: bool = False) -> list[Check]:
     checks: list[Check] = []
     if _port_open(settings.port):
@@ -464,6 +477,7 @@ async def _install(live: bool = False) -> list[Check]:
         else:
             checks.append(Check("install", "Line bar", MISSING, "the bar is not running",
                                 "Open Line from the desktop shortcut (or desktop\\launch_line.pyw).", required=True))
+    checks.append(_reachable())
     problem = _writable(settings.data_dir)
     checks.append(Check("install", "data folder", OK, f"writable ({settings.data_dir})") if not problem
                   else Check("install", "data folder", BROKEN, f"cannot write to {settings.data_dir} ({problem})",
@@ -557,7 +571,7 @@ def lines(report: dict) -> list[str]:
         if not rows:
             continue
         if area == "install":
-            order = {"port ": 0, "web app": 1, "Line bar": 2, "data folder": 3}
+            order = {"port ": 0, "reachable": 1, "web app": 2, "Line bar": 3, "data folder": 4}
             rows.sort(key=lambda r: next((v for k, v in order.items() if r["name"].startswith(k)), 9))
         out.append("")
         out.append(title)

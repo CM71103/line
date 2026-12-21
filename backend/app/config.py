@@ -31,7 +31,10 @@ def _bool(name: str, default: bool) -> bool:
 
 class Settings:
     app_env = _env("APP_ENV", "development")
-    host = _env("HOST", "0.0.0.0")
+    # This computer only, unless the owner asks for more (HOST=0.0.0.0, which then REQUIRES APP_TOKEN: see guard.py).
+    # It used to default to 0.0.0.0, so a stock install served the owner's mail, memory and PC control to the whole
+    # Wi-Fi with no credential at all.
+    host = _env("HOST", "127.0.0.1")
     port = _int("PORT", 8080)
     # Shared secret the Android app sends as `X-Equal-Token` (device pairing). Empty = open (dev only).
     app_token = _env("APP_TOKEN")
