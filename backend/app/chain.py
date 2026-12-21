@@ -27,8 +27,11 @@ _SPLIT = re.compile(r"\s*(?:[,;]\s*(?:and\s+then\s+|and\s+|then\s+|next\s+)?|\b(
 _ON_PHONE = re.compile(r"\s*\b(?:on|in|to)\s+(?:my\s+|the\s+)?(?:phone|mobile)\b[,\s]*|\bmy\s+(?:phone|mobile)\b", re.I)
 _OPEN = re.compile(r"^(?:please\s+)?(?:open|launch|start|bring up|go to|take me to|show me)\s+(?:up\s+)?(.+)$", re.I)
 _PLAY = re.compile(r"^(?:please\s+)?play\s+(.+?)(?:\s+(?:on|in)\s+(youtube|spotify))?$", re.I)
-_SEARCH = re.compile(r"^(?:please\s+)?(?:search|look up|look for|find|google)\s+(?:for\s+)?(.+?)"
-                     r"(?:\s+(?:on|in)\s+(youtube|google|maps|google maps|amazon|flipkart|spotify|github))?$", re.I)
+_SEARCH_VERB = re.compile(r"^(?:please\s+|can\s+you\s+|could\s+you\s+)*(?:search|look\s+up|look\s+for|find|google)\b[\s,]*", re.I)
+_WEB_NOUN = re.compile(r"^(?:(?:on|in|over|across)\s+)?(?:the\s+)?(?:web|internet|online|net)\b[\s,]*", re.I)
+_FOR_WORD = re.compile(r"^for\b[\s,]*", re.I)
+_TRAILING_WEB = re.compile(r"[\s,]*(?:(?:on|in|over|across)\s+)?(?:the\s+)?(?:web|internet|online|net)\b[\s.!?]*$", re.I)
+_SEARCH_SITE = re.compile(r"^(.*?)[\s,]+(?:on|in|at)\s+(youtube|google|maps|google\s+maps|amazon|flipkart|spotify|github)\b[\s.!?]*$", re.I)
 SEARCH_URL = {"youtube": "https://www.youtube.com/results?search_query={q}", "google": "https://www.google.com/search?q={q}",
               "maps": "https://www.google.com/maps/search/{q}", "google maps": "https://www.google.com/maps/search/{q}",
               "amazon": "https://www.amazon.in/s?k={q}", "flipkart": "https://www.flipkart.com/search?q={q}",
@@ -53,6 +56,35 @@ def is_move(text: str) -> bool:
 
 def strip_wake(text: str) -> str:
     return WAKE.sub("", text or "", count=1).strip()
+
+
+def search_parts(clause: str) -> tuple[str, str, bool] | None:
+    """(query, site, said_a_web_word) from 'search the web for line agent harness' -> ('line agent harness', '', True).
+
+    The words that asked for a search are not part of the query: 'the web', the 'for' after it, 'online' at either end.
+    They used to be searched for verbatim (21 Dec: google.com/search?q=the+web+for+line+agent+harness)."""
+    c = clause.strip().strip(" .!?,;")
+    m = _SEARCH_VERB.match(c)
+    if not m:
+        return None
+    rest, on_web = c[m.end():], False
+    while True:                                  # "the web", "for", "online" in whatever order the person said them
+        for pat in (_WEB_NOUN, _FOR_WORD):
+            shorter = pat.sub("", rest, count=1)
+            if shorter != rest:
+                on_web = on_web or pat is _WEB_NOUN
+                rest = shorter
+                break
+        else:
+            break
+    trimmed = _TRAILING_WEB.sub("", rest)
+    on_web = on_web or trimmed != rest
+    rest = trimmed.strip(" ,.!?;")
+    site = ""
+    on_site = _SEARCH_SITE.match(rest)
+    if on_site:                                   # "search pizza on maps": the site is not part of the words to search
+        rest, site = on_site.group(1).strip(" ,.!?;"), on_site.group(2).lower()
+    return (rest, site, on_web) if rest else None
 
 
 _OPEN_AT = re.compile(r"^(open|launch|start)\s+(.+?)\s+(?:on|at|in|to)\s+(?:the\s+)?((?:top|bottom|upper|lower)[\s-]*(?:left|right)|(?:left|right)[\s-]*(?:top|bottom|upper|lower)|left|right)(?:\s+(?:corner|side|quarter|half))?$", re.I)
@@ -189,13 +221,14 @@ def classify(clause: str) -> dict:
         if phone:
             return {"kind": "phone", "app": site, "search": what, "play": True, "label": f"{what} on YouTube (phone)"}
         return {"kind": "web", "urls": [SEARCH_URL[site].format(q=quote_plus(what))], "label": f"{what} on {_nice(site)}"}
-    m = _SEARCH.match(c)
-    if m and not (app_launch.math_expr(m.group(1)) and not m.group(2)):
-        what, site = m.group(1).strip(), (m.group(2) or "google").lower()
+    sp = search_parts(c)
+    if sp and not (app_launch.math_expr(sp[0]) and not sp[1]):
+        what, site = sp[0], sp[1] or "google"
         if phone:
             return {"kind": "phone", "app": site if site != "google" else "chrome", "search": what, "play": False, "label": f"{what} (phone)"}
-        return {"kind": "web", "urls": [SEARCH_URL[site].format(q=quote_plus(what))], "label": f"{what} on {_nice(site)}"}
-    if m or re.match(r"^(?:please\s+)?(?:search|calculate|compute|type|work out)\b", c, re.I):
+        return {"kind": "web", "engine": site, "urls": [SEARCH_URL[site].format(q=quote_plus(what))],
+                "label": f"{what} on {_nice(site)}"}
+    if sp or re.match(r"^(?:please\s+)?(?:search|calculate|compute|type|work out)\b", c, re.I):
         return {"kind": "app", "clause": clause, "label": "the calculator"}
     m = _OPEN.match(c)
     if not m:
@@ -295,6 +328,10 @@ async def try_handle(text: str, device: str) -> str | None:
     parsed = [classify(c) for c in clauses]
     if any(p["kind"] == "unknown" for p in parsed):
         return None                                                              # never half-do a sentence we do not fully understand
+    from . import webintel
+    if len(parsed) == 1 and parsed[0].get("engine") == "google" and webintel.configured():
+        return None                       # a search key is connected: search_web answers with sources and dates
+                                          # instead of opening a Google page (21 Dec audit)
     single_search = (len(parsed) == 1 and parsed[0]["kind"] == "web"
                      and re.match(r"^(?:search|directions?)\b", clauses[0].strip(), re.I))
     single_site = len(parsed) == 1 and parsed[0]["kind"] == "web"     # "open GitHub": the website, at once (the app

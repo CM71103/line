@@ -203,6 +203,15 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
         return Clause(text, "task", 0.9, "plan", device, {})
     if re.search(r"\b(?:world news|global news|(?:whats|what.s|what is) (?:happening|going on) (?:in|around|across) the world|(?:top|latest|today.s) (?:world )?headlines)\b", t):
         return Clause(text, "web_search", 0.98, "tool:world_news", device, {})
+    # "search the web for X", "look up X", "google X", "find X online": a search the person asked for outright. Answered
+    # from the search_web tool (sources and dates) when a search key is connected; the words that asked for the search
+    # are not part of the query (21 Dec: "the web for" went into the Google URL).
+    from . import chain as _chain
+    from . import webintel
+    asked = _chain.search_parts(t)
+    if asked and asked[1] in ("", "google") and (asked[2] or re.match(r"^(?:please\s+|can\s+you\s+)?(?:search|google|look\s+up)\b", t, re.I)) \
+            and webintel.configured():
+        return Clause(text, "web_search", 0.92, "tool:search_web", device, {"query": asked[0]})
     if re.search(SEARCH, t) or re.search(r"^(what|who|when|where|why|how|which)\b.{6,}", t):
         return Clause(text, "web_search", 0.7, "tool:search_web", device, {"query": text})
     if re.fullmatch(r"(?:(?:thanks|thank you|thankyou|thx|dhanyavad(?:alu)?)[\s,.!?]*)+(?:so much|boss|friday)?[\s,.!?]*", t):
