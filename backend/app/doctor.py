@@ -452,6 +452,25 @@ def _reachable() -> Check:
     return Check("install", "reachable from", OK, f"this computer only ({settings.host}); nothing else on your Wi-Fi")
 
 
+def _livekit_keys() -> Check:
+    """The live-voice server ships with its published dev key pair. Harmless while it listens on this computer only;
+    with a phone on the Wi-Fi it means anyone who can reach port 7880 can mint a token and join the call."""
+    if not settings.voice_live_enabled:
+        return Check("voice", "live voice keys", PAUSED, "live voice is switched off (push-to-talk only)")
+    if settings.livekit_api_key == "devkey" and settings.livekit_api_secret == "secret":
+        return Check("voice", "live voice keys", MISSING,
+                     "the published dev key pair (devkey/secret): fine on this computer only" if not guard_network()
+                     else "the published dev key pair while the voice server is on your Wi-Fi",
+                     "Set LIVEKIT_API_KEY and LIVEKIT_API_SECRET (32+ random characters) and start LiveKit with the same "
+                     "pair before using live voice from your phone.")
+    return Check("voice", "live voice keys", OK, "a key pair of your own")
+
+
+def guard_network() -> bool:
+    from . import guard
+    return guard.on_network()
+
+
 async def _install(live: bool = False) -> list[Check]:
     checks: list[Check] = []
     if _port_open(settings.port):
@@ -478,6 +497,7 @@ async def _install(live: bool = False) -> list[Check]:
             checks.append(Check("install", "Line bar", MISSING, "the bar is not running",
                                 "Open Line from the desktop shortcut (or desktop\\launch_line.pyw).", required=True))
     checks.append(_reachable())
+    checks.append(_livekit_keys())
     problem = _writable(settings.data_dir)
     checks.append(Check("install", "data folder", OK, f"writable ({settings.data_dir})") if not problem
                   else Check("install", "data folder", BROKEN, f"cannot write to {settings.data_dir} ({problem})",
