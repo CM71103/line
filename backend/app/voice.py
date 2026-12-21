@@ -120,7 +120,31 @@ def echoes_hints(text: str, terms: list[str]) -> bool:
 
 
 async def transcribe(audio: bytes, filename: str, content_type: str, language: str | None = None,
-                     use_keyterms: bool = True, correct: bool | None = None, timeout: float = 45) -> dict:
+                     use_keyterms: bool = True, correct: bool | None = None, timeout: float = 45,
+                     *, talk_key: bool = False, followup: bool = False) -> dict:
+    """Recognize the clip, then answer whether it was meant for Line at all (see speech_gate).
+
+    This is the one door every spoken request comes through (the bar, the phone, a live call), so the
+    addressed-to-agent judgement belongs here, next to the other noise filters, rather than in each caller. When the
+    sentence was not aimed at Line, `text` comes back empty -- no caller can act on it by accident -- and `heard`
+    keeps what was said so the bar can show it. `talk_key` (you held the talk key or turned the mic on by hand) and
+    "Hey Line" always pass; a clear command never waits for a model."""
+    out = await _transcribe(audio, filename, content_type, language, use_keyterms, correct, timeout)
+    if out.get("text"):
+        from . import speech_gate
+        verdict = await speech_gate.judge(out["text"], talk_key=talk_key, followup=followup)
+        out.update(verdict.as_dict())
+        if verdict.addressed:
+            log.info("speech gate: passed (%s, %.0f ms) | %r", verdict.by, verdict.ms, out["text"][:60])
+        else:
+            log.info("speech gate: not for Line (%s, %.0f ms) | %r", verdict.by, verdict.ms, out["text"][:60])
+            out["heard"] = out["text"]
+            out["text"] = ""
+    return out
+
+
+async def _transcribe(audio: bytes, filename: str, content_type: str, language: str | None = None,
+                      use_keyterms: bool = True, correct: bool | None = None, timeout: float = 45) -> dict:
     """Optionally use contact names as hints and correct recognized names locally."""
     correct = use_keyterms if correct is None else correct
     if not configured():

@@ -144,6 +144,16 @@ def health():
             "voice": voice.configured(), "telephony": settings.telephony_enabled}
 
 
+@app.get(f"{API}/doctor", dependencies=[Depends(auth)])
+async def doctor(probe: bool = Query(True)):
+    """What Line is missing right now, in plain words (the same report as `python -m app.doctor`).
+
+    `probe=0` answers from what the running server already knows (the bar's heartbeat, PC control's state) without
+    calling any provider, so the command line tool can ask it and then run its own probes."""
+    from . import doctor as _doctor
+    return await _doctor.run(live=True, probe=probe)
+
+
 @app.get(f"{API}/config", dependencies=[Depends(auth)])
 def config():
     return {"llm_providers": llm.active(), "browser_mode": settings.browser_mode, "voice_stt": voice.configured(),
@@ -595,7 +605,9 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
             # the channel name included. Ask for them explicitly (keyterms=true) only where they help.
             keyterms = False
         result = await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
-                                        language, use_keyterms=keyterms, timeout=timeout)
+                                        language, use_keyterms=keyterms, timeout=timeout,
+                                        talk_key=request.headers.get("x-equal-talk-key") == "1",
+                                        followup=request.headers.get("x-equal-followup") == "1")
         trace.update(model=result.get("model"), language=result.get("language_code"), ok=True)
         return result
     except voice.VoiceUnavailable as e:

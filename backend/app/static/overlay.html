@@ -489,6 +489,7 @@ let preroll = [], noiseFloor = 0.003, onset = 0;
 const FRAME_MS = 30;
 // Mic sensitivity, in the middle: not so low that room noise starts a capture (latency, junk to STT), not so high you must shout.
 let lastVoice = Date.now();
+let micByHandAt = 0;                                     // when you last turned the mic on by hand (the talk key)
 setInterval(() => {                                      // an open mic never stays open on its own: off after a quiet minute and a half
   if (micOn && !busy && !playback && !capture && Date.now() - lastVoice > (HEAD ? 45000 : 90000)) {
     muteLine(); status("Mic off after a quiet minute", "idle");
@@ -556,7 +557,7 @@ async function toggleCall(byHand) {
   const epoch = ++micEpoch;
   micOn = true;
   if (IN_BUBBLE) lastExchange = Date.now();                // tapping the mic is intent enough: the first sentence needs no "Hey Friday"
-  if (byHand === true) inFlow = true;                      // you unmuted by hand: talk in a flow, commands need no "Hey Line" (18 Dec)
+  if (byHand === true) { inFlow = true; micByHandAt = Date.now(); }   // you unmuted by hand: the talk key, then a flow (18 Dec)
   tr("mic.on", { epoch });
   micButton();
   if (!busy) status("Opening microphone…", "listening");
@@ -820,6 +821,12 @@ function hasRequestWord(text) {
   const words = (text || "").toLowerCase().split(/[^\p{L}\p{M}\p{N}']+/u).filter(Boolean);
   return words.some((w) => CMD_WORDS.has(w)) || REQUEST_WORDS.test(text || "");
 }
+function ignoredBecause(heard, why) {
+  tr("wake.ignored", { text: heard.slice(0, 40), reason: why });
+  status("Heard “" + clip(heard, 30) + "” · not meant for Line", micOn ? "listening" : "idle");
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Line”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
+}
 async function runTurn(input, spoken) {
   const turn = ++turnNumber;
   if (turnTask) oldTasks.add(turnTask);
@@ -842,11 +849,20 @@ async function runTurn(input, spoken) {
       const t0 = performance.now();
       const form = new FormData();
       form.append("audio", input, "speech.wav");
+      // You held the head, held the mic, or turned the mic on by hand a moment ago: that is the talk key. Line takes
+      // that sentence without asking whether it was meant for it. Otherwise it may follow up on its own last answer.
+      const talkKey = HEAD || hold || (micByHandAt && Date.now() - micByHandAt < 15000);
+      const followup = Date.now() - lastExchange < 60000;
       const transcript = await (await api("/api/v1/voice/transcribe",
-        { method: "POST", body: form, headers: { "X-Equal-Surface": "line" } }, 12000)).json();
+        { method: "POST", body: form, headers: { "X-Equal-Surface": "line", ...(talkKey ? { "X-Equal-Talk-Key": "1" } : {}),
+          ...(followup ? { "X-Equal-Followup": "1" } : {}) } }, 12000)).json();
       text = transcript.text?.trim();
       language = transcript.language_code;
       tr("stt.result", { ms: Math.round(performance.now() - t0), chars: (text || "").length, lang: language, text: (text || "").slice(0, 40) });
+      if (!text && transcript.heard) {                   // Line heard the room, not you: say so, and do nothing
+        ignoredBecause(transcript.heard, transcript.addressed_by || "it was not meant for Line");
+        return;
+      }
       if (!text) { tr("stt.empty", {}); status("Didn't catch that", "idle"); return; }
       if (!wakeReason(text) && wakeTail(text)) text = wakeTail(text);   // talk before "Hey Line" is dropped, the command after it is kept
       if (mediaPlaying && (wakeReason(text) || wakeTail(text))) {        // a video is playing: its speech runs on after yours,
@@ -854,11 +870,9 @@ async function runTurn(input, spoken) {
         const first = (body.match(/^.*?[.?!](?=\s|$)/u) || [body])[0];  // so only your first sentence after "Hey Line" counts
         if (first && first !== body) { tr("media.trim", { kept: first.slice(0, 40) }); text = "Hey Line, " + first; }
       }
-      if (!addressed(text)) {                                // not meant for Line: ignored, nothing saved, and you are told why
-        tr("wake.ignored", { text: text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
-        status("Heard “" + clip(text, 30) + "” · say “Hey Line” first", micOn ? "listening" : "idle");
-        clearTimeout(settleTimer);
-        settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Line”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
+      // An older backend says nothing about whether it was meant for Line; then this page decides (see addressed()).
+      if (transcript.addressed === undefined && !addressed(text)) {
+        ignoredBecause(text, "no wake phrase and no recent answer to follow up on");
         return;
       }
       if (!text.replace(/^[\s,.!?]*(?:hey|hi|hai|hay|hello|ok|okay|yo)?[\s,.!]*(?:line|lyne|lain|lion|friday)?[\s,.!?]*$/iu, "")) {

@@ -149,11 +149,11 @@ export async function startConversation({ onLevel = () => {}, onHeard = () => {}
   return stop;
 }
 
-export async function transcribe(blob) {
+export async function transcribe(blob, extra = {}) {
   const fd = new FormData();
   fd.append("audio", blob, blob.type.includes("wav") ? "speech.wav" : blob.type.includes("mp4") ? "speech.mp4" : "speech.webm");
   const r = await fetch(BASE + "/api/v1/voice/transcribe", {
-    method: "POST", body: fd, headers: headers(), signal: AbortSignal.timeout(20000),
+    method: "POST", body: fd, headers: { ...headers(), ...extra }, signal: AbortSignal.timeout(20000),
   });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
   return r.json();

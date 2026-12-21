@@ -206,10 +206,18 @@ export default function Talk({ visible }) {
     try {
       trace("stt.request", { bytes: blob.size });
       const t0 = performance.now();
-      const j = await transcribe(blob);
+      const followup = Date.now() - (lastExchange.current || 0) < 60000;
+      const j = await transcribe(blob, followup ? { "X-Equal-Followup": "1" } : {});
       trace("stt.result", { ms: Math.round(performance.now() - t0), chars: (j.text || "").length, lang: j.language_code, text: (j.text || "").slice(0, 40) });
       if (j.error) throw new Error(j.error);
-      if (j.text && !addressed(j.text, lastExchange.current)) {
+      if (j.heard) {                                     // the backend heard the room, not you: say so, act on nothing
+        trace("wake.ignored", { text: j.heard.slice(0, 40), reason: j.addressed_by || "not meant for Line" });
+        setStatus("Heard “" + j.heard.slice(0, 30) + "” · not meant for Line");
+        setTimeout(() => { if (convoOn.current && !busy.current) setStatus("Listening for “Hey Friday”…"); }, 4000);
+        setMood("listening");
+        return;
+      }
+      if (j.text && j.addressed === undefined && !addressed(j.text, lastExchange.current)) {
         /* not meant for Line (a script you are recording, a room conversation): ignored, nothing is saved, and you are told why */
         trace("wake.ignored", { text: j.text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
         setStatus("Heard “" + j.text.slice(0, 30) + "” · say “Hey Friday” first");
@@ -270,12 +278,13 @@ export default function Talk({ visible }) {
         setStatus("Understanding…");
         try {
           const got = await stop();
-          const j = got instanceof Blob ? await transcribe(got) : got;      // the phone app returns the transcript itself
+          // Pressing the mic is the talk key: what you say next is addressed to Line, whatever it looks like.
+          const j = got instanceof Blob ? await transcribe(got, { "X-Equal-Talk-Key": "1" }) : got;
           if (j.error) throw new Error(j.error);
           if (j.text) await send(j.text, true, j.language_code);
           else {
             setMood("idle");
-            setStatus("Didn't catch that");
+            setStatus(j.heard ? "Heard “" + j.heard.slice(0, 30) + "” · not meant for Line" : "Didn't catch that");
           }
         } catch (e) {
           setMood("idle");
