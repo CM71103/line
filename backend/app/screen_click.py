@@ -83,7 +83,7 @@ async def locate(hwnd: int, target: str) -> tuple[int, int, str] | None:
               'pixel centre of the thing to click. If it is not visible, reply {"x": null}.')
     resp = await p._get().chat.completions.create(
         model=p._fast, max_completion_tokens=1200,        # room even if the model thinks first (300 ran out: empty answer)
-        extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,   # OpenRouter: answer, don't think
+        extra_body=p.no_think(),          # OpenRouter only: answer, don't think (other endpoints 400 on it)
         messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
                                                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
     raw = (resp.choices[0].message.content or "").strip()
@@ -161,7 +161,7 @@ async def _find(p, hwnd: int, words: str) -> tuple[int, int, str] | None:
               'at the centre of that item, or {"x": null, "why": "<at most 8 words>"} if it is not on this screen.')
     resp = await p._get().chat.completions.create(
         model=p._fast, max_completion_tokens=1200,        # room even if the model thinks first (300 ran out: empty answer)
-        extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,   # OpenRouter: answer, don't think
+        extra_body=p.no_think(),          # OpenRouter only: answer, don't think (other endpoints 400 on it)
         messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
                                                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
     raw = (resp.choices[0].message.content or "").strip()
@@ -205,7 +205,7 @@ async def _refine(p, img, origin, point, what: str, words: str) -> tuple[int, in
     try:
         resp = await p._get().chat.completions.create(
             model=p._fast, max_completion_tokens=600,
-            extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,
+            extra_body=p.no_think(),
             messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
                                                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
         raw = (resp.choices[0].message.content or "").strip()

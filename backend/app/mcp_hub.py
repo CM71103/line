@@ -173,6 +173,32 @@ async def _approved(server: str, real: str, args: dict) -> bool:
     return bool(decision.get("approved"))
 
 
+# Windows-MCP's Click, Type and Move are the tools that need a place to act on ("Provide either loc or label"), and
+# the quick model drops that argument on a page it has just been handed (21 Dec: pc_type {"text": "youtube.com"} and
+# {"text": "music"} both failed after 5.6 s, then it tried again, and the turn ended in "I hit a system restriction").
+_NEEDS_TARGET = ("click", "type", "move")
+
+
+def _pointer() -> tuple[int, int]:
+    """The real mouse position, which is where the model means by "here" (Windows-MCP's Scroll already falls back to it)."""
+    import ctypes
+    from ctypes import wintypes
+    p = wintypes.POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(p))    # noqa: it never fails for the calling thread's desktop
+    return int(p.x), int(p.y)
+
+
+def _with_target(real: str, args: dict) -> dict:
+    """Give a target-less Click/Type/Move the pointer as its target, and say so in the answer."""
+    if real.lower() not in _NEEDS_TARGET or args.get("loc") or args.get("label") not in (None, ""):
+        return args
+    try:
+        x, y = _pointer()
+    except Exception:                                          # not Windows, or no desktop: let the tool answer
+        return args
+    return {**args, "loc": [x, y], "_pointer_default": True}
+
+
 async def call(name: str, args: dict, timeout: float = 120) -> str:
     """Run a hub tool from any event loop. Returns the text the server sent back. If PC control reports that its
     on-screen indicator broke (it then refuses every later call), restart it and try the call once more."""
@@ -183,10 +209,32 @@ async def call(name: str, args: dict, timeout: float = 120) -> str:
     return text
 
 
+_BUSY = ("NOT DONE, and this is not a fault: the person is at the PC right now (they are moving the mouse or typing), so "
+         "Windows gives the mouse and keyboard to them and nothing was clicked or typed. Retrying now fails the same way. "
+         "Say in one short sentence that you stopped because they are using the PC, and offer to do it when they step "
+         "away. Do not call other pc_ tools to get around it.")
+
+
+def _plain(text: str) -> str:
+    """Windows-MCP's own JSON refusals as one sentence the model can pass on: `USER_CONTROL` is the person at the desk,
+    not a broken tool, and it used to reach the user as "I hit a system restriction"."""
+    if "USER_CONTROL" in text:
+        return _BUSY
+    if "TAKEOVER_PENDING" in text:
+        return ("NOT DONE: Windows is showing its 'Line can take control?' prompt and the person has not answered it yet. "
+                "Nothing was clicked or typed. Wait for them to allow it.")
+    if "Either loc or label must be provided" in text:
+        return ("ERROR: that tool needs a place to act on: pass loc=[x, y] from pc_snapshot, or the element's label. "
+                "Nothing was clicked or typed.")
+    return text
+
+
 async def _call_once(name: str, args: dict, timeout: float) -> str:
     if name not in _tools:
         return json.dumps({"status": "unavailable", "message": "PC control is restarting; try again in a moment."})
     server, real, _ = _tools[name]
+    args = _with_target(real, dict(args or {}))
+    on_pointer = args.pop("_pointer_default", False)
     if needs_approval(real, args) and not await _approved(server, real, args):
         return json.dumps({"status": "cancelled", "message": "The user did not approve this on their PC, so nothing was done."})
     session = _sessions.get(server)
@@ -220,8 +268,11 @@ async def _call_once(name: str, args: dict, timeout: float) -> str:
             parts.append(c.text)
         elif kind == "image":
             parts.append("(a screenshot was taken; use the element list above to act)")
-    text = "\n".join(parts).strip()
+    text = _plain("\n".join(parts).strip())
     failed = bool(getattr(r, "is_error", False) or getattr(r, "isError", False))
     if failed:
         text = "ERROR: " + text
+    if on_pointer:
+        text += (" (no loc or label was given, so the mouse pointer at " + ", ".join(str(v) for v in args["loc"])
+                 + " was used as the target)")
     return logged(not failed, text or "(no output)")
