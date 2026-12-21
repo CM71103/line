@@ -22,3 +22,53 @@ def test_no_point_is_no_point():
     assert screen_click._pixels({"x": None}, 100, 100) is None
     assert screen_click._pixels({}, 100, 100) is None
     assert screen_click._pixels({"x": True, "y": 5}, 100, 100) is None
+
+
+class _Busy(Exception):
+    """What the OpenAI SDK raises for a 503: it carries the status code."""
+    status_code = 503
+
+
+class _Model:
+    """A provider whose fast model fails the way Google's does when it is busy."""
+
+    name = "compat"
+    _fast = "fast-model"
+    _smart = "smart-model"
+
+    def __init__(self):
+        self.calls: list[dict] = []
+        self.chat = type("C", (), {"completions": type("D", (), {"create": self._create})()})()
+
+    async def _create(self, **kwargs):
+        self.calls.append(kwargs)
+        if kwargs["model"] == self._fast:
+            raise _Busy("Error code: 503")
+        return type("R", (), {"choices": [type("X", (), {"message": type("M", (), {"content": '{"x": 500, "y": 500}'})()})()]})()
+
+    def _get(self):
+        return self
+
+    def no_think(self):
+        return None
+
+
+def test_a_busy_model_is_replaced_by_the_smart_one():
+    import asyncio
+    p = _Model()
+    p._smart = "smart-model"
+    p.calls.clear()
+
+    async def run():
+        return await screen_click._ask(p, "where?", "AAAA")
+    resp = asyncio.run(run())
+    assert [c["model"] for c in p.calls] == ["fast-model", "smart-model"]
+    assert resp is not None
+
+
+def test_every_attempt_has_its_own_short_budget():
+    import asyncio
+    p = _Model()
+    p.calls.clear()
+    asyncio.run(screen_click._ask(p, "where?", "AAAA"))
+    assert all(c["timeout"] <= 20 for c in p.calls)

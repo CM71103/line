@@ -68,15 +68,18 @@ def _pixels(d: dict, w: int, h: int) -> tuple[int, int] | None:
     return round(d["x"] / GRID * w), round(d["y"] / GRID * h)
 
 
-async def _ask(p, prompt: str, b64: str, max_tokens: int = 1200):
+async def _ask(p, prompt: str, b64: str, max_tokens: int = 1200, timeout: float = 15.0):
     """One vision question. The fast model first, the smart one if it is unavailable: Google's free tier answers 503
     'high demand' often enough that a single model made every look-and-click a coin toss (21 Dec: three of four looks
-    hit it, and the owner was told "I can't see that on your screen" while the page was right there)."""
+    hit it, and the owner was told "I can't see that on your screen" while the page was right there).
+
+    Each attempt gets its own short budget: a look that waits on a busy provider took 160 s for "open new tab" once,
+    and a person waiting for a click has no patience for that. A look that runs out of time now says so at once."""
     models = [p._fast] if p._smart == p._fast else [p._fast, p._smart]
     for model in models:
         try:
             return await p._get().chat.completions.create(
-                model=model, max_completion_tokens=max_tokens,
+                model=model, max_completion_tokens=max_tokens, timeout=timeout,
                 extra_body=p.no_think(),          # OpenRouter only: answer, don't think (other endpoints 400 on it)
                 messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
                                                        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
