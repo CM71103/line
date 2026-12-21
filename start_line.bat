@@ -3,8 +3,13 @@ title Line launcher
 rem Starts everything locally: LiveKit OSS server, backend (API + MCP tools), live voice agent, Line bar.
 cd /d "%~dp0"
 
-echo [1/5] LiveKit server (self-hosted, dev keys)...
-start "LiveKit" cmd /k "tools\livekit\livekit-server.exe --dev --bind 0.0.0.0"
+echo [1/5] LiveKit server (self-hosted, dev keys, this computer only)...
+rem --dev means the key pair is the published default (devkey/secret), so anyone who can reach port 7880 can mint a
+rem token, list the rooms and join a live call. Keep it on loopback like the backend. To use live voice from your phone
+rem on the same Wi-Fi, start it yourself with a real key pair instead:
+rem   livekit-server.exe --bind 0.0.0.0 --keys "line: <32+ random characters>"
+rem and put the same LIVEKIT_API_KEY / LIVEKIT_API_SECRET in .env.
+start "LiveKit" cmd /k "tools\livekit\livekit-server.exe --dev --bind 127.0.0.1"
 
 echo [2/5] Line backend on http://localhost:8080 ...
 rem one Line only: a second backend would fail on the port with the reason hidden in a log, so check first

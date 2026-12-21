@@ -1327,6 +1327,7 @@ def run() -> None:
         raise SystemExit(2)
     # loop="none": keep asyncio's default loop (Proactor on Windows) so Playwright can spawn the browser.
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets"))
+    guard.redact_tokens()            # after uvicorn builds its loggers: no `token=` in the access log, ever
     os.environ["LINE_SERVING"] = "1"
     if sys.platform == "win32":
         _keep_accepting()

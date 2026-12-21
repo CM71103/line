@@ -17,6 +17,8 @@ def test_changes_to_the_system_need_approval():
     assert not mcp_hub.needs_approval("Registry", {"mode": "get"})
     assert not mcp_hub.needs_approval("Click", {"label": 3})
     assert not mcp_hub.needs_approval("App", {"mode": "launch", "name": "Camera"})
+    # launch_executable takes a program, its arguments and a working directory: PowerShell under another name
+    assert mcp_hub.needs_approval("App", {"mode": "launch_executable", "executable": "cmd.exe", "args": ["/c", "x"]})
 
 
 def test_start_does_nothing_under_tests():

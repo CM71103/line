@@ -152,8 +152,14 @@ def status() -> dict[str, dict]:
 
 # ---- Line's rule: changes to the system wait for the user's Yes ----
 def needs_approval(real: str, args: dict) -> bool:
+    """The tools that can run something of their own choosing, or destroy the user's data, wait for their Yes.
+
+    `App` is here for mode="launch_executable": it takes an executable, its arguments and a working directory, which is
+    PowerShell with a different name (it was ungated until this, so "changes to the system wait for your Yes" had a
+    hole you could drive a truck through)."""
     mode = str(args.get("mode", "")).lower()
     return (real == "PowerShell"
+            or (real == "App" and mode == "launch_executable")
             or (real == "Registry" and mode in ("set", "delete"))
             or (real == "FileSystem" and mode in ("write", "copy", "move", "delete"))
             or (real == "Process" and mode == "kill"))

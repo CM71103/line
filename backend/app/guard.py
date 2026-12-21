@@ -20,6 +20,8 @@ that carries the token only to a viewer who already has it (see `pair.py`).
 from __future__ import annotations
 
 import hmac
+import logging
+import re
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
@@ -98,6 +100,33 @@ def check_origin(request: Request) -> None:
     """Refuse a request that a foreign web page made, before the token is even looked at."""
     if not origin_allowed(request):
         raise HTTPException(403, "This request came from another website. Line only answers its own pages.")
+
+
+# ---- the access token must not end up in a log file --------------------------------------------------------------
+_TOKEN_IN_TEXT = re.compile(r"((?:[?&]token=|X-Equal-Token:\s*))([^&\s\"'<>]+)", re.I)
+
+
+class RedactTokens(logging.Filter):
+    """The token travels in the query string of a phone's pairing link (`/app2/?token=…`), and Uvicorn writes the full
+    request line to its access log, which the desktop launcher sends to backend/data/line_app.err.log and a container
+    sends to `docker logs`. So every `token=` is rewritten on the way out instead of hoping nobody reads the file."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str) and "token" in record.msg.lower():
+            record.msg = _TOKEN_IN_TEXT.sub(lambda m: m.group(1) + "<redacted>", record.msg)
+        if record.args:
+            record.args = tuple(_TOKEN_IN_TEXT.sub(lambda m: m.group(1) + "<redacted>", a) if isinstance(a, str) else a
+                                for a in record.args)
+        return True
+
+
+def redact_tokens() -> None:
+    redactor = RedactTokens()
+    for name in ("", "uvicorn", "uvicorn.access", "uvicorn.error", "equal"):
+        logger = logging.getLogger(name)
+        logger.addFilter(redactor)
+        for handler in logger.handlers:
+            handler.addFilter(redactor)                     # a record that arrives by propagation skips logger filters
 
 
 def cors_origins() -> list[str]:
