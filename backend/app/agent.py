@@ -11,9 +11,14 @@ in plain code, so behaviour is bounded and repeatable:
   safety       approvals / recipient policy / memory quarantine / device queue live INSIDE the tools, not in the prompt
   trace        every step and tool call is published (agent.step, mcp.call, mcp.result) for the trace page and evals
 
+  answering    only after the tool outcomes are known; an answer that claims an action no result in this turn backs is
+               sent back once for a rewrite, and sentences that still have no result behind them are dropped
+
 Failure policy (class -> action):
   schema_violation  bad arguments   -> not executed; the error goes back to the model; at most 2 corrections per run
   transient         network/OS error-> retry with capped backoff (0.4 s, 0.8 s) ONLY for read-only tools
+  asked             a question card -> the person has not answered yet: control returns AT ONCE, the call carries on in the
+                                       background for when they do answer, and the model may only say it is waiting on them
   timeout           deadline passed -> read-only: report; side-effect tool: it keeps running, say "still running"
   tool_error        tool said no    -> returned to the model verbatim; it must tell the user honestly
   loop              same call again -> refused; third repeat halts the run
@@ -45,6 +50,7 @@ TOOL_DEADLINE_S = 25.0
 MAX_CORRECTIONS = 2
 RETRY_BACKOFF = (0.4, 0.8)
 RESULT_CHARS = 3500
+_running: set[asyncio.Future] = set()      # calls still working for the person after Line has answered them
 
 SYSTEM = """You are Line, a personal assistant. Match the user's English, Telugu, Hindi or mix and respond briefly.
 Use the current device for device actions. From the PC, use the phone only when the latest user request explicitly
@@ -115,6 +121,12 @@ async def tool_specs() -> dict[str, dict]:
             # agent improvise through the browser and claim "I've started checking your portfolio" / "preparing the order".
             if t.name == "summarize_inbox":
                 continue                  # read_inbox + the agent's own summary is faster; the background digest stays for run_task plans
+            if t.name == "answer_approval":
+                # The approval gate is only worth having if the model cannot open it. This tool lets whichever model is
+                # holding the conversation record a yes, which is exactly what a page, a mail body or a confused turn
+                # could aim at, so it stays out of this loop: the person taps the card (or says yes to the live voice
+                # worker, which reaches the tool over /mcp directly and keeps it).
+                continue
             ann = getattr(t, "annotations", None)
             _specs[t.name] = {"description": (t.description or "")[:1000],
                               "schema": t.input_schema or {"type": "object", "properties": {}},
@@ -149,6 +161,300 @@ async def _invoke(name: str, args: dict) -> str:
     return text[:RESULT_CHARS] or "(no output)"
 
 
+class AskWatch:
+    """Notices the moment one of this turn's tool calls puts a question on screen for the person.
+
+    A tool that needs the user (the video picks, an area, a send to approve, a PC command to allow) publishes
+    `approval.requested` and then waits — up to 75 s. Line must not sit on that: the person hears the question, and the
+    spoken answer says it is waiting. The call itself keeps running and finishes when they answer."""
+
+    def __init__(self, task_id: str | None, session_id: str | None) -> None:
+        self.task_id, self.session_id = task_id, session_id
+        self.event = asyncio.Event()
+        self.question: dict = {}
+        self._task: asyncio.Future | None = None
+
+    def start(self) -> "AskWatch":
+        self._task = asyncio.ensure_future(self._watch())
+        return self
+
+    async def _watch(self) -> None:
+        q = bus.subscribe("*")
+        try:
+            while True:
+                event = await q.get()
+                if event.get("type") != "approval.requested":
+                    continue
+                mine = (bool(self.task_id) and event.get("task_id") == self.task_id) or \
+                       (bool(self.session_id) and event.get("session_id") == self.session_id)
+                if not mine:
+                    continue
+                self.question = event.get("data") or {}
+                self.event.set()
+                return
+        finally:
+            bus.unsubscribe(q, "*")
+
+    def asked_result(self) -> str:
+        q = str(self.question.get("title") or self.question.get("action_type") or "").strip()
+        what = f' They were asked: "{q}".' if q else ""
+        return json.dumps({"status": "asked", "question": q,
+                           "message": f"You put a question to the user and they have not answered it yet.{what} "
+                                      "Nothing has happened: say in one short sentence that you are waiting on their answer."})
+
+    async def stop(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+
+
+def _continue(job: asyncio.Future) -> None:
+    """Keep a tool call alive after Line has answered: it finishes when the person answers, and a failure is logged, never lost."""
+    _running.add(job)
+
+    def finished(f: asyncio.Future) -> None:
+        _running.discard(f)
+        if not f.cancelled() and f.exception() is not None:
+            log.warning("  TOOL finished after the answer: %s", f.exception())
+    job.add_done_callback(finished)
+
+
+# ---- what an answer may claim --------------------------------------------------------------------------------------
+# Every sentence that says Line did something must be backed by a tool result from this same turn (or an earlier reply that
+# really happened). This is code, not a prompt: a model can talk its way around wording, not around a check.
+_CLAIM_VERBS = {
+    "open": "open", "opened": "open", "opens": "open", "launch": "open", "launched": "open", "started": "open",
+    "play": "play", "played": "play", "playing": "play", "plays": "play",
+    "send": "send", "sent": "send", "emailed": "send", "messaged": "send", "shared": "send", "posted": "send",
+    "add": "add", "added": "add", "todo": "add", "saved": "save", "save": "save", "remembered": "save",
+    "set": "set", "scheduled": "schedule", "schedule": "schedule", "reminded": "schedule",
+    "closed": "close", "close": "close", "clicked": "click", "tapped": "click", "pressed": "click",
+    "typed": "type", "scrolled": "scroll", "moved": "move",
+    "deleted": "delete", "removed": "delete", "cancelled": "delete", "canceled": "delete",
+    "paid": "pay", "ordered": "order", "booked": "book", "bought": "buy", "downloaded": "download",
+    "installed": "install", "created": "create", "searched": "search", "googled": "search",
+}
+_FAMILY_WORDS = {
+    "open": ("open", "launch", "bring"), "play": ("play", "watch"),
+    "send": ("send", "mail", "message", "whatsapp", "share", "post"),
+    "add": ("add", "todo", "reminder", "memory", "remember"), "save": ("save", "memory", "remember", "profile"),
+    "set": ("set", "schedul", "reminder"), "schedule": ("schedul", "reminder"), "close": ("close", "shut"),
+    "click": ("click", "tap", "pc_"), "type": ("type", "pc_"), "scroll": ("scroll", "pc_"), "move": ("move", "window"),
+    "delete": ("delet", "remov", "cancel"), "pay": ("pay", "order", "groww"), "order": ("order", "groww"),
+    "book": ("book",), "buy": ("buy", "order", "groww"), "download": ("download",), "install": ("install", "app"),
+    "create": ("creat", "add", "schedul"), "search": ("search", "news", "web", "google"),
+}
+# Nouns that belong to a family itself ("saved to memory", "opened the page"): they need no evidence, because saying them
+# adds nothing the tool did not already say.
+_FAMILY_NOUNS = {
+    "open": frozenset({"site", "website", "page", "browser", "tab", "window", "app", "link", "home", "address"}),
+    "play": frozenset({"video", "videos", "song", "songs", "youtube", "music", "channel", "movie", "track", "playlist"}),
+    "send": frozenset({"email", "mail", "message", "whatsapp", "chat", "sms", "reply", "attachment"}),
+    "add": frozenset({"todo", "list", "reminder", "task", "memory", "note", "item", "thing"}),
+    "save": frozenset({"memory", "profile", "detail", "details", "note"}),
+    "set": frozenset({"reminder", "time", "alarm", "schedule", "date"}),
+    "schedule": frozenset({"reminder", "schedule", "task", "time"}),
+    "close": frozenset({"tab", "tabs", "window", "windows", "browser", "chrome", "everything"}),
+    "click": frozenset({"screen", "window", "pointer", "mouse", "element", "button", "cursor"}),
+    "type": frozenset({"screen", "window", "pointer", "keyboard", "element", "text", "box"}),
+    "scroll": frozenset({"screen", "window", "page", "pointer"}),
+    "move": frozenset({"window", "screen", "corner", "side", "top", "right", "left"}),
+    "delete": frozenset({"item", "task", "reminder", "todo"}),
+    "search": frozenset({"results", "result", "web", "news", "search", "google", "answer"}),
+    "pay": frozenset({"order", "payment", "price", "cart", "money", "account"}),
+    "order": frozenset({"order", "payment", "price", "cart", "money", "account"}),
+    "buy": frozenset({"order", "payment", "price", "cart", "money", "account"}),
+    "book": frozenset({"booking", "order", "seat", "ticket", "table"}),
+    "download": frozenset({"file", "download", "folder"}), "install": frozenset({"app", "file"}),
+    "create": frozenset({"task", "note", "file", "todo"}),
+}
+_STOPWORDS = frozenset({"about", "after", "again", "already", "because", "before", "being", "could", "would", "should",
+                        "there", "these", "those", "their", "them", "they", "this", "that", "with", "from", "have", "has",
+                        "into", "just", "like", "made", "make", "more", "most", "only", "other", "over", "same", "some",
+                        "still", "such", "than", "then", "very", "what", "when", "where", "which", "while", "your",
+                        "yours", "boss", "sure", "right", "okay", "done", "here", "now", "once", "also", "will", "been"})
+_NEGATIONS = frozenset({"not", "no", "never", "nothing", "cannot", "n't", "didn't", "don't", "doesn't", "haven't",
+                        "hasn't", "hadn't", "won't", "can't", "couldn't", "wasn't", "weren't", "isn't", "aren't",
+                        "didnt", "dont", "nothing"})
+_NOT_DONE_STATUS = frozenset({"failed", "error", "refused", "not played", "not found", "no area", "denied", "cancelled",
+                              "canceled", "asked", "pending", "unavailable", "running", "timeout", "queued", "rejected"})
+_SUBJECTS = frozenset({"i", "i've", "i'd", "i'll", "i'm", "we", "we've", "you", "you've", "line", "it", "done", "and",
+                       "so", "ok", "okay", "also", "right", "well", "yes"})
+_PREFIX = frozenset({"in", "at", "on", "this", "today", "yesterday", "earlier", "last", "during", "after", "before",
+                     "then", "first", "within"})
+_NOT_NAMES = frozenset({"i", "i've", "line", "boss", "done", "ok", "okay", "the", "a", "and", "but", "so", "it"})
+
+
+def result_status(text: str) -> str:
+    """The status a tool result reports, normalised ("not_played" -> "not played"), or "" when it reports none."""
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    for key in ("status", "state"):
+        if isinstance(data.get(key), str):
+            return data[key].strip().lower().replace("_", " ")
+    return "failed" if data.get("error") else ""
+
+
+def result_message(text: str) -> str:
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    for key in ("message", "note", "summary", "error"):
+        if isinstance(data.get(key), str) and data[key].strip():
+            return data[key].strip()
+    return ""
+
+
+def not_done(r: dict) -> bool:
+    """True when the call did not do the thing it was asked to do (yet): refused, failed, waiting on the person, still going."""
+    if r.get("failure") in ("asked", "running"):
+        return True
+    return result_status(r.get("result") or "") in _NOT_DONE_STATUS
+
+
+def succeeded(r: dict) -> bool:
+    return bool(r.get("ok")) and not r.get("failure") and not not_done(r)
+
+
+def _names(sentence: str) -> set[str]:
+    """The details in a claim that a model can invent: quoted names, capitalised names and clock times."""
+    found = {m.strip().lower() for m in re.findall(r"[“\"']([^”\"']{2,40})[”\"']", sentence)}
+    words = re.findall(r"[A-Za-z][A-Za-z0-9&+-]*", sentence)
+    found |= {w.lower() for w in words[1:] if w[:1].isupper()}            # not the sentence's first word
+    found |= set(re.findall(r"\b\d{1,2}[:.]\d{2}\b", sentence))
+    return {n for n in found if n and n not in _NOT_NAMES}
+
+
+def _details(sentence: str, family: str) -> set[str]:
+    """The words in a claim that must be found in the evidence: the named things, plus any noun that is not the family's own."""
+    nouns = _FAMILY_NOUNS.get(family, frozenset())
+    low = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9&+-]*", sentence)]
+    extra = {w for w in low if len(w) >= 5 and w not in _STOPWORDS and w not in nouns and w not in _CLAIM_VERBS}
+    return _names(sentence) | extra
+
+
+def claims(text: str) -> list[dict]:
+    """The sentences in a reply that say Line (or the person) did something, each with the tool family that must back it."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+        words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z']*", sentence)]
+        if not words:
+            continue
+        start = 0
+        if words[0] in _PREFIX:                       # "In the last hour, boss, you opened…" is still a claim
+            start = next((i for i, w in enumerate(words[1:6], 1) if w in _SUBJECTS), -1)
+            if start < 0:
+                continue
+        if not (words[start] in _SUBJECTS or words[start] in _CLAIM_VERBS):
+            continue
+        for i, w in enumerate(words[start:start + 6], start):
+            if w not in _CLAIM_VERBS:
+                continue
+            if any(n in _NEGATIONS or n.endswith("n't") for n in words[max(0, i - 3):i]):
+                continue                                  # "I didn't play anything" claims no action
+            family = _CLAIM_VERBS[w]
+            out.append({"text": sentence.strip(), "family": family, "details": _details(sentence, family)})
+            break
+    return out
+
+
+def _grounded(claim: dict, evidence: str) -> bool:
+    """Every detail of the claim (a site, a video, a portal, a time) appears in the evidence."""
+    low, flat = evidence.lower(), evidence.lower().replace("-", "")
+    return all(d in low or d.replace("-", "") in flat for d in claim["details"])
+
+
+def unsupported_claims(reply: str, results: list[dict], history: list[str] = (), specs: dict | None = None,
+                       request: str = "") -> list[str]:
+    """Sentences in `reply` that claim an action no tool result in this turn (or an earlier real reply) supports.
+
+    `request` is what the user said: it can back a name ("YouTube"), never an action."""
+    said = [h for h in history if h]
+    bad: list[str] = []
+    for claim in claims(reply):
+        family = _FAMILY_WORDS.get(claim["family"], (claim["family"],))
+
+        def same(r: dict) -> bool:
+            return any(w in (str(r.get("name") or "") + " " + (r.get("result") or "")).lower() for w in family)
+
+        def trace(r: dict) -> str:                        # everything a call itself records: its name, its arguments, its result
+            return f"{r.get('name') or ''} {json.dumps(r.get('args') or {}, ensure_ascii=False)} {r.get('result') or ''}"
+
+        # 1. a call of this family succeeded: it may be reported, as long as every detail comes from the evidence
+        if any(same(r) and succeeded(r) for r in results):
+            if _grounded(claim, " ".join(trace(r) for r in results if succeeded(r)) + " " + request + " " + " ".join(said)):
+                continue
+            bad.append(claim["text"])
+            continue
+        # 2. nothing of this family succeeded: if a call of it was asked / refused / failed / queued, that is exactly the
+        #    case that must never be narrated as done
+        if any(same(r) and not_done(r) for r in results):
+            bad.append(claim["text"])
+            continue
+        # 3. an action (never a read: a read is data, not proof of anything) recorded the same thing
+        if any(succeeded(r) and not (specs or {}).get(r.get("name"), {}).get("readonly", False) and _grounded(claim, trace(r))
+               for r in results):
+            continue
+        # 4. an earlier reply in this conversation already recorded it as done
+        if any(any(w in line.lower() for w in family) and _grounded(claim, line) for line in said):
+            continue
+        bad.append(claim["text"])
+    return bad
+
+
+def _keep_grounded(reply: str, results: list[dict], history: list[str], specs: dict | None, request: str = "") -> str:
+    """The reply with every sentence that claims an unbacked action removed (used when a rewrite still fails)."""
+    bad = set(unsupported_claims(reply, results, history, specs, request))
+    if not bad:
+        return reply
+    kept = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", reply or "") if s.strip() and s.strip() not in bad]
+    return " ".join(kept)
+
+
+def honest_reply(results: list[dict], asked: dict | None = None) -> str:
+    """One true sentence when there is nothing else to say: what is waiting, or what the tool itself said."""
+    if asked:
+        return "I've asked you a question — tell me when you've picked." if not asked.get("title") else \
+               f"I've put the question to you: {asked['title']} Tell me when you've decided."
+    for r in reversed([r for r in results if succeeded(r)]):
+        if (msg := result_message(r.get("result") or "")) and len(msg) < 240:
+            return msg
+    return "I haven't done that yet."
+
+
+def ledger(results: list[dict]) -> str:
+    """What this turn's tools actually did, in one line each: the only facts the answer may report."""
+    lines = []
+    for r in results:
+        status = result_status(r.get("result") or "")
+        detail = result_message(r.get("result") or "") or (r.get("result") or "")[:200]
+        if r.get("failure") == "asked":
+            lines.append(f"- {r['name']}: ASKED, nothing has happened yet — {detail}")
+        elif r.get("failure") == "running" or status in ("running", "timeout"):
+            lines.append(f"- {r['name']}: STILL RUNNING, outcome unknown — do not report it as done")
+        elif not_done(r):
+            lines.append(f"- {r['name']}: NOT DONE ({status or r.get('failure') or 'no'}) — {detail}")
+        else:
+            lines.append(f"- {r['name']}: done — {detail}")
+    return "\n".join(lines)
+
+
+_LEDGER_RULES = ("\n\nWHAT THE TOOLS DID THIS TURN — the only facts you may report:\n{lines}\n"
+                 "Report these as they are. A call marked ASKED, NOT DONE or STILL RUNNING did not happen: say that, in one "
+                 "short sentence ('I've put the picks on screen — tell me which one'). Add no detail that is not in these "
+                 "results, the user's memory or their own words.")
+
+
 _PLACEHOLDER = re.compile(
     r"<[A-Za-z_ ]{2,30}>|\[(?:insert|your|enter|recipient|name)[^\]]{0,40}\]|\{\{[^{}\n]{1,30}\}\}|\bxxx+\b|\blorem ipsum\b|"
     r"@example\.(?:com|org)\b|\bexample\.com\b|\bjohn doe\b|\byour[_ ](?:name|email|address)\b", re.I)
@@ -174,8 +480,10 @@ def placeholder_in(args) -> str | None:
     return walk(args)
 
 
-async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str, int]) -> dict:
-    """One tool call under the failure policy. Returns {name, args, ok, result, ms, failure}."""
+async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str, int],
+                  ask: "AskWatch | None" = None) -> dict:
+    """One tool call under the failure policy. Returns {name, args, ok, result, ms, failure}. `ask` cuts the wait the moment
+    the call asks the person something: their question must reach them now, not after a 25 s deadline."""
     spec = specs.get(name)
     t0 = time.perf_counter()
 
@@ -203,13 +511,20 @@ async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str,
     attempts = 1 + (len(RETRY_BACKOFF) if spec["readonly"] else 0)
     for attempt in range(attempts):
         job = asyncio.ensure_future(_invoke(name, args))
+        stop = asyncio.ensure_future(ask.event.wait()) if ask is not None else None
         try:
-            finished, _ = await asyncio.wait({job}, timeout=TOOL_DEADLINE_S)
-            if not finished:
+            finished, _ = await asyncio.wait({job} | ({stop} if stop is not None else set()), timeout=TOOL_DEADLINE_S,
+                                             return_when=asyncio.FIRST_COMPLETED)
+            if job not in finished and stop is not None and stop in finished:
+                _continue(job)                       # it asked the person: it carries on and finishes when they answer
+                return done(True, ask.asked_result(), "asked")
+            if job not in finished:
                 if spec["readonly"]:
                     job.cancel()
                     return done(False, json.dumps({"error": "timed out"}), "timeout")
-                return done(True, json.dumps({"status": "still running in the background"}), "")   # side effect continues
+                _continue(job)                       # side effect continues
+                return done(True, json.dumps({"status": "running", "message": "Still running: nothing has finished, so its outcome "
+                                                                            "is not known yet. Do not report it as done."}), "running")
             return done(True, job.result())
         except Exception as e:
             kind = classify(e)
@@ -217,6 +532,9 @@ async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str,
                 await asyncio.sleep(RETRY_BACKOFF[attempt])
                 continue
             return done(False, json.dumps({"error": f"{type(e).__name__}: {str(e)[:250]}"}), kind)
+        finally:
+            if stop is not None and not stop.done():
+                stop.cancel()
     return done(False, json.dumps({"error": "unreachable"}), "tool_error")
 
 
@@ -333,16 +651,17 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
         from . import mcp_hub
         specs = {name: spec for name, spec in specs.items() if name not in devices.PC_TOOLS and not mcp_hub.is_pc_tool(name)}
     tools = openai_tools(specs)
+    history = _history(session_id, limit=6 if spoken else 8)
     if spoken:
-        from .persona import ASK_POLICY, ROUTING_RULES, SPOKEN_STYLE, TOOL_RULES
-        system = SPOKEN_STYLE + "\n" + TOOL_RULES + "\n" + ROUTING_RULES + "\n" + ASK_POLICY
+        from .persona import ASK_POLICY, ROUTING_RULES, SPOKEN_STYLE, TOOL_RULES, TRUTH_RULES
+        system = SPOKEN_STYLE + "\n" + TOOL_RULES + "\n" + ROUTING_RULES + "\n" + ASK_POLICY + "\n" + TRUTH_RULES
     else:
         layers = context.build({"id": task_id or "", "instruction": text, "origin_device": device or None,
                                 "session_id": session_id or sessions.current_id()}, publish=False)
-        from .persona import ASK_POLICY
-        system = SYSTEM + "\n" + ASK_POLICY + "\n\n" + context.render(layers)
+        from .persona import ASK_POLICY, TRUTH_RULES
+        system = SYSTEM + "\n" + ASK_POLICY + "\n" + TRUTH_RULES + "\n\n" + context.render(layers)
     messages: list[dict] = [{"role": "system", "content": system},
-                            *_history(session_id, limit=6 if spoken else 8), {"role": "user", "content": numbers.normalize(text)}]
+                            *history, {"role": "user", "content": numbers.normalize(text)}]
     messages[0]["content"] += "\n" + lang.prompt(text)      # language lock: the current message's language, named outright
     messages[0]["content"] += NEWEST_ONLY
     if chosen == "hybrid":
@@ -370,13 +689,39 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
         messages[0]["content"] += PC_FAST
         send = lambda m, t: _chat(p, m, t, spoken=True)          # the quick model: ~1 s a round instead of 2-4 s
     used: list[dict] = []
+    calls: list[dict] = []                             # every tool result of this turn: the only evidence an answer may use
     seen: dict[str, int] = {}
+    asked: dict | None = None
     corrections, halted, t_start = 0, "", time.perf_counter()
+    base_system = messages[0]["content"]                   # the ledger is re-stated on it every step, never stacked
+
+    async def answer(draft: str | None) -> str:
+        """The spoken/shown answer, and the only place it leaves this function: verified against the turn's own results."""
+        said = draft
+        if said is None:
+            resp = await send(messages, None)
+            said = (resp.choices[0].message.content or "").strip()
+        bad = unsupported_claims(said, calls, [h["content"] for h in history], specs, text)
+        if not bad:
+            return said
+        log.warning("  ANSWER claimed %s with nothing behind it", bad[:2])
+        asked_note = (" The user was asked and has not answered: nothing has happened yet." if asked else "")
+        messages.extend([{"role": "assistant", "content": said},
+                         {"role": "user", "content": f"That reply is wrong: no tool result here backs “{bad[0][:160]}”.{asked_note} "
+                                                     "Write the answer again in one short sentence that says only what actually happened."}])
+        resp = await send(messages, None)
+        again = (resp.choices[0].message.content or "").strip()
+        if not unsupported_claims(again, calls, [h["content"] for h in history], specs, text):
+            return again
+        log.warning("  ANSWER still unbacked after the correction: %r", again[:160])
+        return _keep_grounded(again, calls, [h["content"] for h in history], specs, text) or honest_reply(calls, asked)
 
     for step in range(1, MAX_STEPS + 1):
         if time.perf_counter() - t_start > WALL_S:
             halted = "time"
             break
+        if calls:                                      # what the tools did, restated on every round: the answer's only evidence
+            messages[0]["content"] = base_system + _LEDGER_RULES.format(lines=ledger(calls))
         model_started = time.perf_counter()
         try:
             resp = await send(messages, tools)
@@ -388,12 +733,14 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
         if not msg.tool_calls:
             bus.publish("agent.step", {"step": step, "final": True, "tools": [u["name"] for u in used]},
                         actor="agent", task_id=task_id, session_id=session_id)
-            return {"reply": (msg.content or "").strip(), "tools": used, "steps": step, "halted": ""}
+            return {"reply": await answer((msg.content or "").strip()), "tools": used, "steps": step, "halted": ""}
         messages.append({"role": "assistant", "content": msg.content, "tool_calls": [
             # model_extra carries Gemini's thought_signature (extra_content); without it the next call is a 400
             {**(getattr(c, "model_extra", None) or {}),
              "id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}}
             for c in msg.tool_calls]})
+
+        watch = AskWatch(task_id, session_id or sessions.current_id()).start()
 
         async def one(c):
             try:
@@ -402,13 +749,19 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
                 return c.id, {"name": c.function.name, "args": {}, "ok": False, "failure": "schema_violation", "ms": 0,
                               "result": json.dumps({"error": "arguments were not valid JSON"})}
             with devices.request_device(device or "desktop", allow_phone=allow_phone):
-                return c.id, await execute(c.function.name, args, specs, seen)
-        results = await asyncio.gather(*[one(c) for c in msg.tool_calls])
+                return c.id, await execute(c.function.name, args, specs, seen, watch)
+        try:
+            results = await asyncio.gather(*[one(c) for c in msg.tool_calls])
+        finally:
+            await watch.stop()
+        if watch.event.is_set():
+            asked = watch.question
         bus.publish("agent.step", {"step": step, "calls": [{"tool": r["name"], "ok": r["ok"], "failure": r["failure"],
                                                           "ms": r["ms"]} for _, r in results]},
                     actor="agent", task_id=task_id, session_id=session_id)
         for cid, r in results:
             used.append({k: r[k] for k in ("name", "args", "ok", "failure", "ms")})
+            calls.append(r)
             messages.append({"role": "tool", "tool_call_id": cid, "content": r["result"]})
         if any(r["failure"] == "loop" and seen.get(r["name"] + json.dumps(r["args"], sort_keys=True, default=str), 0) >= 3
                for _, r in results):
@@ -424,5 +777,4 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
     # a limit was hit: stop acting, answer honestly from what we have
     messages.append({"role": "user", "content": f"Stop using tools (limit: {halted}). Tell the user briefly what was "
                                                 f"done and what wasn't."})
-    resp = await send(messages, None)
-    return {"reply": (resp.choices[0].message.content or "").strip(), "tools": used, "steps": len(used), "halted": halted}
+    return {"reply": await answer(None), "tools": used, "steps": len(used), "halted": halted}
