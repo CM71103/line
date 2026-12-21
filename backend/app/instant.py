@@ -278,17 +278,20 @@ async def _screen_pick(text: str) -> str | None:
     from .chain import _step
     done = _step("screen_click", {"target": _norm(words)[:50]})
     t0 = time.perf_counter()
+    blind = False
     try:
         what = await screen_click.act(hwnd, words)
     except Exception as e:  # noqa: BLE001
         log.warning("INSTANT screen %r failed: %s", words, e)
-        what = None
+        what, blind = None, True
     done(bool(what))
     log.info("INSTANT screen %r on %r -> %r in %d ms", words[:60], title[:50], what, (time.perf_counter() - t0) * 1000)
     if what == screen_click.ALREADY_TEXT:
         return "It's already open."
     if what:
         return f"Opened {what}."
+    if blind:      # the model never answered (a 503): say that, instead of claiming the page is not there (21 Dec)
+        return "I couldn't look at your screen just now (the model didn't answer). Ask me again in a moment."
     if re.search(r"\b(?:this|that|it|one|first|second|third|fourth|fifth|last|next|top)\b", _norm(words)):
         return "I can't see that on your screen."    # a pure pointer to the screen: say so at once, no 30 s detour
     return await _play_named(words)                   # a name not on screen: find it (a video) or let the normal route search
