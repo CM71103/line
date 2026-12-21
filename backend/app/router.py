@@ -330,14 +330,19 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
     if plan_parts:
         instruction = " and ".join(c["text"] for c in plan_parts)
         if len(plan_parts) == 1 and plan_parts[0]["intent"] == "email_summary":
-            plan_task = mcp_tools.summarize_inbox(instruction, language or "en-IN",
-                                                  source="background" if mixed else source, session_id=session_id)
+            digest = mcp_tools.summarize_inbox(instruction, language or "en-IN",
+                                               source="background" if mixed else source, session_id=session_id)
+            if digest.get("status") == "not_connected":      # no mailbox: one sentence now, never a silent background agent
+                replies.append(digest["message"])
+            else:
+                plan_task = digest
         else:
             plan_task = supervisor.submit(instruction, source="background" if mixed else source, language=language,
                                           origin_device=device or None, session_id=session_id,
                                           record_reply=session_id is not None)
-        task_ids.append(plan_task["id"])
-        replies.append("On it — my agents are working on that.")
+        if plan_task:
+            task_ids.append(plan_task["id"])
+            replies.append("On it — my agents are working on that.")
     if desktop_media:
         desktop_urls.extend(await asyncio.gather(*desktop_media))
     if desktop_urls:

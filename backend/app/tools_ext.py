@@ -388,7 +388,10 @@ async def market_today(topic: str = "") -> str:
     'how is the stock market today', 'is the market up or down', 'how is Nifty', 'what's happening in the markets'. It
     tries Groww's own index prices first, then reads Groww's market pages. Say the figures and name Groww as the source;
     if it is the web fallback, say there were no live index prices."""
-    out: dict = {"source": "groww"}
+    out: dict = {"source": "groww", "groww_connected": groww.configured()}
+    if not out["groww_connected"]:      # no key is not "the market is quiet": say what is missing and where it goes
+        from .mcp_tools import keys_hint
+        out["message"] = f"Groww isn't connected, so I have no live index prices. {keys_hint()}"
     if groww.configured():
         try:
             raw = await groww.call("get_ltp", exchange_trading_symbols=("NSE_NIFTY", "BSE_SENSEX"), segment="CASH")
