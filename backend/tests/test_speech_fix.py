@@ -162,3 +162,15 @@ def test_the_gate_runs_after_the_repair(monkeypatch):
     monkeypatch.setattr(speech_gate, "judge", judge)
     out = asyncio.run(voice.transcribe(b"wav", "a.wav", "audio/wav"))
     assert seen == ["And I will join you"] and out["text"] == "" and out["heard"] == "And I will join you"
+
+
+def test_room_talk_costs_no_model_call(monkeypatch):
+    """The gate's free rules already refuse it, so the repair pass must not spend a fast-tier call on the room."""
+    from app.llm import llm
+
+    async def boom(*a, **k):
+        raise AssertionError("background talk must not reach the model")
+
+    monkeypatch.setattr(llm, "text", boom)
+    assert asyncio.run(speech_fix.repair("And I will join you")) == ("And I will join you", "")
+    assert asyncio.run(speech_fix.repair("I just do not forget")) == ("I just do not forget", "")

@@ -101,6 +101,17 @@ def repair_local(text: str) -> tuple[str, str]:
     return t, " + ".join(dict.fromkeys(how))
 
 
+def _surely_not_for_line(text: str) -> bool:
+    """The gate's free rules already know this sentence was not aimed at Line ("And I will join you"). Repairing it
+    cannot make it a command, and a model call to try would be spent on the room."""
+    from . import speech_gate
+    try:
+        verdict = speech_gate.local(text)
+    except Exception:
+        return False
+    return verdict is not None and not verdict.addressed
+
+
 def _words(text: str) -> list[str]:
     return re.findall(r"[\w'’]+", (text or "").lower())
 
@@ -158,6 +169,8 @@ async def repair(text: str, budget: float = MODEL_BUDGET_S) -> tuple[str, str]:
     fixed, how = repair_local(t)
     if how:
         return fixed, how
+    if _surely_not_for_line(t):                     # room talk: the gate will drop it, so do not pay a model call
+        return t, ""
     said = await _ask(t, budget)
     if said and acceptable(t, said):
         log.info("speech fix: model repaired %r -> %r in the budget", t[:60], said[:60])
