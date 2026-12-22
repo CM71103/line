@@ -145,7 +145,11 @@ async def transcribe(audio: bytes, filename: str, content_type: str, language: s
         if verdict.addressed:
             log.info("speech gate: passed (%s, %.0f ms) | %r", verdict.by, verdict.ms, out["text"][:60])
         else:
-            log.info("speech gate: not for Line (%s, %.0f ms) | %r", verdict.by, verdict.ms, out["text"][:60])
+            # Never silent: an offer is shown in the bar with one click, a drop is shown with the reason. Either way
+            # the sentence is kept in `heard` so the person can see what Line thought it heard.
+            log.info("speech gate: %s (%s, %.0f ms) | %r",
+                     "heard, not acted on yet" if verdict.offer else "not for Line",
+                     verdict.by, verdict.ms, out["text"][:60])
             out["heard"] = out["text"]
             out["text"] = ""
     return out

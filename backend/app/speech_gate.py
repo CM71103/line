@@ -6,19 +6,25 @@ recently ("And I will join you" opened a search). Freefall asks one small questi
 the planner ever sees it -- "is this a request addressed to the assistant, or background talk?" -- and defaults to
 ignoring it when the answer is unclear.
 
-The order here is cheapest first, so the common cases cost nothing:
+That default was wrong for this machine. This is one PC, one microphone, one person talking to it, and the gate was
+silently dropping the owner: "I meant to skip, not pause.", "You're not at all listening to me.", "Hello.", and
+Telugu he was still speaking when the fast model was busy. The order below is cheapest first, and the default is now
+the owner -- a short, ambiguous or first-person sentence gets an action or a question, never silence:
 
   1. you held the talk key / turned the mic on by hand      -> pass, always
   2. "Hey Line" anywhere in the sentence                    -> pass, always
   3. a command Line already knows by heart ("scroll down")  -> pass, no model (the fast path stays fast)
   4. the sentence is shaped like a request                  -> pass, no model
-  5. an answer to what Line just said ("yes", "the second one"), but only while a reply is fresh
+  5. you are correcting or answering Line ("I meant to skip, not pause", "the second one")
+                                                            -> pass, while the conversation is live
   6. shaped like you talking to someone else ("I will join you") -> ignore, no model
-  7. anything else, including other languages with no request word -> one fast-tier YES/NO call, <= ~0.6 s,
-     and ignore when it is slow or unsure (the default is to ignore, never to act)
+  7. anything else, including other languages with no request word -> one fast-tier YES/NO call, and while it
+     thinks: a recent turn from Line passes a roman-script sentence, and a script Line cannot read comes back as an
+     offer (the bar shows what it heard with one click) instead of nothing
 
-Only step 7 spends anything. Keys are never logged here; neither is the sentence (the log keeps a short excerpt, the
-same as the rest of the speech path).
+Only step 7 spends anything, and a slow model is no longer a verdict: on a timeout the rules and the conversation
+state decide, and the one thing the gate never does is swallow the utterance quietly. Keys are never logged here;
+neither is the sentence (the log keeps a short excerpt, the same as the rest of the speech path).
 """
 
 from __future__ import annotations
@@ -68,6 +74,10 @@ _TOPICS = re.compile(
 _WAKE_ANY = re.compile(r"\b(?:hey|hi|hello|ok|okay|yo|hai|hay)\s*[,.]?\s*(?:line|lyne|lain|lion|lines|friday)\b"
                        r"|\ba\s+line\s*[.,!]", re.I)
 
+# How the recognizer writes "Hey Line" over a short clip with no hints (21 Dec, in the log: "Headline."). Matched as
+# the whole sentence, so a news headline read out by the TV cannot pass on it.
+_WAKE_MISHEARD = re.compile(r"^(?:head\s?line|hail\s?line|hey\s?lion|hi\s?lines?)[\s,.!?]*$", re.I)
+
 # A short answer to a question Line just asked.
 _ANSWER = re.compile(
     r"^(?:yes|yeah|yep|yah|no|nope|nah|ok|okay|sure|correct|right|wrong|stop|wait|cancel|never\s*mind|forget\s*it|"
@@ -89,10 +99,38 @@ _QUESTION_WORDS = frozenset("what what's whats how when where who why which whos
 # "can you ...", "would you ...", "could you ...": a request wearing a question's clothes.
 _POLITE = re.compile(r"^(?:please\s+)?(?:can|could|would|will|do)\s+you\b", re.I)
 
+# "Hello." / "Good morning": short, aimed at whoever is in the room -- which, on this PC, is Line.
+_GREETING = re.compile(
+    r"^(?:hello|hi|hey|hai|hay|hallo|hola|namaste|namaskaram|vanakkam|good\s+(?:morning|afternoon|evening)|"
+    r"హలో|హాయ్|నమస్తే|నమస్కారం|हेलो|नमस्ते)[\s,.!?]*$", re.I)
+
+# "I meant to skip, not pause." / "I meant D O I V O.": a correction of what Line just did. Saying what you meant is
+# always aimed at whoever just acted, and on this PC that is Line. (The loose forms below only count while Line is
+# talking to you, so a line of TV dialogue -- "not that I care" -- does not open the door on its own.)
+_CORRECTION_STRONG = re.compile(
+    # no closing word boundary: the recognizer runs it together ("I MeantDOIVO", heard live on 22 Dec)
+    r"\b(?:i|we)\s*(?:meant\w*|ment\w*|mean\b|said\b|asked\s+for|wanted\b|thought\b|told\s+you|didn'?t\s+mean)"
+    r"|\bthat'?s\s+not\s+what\s+i\b|\bnot\s+what\s+i\s+(?:asked|said|meant)\b", re.I)
+_CORRECTION = re.compile(r"\bnot\s+that\b|\binstead\b|\bwrong\s+one\b|\bno\s+wait\b", re.I)
+
+# "You're not at all listening to me.": the second person plus one of these is somebody talking TO Line.
+_TO_LINE = re.compile(
+    r"\b(?:you|you'?re|youre|your|yours)\b(?=[^.!?]{0,60}\b(?:listen\w*|hear\w*|understand\w*|attention|answer\w*|"
+    r"respond\w*|mean\s+it|said|asked|told\s+me|talking\s+to)\b)", re.I)
+
+# "How are you baby?" / "what happened ra": a question with a name for somebody in the room is not for Line.
+_VOCATIVE = re.compile(r"\b(?:baby|babu|dear|darling|honey|sweetheart|mummy|daddy|amma|nanna|anna|akka|chelli|"
+                       r"garu|ra|raa|ro|bro|dude|mama|sir|madam|madamji)\b", re.I)
+
+# Third people: "you" plus one of these is you telling somebody about somebody else, not talking to Line.
+_ABOUT_OTHERS = re.compile(r"\b(?:he|she|they|him|her|his|hers|them|their|amma|nanna|mummy|daddy|papa|uncle|aunty)\b",
+                           re.I)
+
 _SCRIPT = re.compile(r"[\u0900-\u097F\u0C00-\u0C7F\u0980-\u09FF\u0B80-\u0BFF\u0A80-\u0AFF\u0600-\u06FF]")
 
 MAX_WORDS = 40                    # longer than this is not a spoken command to a bar; it is a paragraph or a video
-MODEL_BUDGET_S = 0.6              # the fast call is timeboxed: past this, the answer is "not for me"
+MODEL_BUDGET_S = 2.0              # the fast tier takes 0.9-3.8 s on this owner's plan; past this, the rules decide
+ACTIVE_S = 20.0                   # a turn from Line this recent: an ambiguous sentence is a follow-up, not the room
 _FILLER_WORDS = {"and", "but", "so", "then", "okay", "ok", "now", "also", "well", "just"}
 
 
@@ -101,9 +139,10 @@ class Verdict:
     addressed: bool
     by: str = ""              # which rule decided, in plain words for the log
     ms: float = 0.0
+    offer: bool = False       # heard, not acted on: the bar shows it with one click instead of staying silent
 
     def as_dict(self) -> dict:
-        return {"addressed": self.addressed, "addressed_by": self.by}
+        return {"addressed": self.addressed, "addressed_by": self.by, "offer": self.offer}
 
 
 def _first(text: str) -> str:
@@ -145,50 +184,113 @@ def _understood(text: str) -> bool:
     return float(getattr(clause, "confidence", 0) or 0) >= 0.9 and str(getattr(clause, "route", "")).startswith(("tool:", "plan"))
 
 
-def local(text: str, *, followup: bool = False) -> Verdict | None:
+def _opens_like_a_request(text: str) -> bool:
+    return _first(text or "") in _COMMAND_WORDS or bool(_REQUEST_WORDS.search(text or ""))
+
+
+def _room_talk(text: str) -> bool:
+    """Shaped like a conversation with somebody else: a long or several-sentence statement with nothing of Line's in
+    it. This is the one thing that is still ignored without a question (the TV must not drive the PC). A sentence
+    that ends in a request ("Next. I said after each short video, scrub back.") is not room talk."""
+    t = (text or "").strip()
+    sentences = [s for s in re.split(r"[.!?]+", t) if _words(s)]
+    if any(_opens_like_a_request(s) for s in sentences):
+        return False
+    if _words(t) > 14 or len(sentences) > 1:
+        return True
+    return _first(t) in _STATEMENT_WORDS and not _TOPICS.search(t) and not _SCRIPT.search(t)
+
+
+def recently_used(within: float = ACTIVE_S) -> bool:
+    """Line heard a command or said something this recently. Uses the conversation state that already exists: the
+    last instant command and the current session's last turn (sessions.py records every spoken request)."""
+    from . import instant
+    try:
+        if instant._last.get("action") and time.monotonic() - float(instant._last.get("at") or 0) < within:
+            return True
+    except Exception:
+        pass
+    try:
+        from . import db, sessions
+        session = sessions.current(create=False)
+        return bool(session) and (db.now() - float(session.get("last_active") or 0)) < within
+    except Exception:
+        return False
+
+
+def task_in_flight() -> bool:
+    """Line is busy with a request right now: the next thing said is for Line, not for the room."""
+    try:
+        from . import db
+        return bool(db.query("SELECT id FROM tasks WHERE status IN ('CREATED','PLANNING','RUNNING','SYNTHESIZING') "
+                             "LIMIT 1"))
+    except Exception:
+        return False
+
+
+def local(text: str, *, followup: bool = False, active: bool = False, mid_task: bool = False) -> Verdict | None:
     """The free decision. None means "I cannot tell without asking a model"."""
     t = (text or "").strip()
     if not t:
         return Verdict(False, "nothing was heard")
     if _words(t) > MAX_WORDS:
         return Verdict(False, "it was too long to be a command to Line")
-    if _wake(t):
+    if _wake(t) or _WAKE_MISHEARD.match(t):
         return Verdict(True, "you said Hey Line")
     if _known_command(t):
         return Verdict(True, "a command Line runs by heart")
     first = _first(t)
-    if followup and (_ANSWER.match(t) or _CONTINUE.match(t.strip(" .!?"))):
+    live = followup or active or mid_task          # a conversation is open: a follow-up belongs to Line
+    if live and (_ANSWER.match(t) or _CONTINUE.match(t.strip(" .!?"))):
         return Verdict(True, "it answers what Line just said")
     if first in _ACK and _words(t) <= 2:
+        if live:
+            return Verdict(True, "you were answering Line")
         return Verdict(False, "a bare yes/ok with nothing of Line's to answer")
     words = re.findall(r"\w+", t.lower())
+    commandish = first in _COMMAND_WORDS or any(w in _COMMAND_WORDS for w in words) or bool(_REQUEST_WORDS.search(t))
+    if _CORRECTION_STRONG.search(t):                        # "I meant to skip, not pause"
+        return Verdict(True, "you were correcting Line")
+    if commandish and _CORRECTION.search(t) and live:        # "not that one, instead"
+        return Verdict(True, "you were correcting Line")
+    if _TO_LINE.search(t) and _words(t) <= 14 and not _ABOUT_OTHERS.search(t):   # "you're not listening to me"
+        return Verdict(True, "you were talking to Line")
     if first in _COMMAND_WORDS or _REQUEST_WORDS.search(t):
         return Verdict(True, "it starts like a request")
-    if _words(t) <= 3 and any(w in _COMMAND_WORDS for w in words):   # "brighter", "a bit louder"
+    if _words(t) <= 3 and commandish:                       # "brighter", "a bit louder"
         return Verdict(True, "a short command, and it names one Line knows")
-    if _TOPICS.search(t):
+    if _TOPICS.search(t) and not (_SCRIPT.search(t) and not commandish):
+        # one English topic word inside a Telugu sentence is how the TV slipped in ("... share కూడా తీస్తారా")
         return Verdict(True, "it asks about something Line handles")
+    if _VOCATIVE.search(t):
+        return Verdict(False, "it was aimed at someone in the room")
     if _understood(t):
         return Verdict(True, "Line understood it as a request")
     if _POLITE.match(t):
         return Verdict(True, "you asked Line to do something")
     if first in _QUESTION_WORDS:
         return Verdict(True, "it is a question, and answering one costs nothing")
+    if _GREETING.match(t):                                  # a bare "Hello." in this room is aimed at Line
+        return Verdict(True, "you said hello to Line") if live else \
+            Verdict(False, "you said hello and nothing else", offer=True)
     if first in _STATEMENT_WORDS:
+        if live:                                            # mid-conversation: show it, let you say "run it"
+            return Verdict(False, "it sounds like you talking to someone else", offer=True)
         return Verdict(False, "it sounds like you talking to someone else")
     if t.endswith("?"):
         return None                                   # a question with no clear topic: ask the fast model
     if _SCRIPT.search(t):
         return None                                   # Telugu / Hindi / Bengali with no request word: ask
     if _words(t) <= 3:
-        return Verdict(False, "too short to be a request and nothing in it for Line")
+        return Verdict(False, "too short to be a request and nothing in it for Line", offer=True)
     return None
 
 
 _SYSTEM = ("You decide whether a spoken sentence was addressed to a desktop voice assistant. "
            "Answer only YES or NO on one line. YES for a request, question or instruction meant for the assistant. "
-           "NO for background talk: a conversation with someone else, a phone call, a video or TV, singing, or a "
-           "sentence about other people. When you are not sure, answer NO.")
+           "NO for background talk: a conversation between other people, a phone call, a video or TV, singing, or a "
+           "sentence about other people. A short or first-person sentence in a quiet room is usually meant for the "
+           "assistant. Answer NO only when the sentence is clearly not for it.")
 
 
 async def _ask_model(text: str, budget: float) -> bool | None:
@@ -201,10 +303,10 @@ async def _ask_model(text: str, budget: float) -> bool | None:
     try:
         answer = await asyncio.wait_for(call(), timeout=budget)
     except asyncio.TimeoutError:
-        log.info("speech gate: the fast model did not answer in %.2f s; ignored", budget)
+        log.info("speech gate: the fast model did not answer in %.2f s; deciding on the rules and the conversation", budget)
         return None
-    except Exception as exc:  # noqa: BLE001 -- no key, no network, a refused model: all mean "not for me"
-        log.info("speech gate: the fast model could not answer (%s); ignored", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 -- no key, no network, a refused model: the rules decide instead
+        log.info("speech gate: the fast model could not answer (%s); deciding on the rules", type(exc).__name__)
         return None
     said = (answer or "").strip().lower()
     if said.startswith("yes"):
@@ -215,8 +317,10 @@ async def _ask_model(text: str, budget: float) -> bool | None:
 
 
 async def judge(text: str, *, talk_key: bool = False, followup: bool = False,
-                budget: float = MODEL_BUDGET_S) -> Verdict:
-    """Was this utterance meant for Line? Cheap rules first, one timeboxed fast-model call last, ignore by default."""
+                budget: float = MODEL_BUDGET_S, active: bool | None = None,
+                mid_task: bool | None = None) -> Verdict:
+    """Was this utterance meant for Line? Cheap rules first, one timeboxed fast-model call last. The default is now
+    the owner: what the rules cannot place is shown with one click, never swallowed."""
     t0 = time.perf_counter()
 
     def done(v: Verdict) -> Verdict:
@@ -225,12 +329,22 @@ async def judge(text: str, *, talk_key: bool = False, followup: bool = False,
 
     if talk_key:
         return done(Verdict(True, "you held the talk key"))
-    decided = local(text, followup=followup)
+    if active is None:
+        active = recently_used()
+    if mid_task is None:
+        mid_task = task_in_flight()
+    decided = local(text, followup=followup, active=active, mid_task=mid_task)
     if decided is not None:
         return done(decided)
     answer = await _ask_model(text, budget)
     if answer is True:
         return done(Verdict(True, "the fast model judged it a request"))
-    if answer is None:
-        return done(Verdict(False, "unclear, and Line ignores what it cannot recognise"))
-    return done(Verdict(False, "the fast model judged it background talk"))
+    if answer is False:
+        return done(Verdict(False, "the fast model judged it background talk"))
+    # The model did not answer in time. A slow model is not a verdict: the shape and the conversation decide.
+    if _room_talk(text):
+        return done(Verdict(False, "unclear, and it sounded like the room"))
+    if (active or followup or mid_task) and not _SCRIPT.search(text or ""):
+        return done(Verdict(True, "Line was just working with you, and the fast model was slow"))
+    # Nothing to go on: not clearly the room, not clearly you. It asks with one click rather than guessing either way.
+    return done(Verdict(False, "Line could not tell whether that was for it", offer=True))
