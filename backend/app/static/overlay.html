@@ -686,6 +686,7 @@ function listen(samples) {
   tr(speech >= MIN_SPEECH_MS ? "speech.end" : "speech.dropped", { speech_ms: Math.round(speech), total_ms: Math.round(frames.length * FRAME_MS), min_ms: MIN_SPEECH_MS });
   if (speech >= MIN_SPEECH_MS) {
     const trim = Math.max(0, Math.floor((silence - 150) / FRAME_MS));
+    lastCaptureMs = Math.round(frames.length * FRAME_MS);       // how long your sentence took to arrive and close
     runTurn(wave(trim ? frames.slice(0, -trim) : frames), true);
   }
 }
@@ -892,10 +893,16 @@ async function runTurn(input, spoken) {
     if (paused) return;
     void feedBegin();                                    // live steps for this request, polled while it runs
     tr("task.post", { chars: text.length, source: spoken ? "voice" : "text" });
+    earlySaid = [];
+    earlyOn = spoken;                                    // a spoken turn: say each finished sentence while it still runs
+    saySoonReset();
+    if (earlyOn) void watchEarly(language);
     const tPost = performance.now();
     const task = await (await post("/api/v1/tasks", { instruction: text, source: spoken ? "voice" : "text", language },
-      { "X-Equal-Surface": "line" }, 25000)).json();
+      { "X-Equal-Surface": "line", ...(spoken && lastCaptureMs ? { "X-Equal-Capture-Ms": String(lastCaptureMs) } : {}) },
+      25000)).json();
     turnTask = task.id || null;
+    earlyOn = false;
     tr("task.response", { ms: Math.round(performance.now() - tPost), status: task.status, task: task.id });
     if (active.has(task.status) && !jobs.has(task.id)) trackJob(task);
     for (const url of task.desktop_urls || []) {
@@ -986,10 +993,44 @@ function noteMedia(task, asked) {                      // Line just started a vi
   const played = /\bPlaying\b/.test(spoken) || /\b(?:play|watch)\b[^.]*\b(?:video|song|music|episode|trailer)\b/i.test(asked || "");
   if (played && task?.status === "COMPLETED") { mediaPlaying = true; mediaSince = Date.now(); tr("media.on", {}); }
 }
+// ---- speaking before the turn is over ------------------------------------------------------------
+// The reply to POST /tasks only arrives at the end, so the bar used to be silent until every model and tool call had
+// finished. Sentences that already exist appear on /api/v1/voice/live; each is spoken the moment it is there, and the
+// final answer then only says the rest.
+let lastCaptureMs = 0, earlySaid = [], earlyOn = false, sayQueue = Promise.resolve();
+function saySoonReset() { sayQueue = Promise.resolve(); }
+function saySoon(text, language) {                       // spoken in order: a queued sentence never cuts the current one
+  const line = (text || "").trim();
+  if (!line) return sayQueue;
+  sayQueue = sayQueue.then(() => (paused ? undefined : speakReply(line, language))).catch(() => {});
+  return sayQueue;
+}
+async function watchEarly(language) {
+  while (earlyOn) {
+    try {
+      const live = await (await api("/api/v1/voice/live")).json();
+      if (live && !live.done && earlyOn) {
+        for (const line of live.sentences || []) {
+          if (earlySaid.includes(line)) continue;
+          earlySaid.push(line);
+          tr("tts.early", { chars: (line || "").length });
+          void saySoon(line, language);
+        }
+      }
+    } catch { /* an older backend: the reply is spoken in one go, as before */ return; }
+    await delay(120);
+  }
+}
+function earlySaidText() { return earlySaid.join(" "); }
+
 async function showResult(result) {
   lastExchange = Date.now();
   const failed = result.status === "FAILED" || (!!result.error && !result.result?.spoken);
-  const reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
+  let reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
+  const alreadySaid = earlySaidText();                  // sentences spoken while the turn was still running
+  earlySaid = [];
+  earlyOn = false;
+  if (alreadySaid && reply && reply.startsWith(alreadySaid)) reply = reply.slice(alreadySaid.length).trim();
   tr("ui.finish", { status: result.status, failed, reply: (reply || "").slice(0, 120) });
   if (failed) showError(result.error || "Couldn't finish");
   else status("✓ " + (shortLine(reply) || "Done"), "idle");   // a tick and a few words; the steps showed what happened
@@ -998,6 +1039,7 @@ async function showResult(result) {
   // Line always answers out loud (18 Dec: the user wants it to talk back after actions too, not only questions).
   const asked = /^\s*(?:hey\s+line[\s,]*)?(?:what|what's|whats|why|how|who|when|where|which|is|are|can|could|should|do|does|did|tell|explain|summari[sz]e|read|give me|any)\b|\?\s*$/i.test(lastText || "");
   tr("ui.speak", { asked, text: (lastText || "").slice(0, 60) });
+  await sayQueue;                                       // the sentences already queued finish first
   if (reply && !paused && !failed) await speakReply(spokenShort(reply), result.language);
 }
 async function finishTask(id, turn) {
