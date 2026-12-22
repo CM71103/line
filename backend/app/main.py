@@ -639,7 +639,7 @@ class SpeakIn(BaseModel):
 
 @app.post(f"{API}/voice/transcribe", dependencies=[Depends(auth)])
 async def transcribe(request: Request, audio: UploadFile = File(...), language: str | None = Form(None),
-                     keyterms: bool | None = Form(None)):
+                     keyterms: bool | None = Form(None), echo_of: str | None = Form(None)):
     if request.headers.get("x-equal-surface") == "web" and request.headers.get("x-equal-mic") != "2":
         # An old web page left open (it predates the wake word, the auto-off and the bar taking over the mic): its open
         # microphone must not keep sending audio. Refuse it, with a message that says why.
@@ -664,7 +664,8 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
         result = await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
                                         language, use_keyterms=keyterms, timeout=timeout,
                                         talk_key=request.headers.get("x-equal-talk-key") == "1",
-                                        followup=request.headers.get("x-equal-followup") == "1")
+                                        followup=request.headers.get("x-equal-followup") == "1",
+                                        echo_of=echo_of)
         trace.update(model=result.get("model"), language=result.get("language_code"), ok=True)
         return result
     except voice.VoiceUnavailable as e:

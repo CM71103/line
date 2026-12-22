@@ -73,8 +73,11 @@ RULES: list[tuple[str, str, float]] = [
     # (intent, pattern, confidence) — first strong match wins per clause; order = priority
     ("approve", ALWAYS_APPROVE, 0.95),
     ("approve", APPROVED, 0.95),
+    # "stop talking" is about its voice, not about the work: that sentence never cancels a running task (22 Dec, the
+    # owner's barge-in). Anything else that starts with stop/cancel does.
     ("cancel", r"^(stop|cancel|wait|aapu|aapey|aagu|ruko|ruk jao|bas|enough|leave it|vaddule)\b"
-               r"(?:\s+(?:the |this )?(?:task|request|work|everything|all|this|talking|speaking))?" + FILLER, 0.95),
+               r"(?!\s+(?:the\s+)?(?:talking|speaking|voice|reading|talking to me))"
+               r"(?:\s+(?:the |this )?(?:task|request|work|everything|all|this))?" + FILLER, 0.95),
     # a yes/no only counts when it is the WHOLE reply ("okay, news" or "okay, can you scroll" is a new request, not an approval)
     ("decline", r"^(no|nope|don'?t|do not|vaddu|vadhu|nahi|nahin|mat|cancel that|not now)\b" + FILLER, 0.9),
     ("approve", r"^(yes|yeah|yep|ok(ay)?|sure|go ahead|send it|do it|haan|haa|ha ji|avunu|sare|sari|cheyyi|kar do|approve)\b" + FILLER, 0.9),

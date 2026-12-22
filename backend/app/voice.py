@@ -121,17 +121,42 @@ def echoes_hints(text: str, terms: list[str]) -> bool:
     return hit / len(words) >= 0.6 and len(named) >= 3
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", (text or "").lower(), flags=re.UNICODE)
+
+
+def echoes_said(text: str, said: str) -> bool:
+    """True when a transcript is a piece of what Line was saying when the clip was recorded -- its own voice coming back
+    through the microphone, not the person. A barge-in clip is captured while the speaker is still ringing, so this is the
+    case that matters: "YouTube." out of "I couldn't find the skip button" is Line, "no, the second one" is you."""
+    spoken, played = _words(text), _words(said)
+    if not spoken or not played:
+        return False
+    if len(spoken) == 1:                                        # one word: only a word of the sentence, and not a short one
+        return len(spoken[0]) >= 4 and spoken[0] in played
+    pairs = set(zip(played, played[1:]))
+    hits = sum(1 for pair in zip(spoken, spoken[1:]) if pair in pairs)
+    return hits / (len(spoken) - 1) >= 0.5
+
+
 async def transcribe(audio: bytes, filename: str, content_type: str, language: str | None = None,
                      use_keyterms: bool = True, correct: bool | None = None, timeout: float = 45,
-                     *, talk_key: bool = False, followup: bool = False) -> dict:
+                     *, talk_key: bool = False, followup: bool = False, echo_of: str | None = None) -> dict:
     """Recognize the clip, then answer whether it was meant for Line at all (see speech_gate).
 
     This is the one door every spoken request comes through (the bar, the phone, a live call), so the
     addressed-to-agent judgement belongs here, next to the other noise filters, rather than in each caller. When the
     sentence was not aimed at Line, `text` comes back empty -- no caller can act on it by accident -- and `heard`
     keeps what was said so the bar can show it. `talk_key` (you held the talk key or turned the mic on by hand) and
-    "Hey Line" always pass; a clear command never waits for a model."""
+    "Hey Line" always pass; a clear command never waits for a model.
+
+    `echo_of` is what Line was saying out loud when the clip was recorded (a client talking over its own speaker).
+    A transcript that is a piece of that sentence is Line hearing itself, so it is dropped here -- before the gate,
+    with no text and no `heard` -- rather than being offered to the person as something they said."""
     out = await _transcribe(audio, filename, content_type, language, use_keyterms, correct, timeout)
+    if out.get("text") and echo_of and echoes_said(out["text"], echo_of):
+        log.info("stt echo: %r is its own voice, not the person (playing %r)", out["text"][:60], echo_of[:60])
+        return {**out, "text": "", "heard": "", "echo": True}
     if out.get("text"):
         from . import speech_fix
         heard = out["text"]

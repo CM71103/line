@@ -7,7 +7,7 @@ import Chats from "../Chats.jsx";
 import Target from "../Target.jsx";
 import { addressed, wakeReason } from "../wake.js";
 import { trace } from "../trace.js";
-import { isSpeaking, speak, speakSoon, startConversation, startRecording, stopSpeaking, transcribe, whenSaid } from "../voice.js";
+import { bargeEcho, isSpeaking, speak, speakGeneration, speakSoon, startConversation, startRecording, stopSpeaking, transcribe, whenSaid } from "../voice.js";
 
 const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -144,6 +144,7 @@ export default function Talk({ visible }) {
     const v = (t ?? text).trim();
     if (!v) return;
     stopSpeaking();                              // a new request cuts off the old answer
+    const speakAt = speakGeneration();
     const id = ++reqId.current;                  // a new request is always accepted; the screen follows the newest one
     stick.current = true;                        // sending always jumps to the bottom
     setShown((list) => [...list, { id: "pending-" + id, role: "user", content: v }]);   // show what you sent at once; the real turn replaces it on the next sync
@@ -197,6 +198,12 @@ export default function Talk({ visible }) {
       const said = saidEarly.join(" ");
       if (said && reply && reply.startsWith(said)) reply = reply.slice(said.length).trim();   // only the part not said yet
       await whenSaid();                                                    // the sentences already queued finish first
+      // You talked over it: the answer stops where you cut in, and the rest is not read out afterwards.
+      if (byVoice && !lineOwnsMic.current && speakAt !== speakGeneration()) {
+        setMood(convoOn.current ? "listening" : "done");
+        setStatus("Listening…");
+        return;
+      }
       if (byVoice && !lineOwnsMic.current && reply && task.source !== "background") {
         setMood("speaking");
         setStatus("Speaking…");
@@ -229,9 +236,16 @@ export default function Talk({ visible }) {
       trace("stt.request", { bytes: blob.size });
       const t0 = performance.now();
       const followup = Date.now() - (lastExchange.current || 0) < 60000;
-      const j = await transcribe(blob, followup ? { "X-Equal-Followup": "1" } : {});
-      trace("stt.result", { ms: Math.round(performance.now() - t0), chars: (j.text || "").length, lang: j.language_code, text: (j.text || "").slice(0, 40) });
+      const echoOf = bargeEcho();                          // you talked over it: what it was saying, if anything
+      const j = await transcribe(blob, followup ? { "X-Equal-Followup": "1" } : {}, echoOf);
+      trace("stt.result", { ms: Math.round(performance.now() - t0), chars: (j.text || "").length, lang: j.language_code, text: (j.text || "").slice(0, 40), barge: !!echoOf });
       if (j.error) throw new Error(j.error);
+      if (j.echo) {                                        // its own voice coming back: nothing was said to it
+        trace("echo.guard", { said: String(echoOf).slice(0, 40) });
+        setStatus("Listening…");
+        setMood("listening");
+        return;
+      }
       if (j.heard) {                                     // the backend heard it but did not act on it: say why
         trace("wake.ignored", { text: j.heard.slice(0, 40), reason: j.addressed_by || "not meant for Line", offer: !!j.offer });
         if (j.offer) {                                   // Line could not tell: put the words in the box, one send away
