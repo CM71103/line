@@ -113,6 +113,86 @@ def test_claims_that_no_result_backs_are_flagged(reply, results, said):
     assert agent.unsupported_claims(reply, results, [], SPECS, said) == [reply]
 
 
+# ---- counts and synonyms: the words a true reply uses are not what the checker should be matching ------------------
+# At 17:48:03 the model said "I've closed all seven Chrome windows, boss." and the result was {"closed": 7}: the sentence
+# was true and was thrown away, because the checker looked for the word "seven" inside the result's text. A count and a
+# result's count are the same number however each is spelled, and a synonym is the same action.
+SEVEN = [result("close_windows", json.dumps({"status": "closed", "app": "chrome", "closed": 7, "still_open": 0}))]
+
+NUMBERED = [   # reply, the results that turn produced, what the user said — every one of these is true
+    ("I've closed all seven Chrome windows, boss.", SEVEN, "close all the chrome windows"),      # the 17:48:03 turn
+    ("I've closed 7 Chrome windows.", SEVEN, "close all the chrome windows"),
+    ("Closed seven windows.", SEVEN, "close all the chrome windows"),
+    ("I've closed 7 Chrome windows.", [result("close_windows", json.dumps({"status": "closed", "said": "Closed seven windows."}))],
+     "close all the chrome windows"),                                                            # the result says it in words
+    ("I closed all seven of them.", SEVEN, "close all the chrome windows"),
+    ("I've closed all of them, boss.", SEVEN, "close all the chrome windows"),
+    ("I closed every Chrome window.", SEVEN, "close all the chrome windows"),
+    ("I closed both Chrome windows.", [result("close_windows", json.dumps({"status": "closed", "closed": 2}))],
+     "close both chrome windows"),
+    ("Closed all seven tabs.", [result("close_tabs", json.dumps({"status": "closed", "tabs": 7}))], "close all the tabs"),
+    ("Closed seven windows.", [result("close_windows", json.dumps({"status": "closed", "windows": ["a"] * 7}))],
+     "close all the chrome windows"),                                                            # a list of seven
+    ("Closed two tabs.", [result("close_tabs", json.dumps({"status": "closed", "closed": 2}))], "close the next two tabs"),
+]
+
+SYNONYMS = [   # reply, results, what the user said — the model need not echo the tool's own verb
+    ("I shut all seven Chrome windows.", SEVEN, "close all the chrome windows"),
+    ("I quit all seven Chrome windows, boss.", SEVEN, "close all the chrome windows"),
+    ("I've terminated Chrome.", [result("close_windows", json.dumps({"status": "closed", "app": "chrome", "closed": 1}))],
+     "quit chrome"),
+    ("Launched YouTube.", [result("open_site", json.dumps({"status": "opened", "url": "https://youtube.com/"}))],
+     "launch youtube"),
+    ("I brought up YouTube for you.", [result("open_site", json.dumps({"status": "opened", "url": "https://youtube.com/"}))],
+     "bring up youtube"),
+    ("Tiled Chrome to the left side.", [result("move_window", json.dumps({"status": "moved"}))], "tile chrome on the left"),
+    ("I arranged Chrome onto the right screen.", [result("move_window", json.dumps({"status": "moved"}))],
+     "arrange chrome on the right"),
+    ("I wrote hello, world into the box.", [result("pc_type", "typed hello, world")], "write hello world"),
+    ("I entered hello, world.", [result("pc_type", "typed hello, world")], "type hello world"),
+]
+
+
+@pytest.mark.parametrize("reply,results,said", NUMBERED)
+def test_a_true_count_survives_however_it_is_spelled(reply, results, said):
+    assert agent.unsupported_claims(reply, results, [], SPECS, said) == []
+
+
+@pytest.mark.parametrize("reply,results,said", SYNONYMS)
+def test_a_synonym_is_the_same_action(reply, results, said):
+    assert agent.unsupported_claims(reply, results, [], SPECS, said) == []
+
+
+UNBACKED = [   # reply, results, what the user said — no result here supports what the reply says
+    ("I've closed all seven Firefox windows.", SEVEN, "close all the chrome windows"),          # another app
+    ("I've closed 7 Edge windows.", SEVEN, "close all the chrome windows"),                     # another app
+    ("I've closed 8 Chrome windows.", SEVEN, "close all the chrome windows"),                   # a bigger count
+    ("Closed eight windows, boss.", SEVEN, "close all the chrome windows"),                     # a bigger count, in words
+    ("I've closed 7 Chrome windows.", [], "close all the chrome windows"),                      # no result at all
+    ("I shut all seven Chrome windows.", [], "close all the chrome windows"),                   # a synonym is still a claim
+    ("I tiled Chrome to the left.", [], "tile chrome"),                                         # no result at all
+    ("I closed 5 of the Chrome windows.",
+     [result("close_windows", json.dumps({"status": "closed", "app": "chrome", "closed": 3}))],
+     "close five of the chrome windows"),                                                       # a count the result doesn't hold
+    ("Closed seven tabs.", [result("close_tabs", json.dumps({"status": "closed"}))], "close the tabs"),   # no count reported
+    ("I've closed all seven Chrome windows.",
+     [result("close_windows", json.dumps({"status": "asked", "message": "Which windows?"}))],
+     "close all the chrome windows"),                                                           # a pending question
+    ("I've typed your password into the box.", [result("pc_type", "typed goodbye")], "type hello"),   # text nothing holds
+]
+
+
+@pytest.mark.parametrize("reply,results,said", UNBACKED)
+def test_a_count_or_action_no_result_holds_is_still_flagged(reply, results, said):
+    assert agent.unsupported_claims(reply, results, [], SPECS, said) == [reply]
+
+
+def test_a_claim_may_use_a_count_the_result_never_reports_but_the_person_asked_for():
+    quiet = [result("close_tabs", json.dumps({"status": "closed"}))]
+    assert agent.unsupported_claims("Closed all three tabs.", quiet, [], SPECS, "close three tabs") == []
+    assert agent.unsupported_claims("Closed all three tabs.", quiet, [], SPECS, "close the tabs") == ["Closed all three tabs."]
+
+
 # ---- the harness: an ask returns control at once, and the answer is verified -------------------------------------
 
 def scripted(*turns, seen=None):

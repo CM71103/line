@@ -231,12 +231,18 @@ def _continue(job: asyncio.Future) -> None:
 # really happened). This is code, not a prompt: a model can talk its way around wording, not around a check.
 _CLAIM_VERBS = {
     "open": "open", "opened": "open", "opens": "open", "launch": "open", "launched": "open", "started": "open",
+    "brought": "open",
     "play": "play", "played": "play", "playing": "play", "plays": "play",
     "send": "send", "sent": "send", "emailed": "send", "messaged": "send", "shared": "send", "posted": "send",
     "add": "add", "added": "add", "todo": "add", "saved": "save", "save": "save", "remembered": "save",
     "set": "set", "scheduled": "schedule", "schedule": "schedule", "reminded": "schedule",
-    "closed": "close", "close": "close", "clicked": "click", "tapped": "click", "pressed": "click",
-    "typed": "type", "scrolled": "scroll", "moved": "move",
+    "closed": "close", "close": "close", "shut": "close", "quit": "close", "quits": "close", "exited": "close",
+    "terminated": "close", "terminate": "close", "killed": "close",
+    "clicked": "click", "tapped": "click", "pressed": "click",
+    "typed": "type", "wrote": "type", "write": "type", "written": "type", "entered": "type", "enter": "type",
+    "pasted": "type",
+    "scrolled": "scroll", "moved": "move", "tiled": "move", "tile": "move", "arranged": "move", "arrange": "move",
+    "resized": "move", "snapped": "move",
     "deleted": "delete", "removed": "delete", "cancelled": "delete", "canceled": "delete",
     "paid": "pay", "ordered": "order", "booked": "book", "bought": "buy", "downloaded": "download",
     "installed": "install", "created": "create", "searched": "search", "googled": "search",
@@ -245,8 +251,10 @@ _FAMILY_WORDS = {
     "open": ("open", "launch", "bring"), "play": ("play", "watch"),
     "send": ("send", "mail", "message", "whatsapp", "share", "post"),
     "add": ("add", "todo", "reminder", "memory", "remember"), "save": ("save", "memory", "remember", "profile"),
-    "set": ("set", "schedul", "reminder"), "schedule": ("schedul", "reminder"), "close": ("close", "shut"),
-    "click": ("click", "tap", "pc_"), "type": ("type", "pc_"), "scroll": ("scroll", "pc_"), "move": ("move", "window"),
+    "set": ("set", "schedul", "reminder"), "schedule": ("schedul", "reminder"),
+    "close": ("close", "shut", "quit", "terminat", "kill"),
+    "click": ("click", "tap", "pc_"), "type": ("type", "pc_", "writ", "enter", "paste"),
+    "scroll": ("scroll", "pc_"), "move": ("move", "window", "tile", "arrang", "resiz", "snap"),
     "delete": ("delet", "remov", "cancel"), "pay": ("pay", "order", "groww"), "order": ("order", "groww"),
     "book": ("book",), "buy": ("buy", "order", "groww"), "download": ("download",), "install": ("install", "app"),
     "create": ("creat", "add", "schedul"), "search": ("search", "news", "web", "google"),
@@ -275,11 +283,23 @@ _FAMILY_NOUNS = {
     "download": frozenset({"file", "download", "folder"}), "install": frozenset({"app", "file"}),
     "create": frozenset({"task", "note", "file", "todo"}),
 }
+# A count is a count whether it is written as a word or as a figure: "seven" and "7" both have to be backed by a result
+# that carries the number. Words that only say "all of it" are not numbers, and are never treated as an invented detail.
+_WORD_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                 "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+                 "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
+                 "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100,
+                 "thousand": 1000, "couple": 2, "dozen": 12}
+_UNITS = frozenset({"seconds", "second", "seconds'", "minutes", "minute", "hours", "hour", "days", "day", "weeks",
+                    "week", "months", "month", "years", "year", "am", "pm", "percent", "dollars", "bucks", "rupees"})
+_CONTEXT = frozenset({"of", "at", "in", "within", "after", "before", "past", "until", "by", "around",
+                      "ago"})                 # "7 of the 12 tabs", "at 18:20": a setting, not a count
 _STOPWORDS = frozenset({"about", "after", "again", "already", "because", "before", "being", "could", "would", "should",
                         "there", "these", "those", "their", "them", "they", "this", "that", "with", "from", "have", "has",
                         "into", "just", "like", "made", "make", "more", "most", "only", "other", "over", "same", "some",
                         "still", "such", "than", "then", "very", "what", "when", "where", "which", "while", "your",
-                        "yours", "boss", "sure", "right", "okay", "done", "here", "now", "once", "also", "will", "been"})
+                        "yours", "boss", "sure", "right", "okay", "done", "here", "now", "once", "also", "will", "been",
+                        "every", "everything", "everyone", "each", "both", "all", "whole", "any", "them"})
 _NEGATIONS = frozenset({"not", "no", "never", "nothing", "cannot", "n't", "didn't", "don't", "doesn't", "haven't",
                         "hasn't", "hadn't", "won't", "can't", "couldn't", "wasn't", "weren't", "isn't", "aren't",
                         "didnt", "dont", "nothing"})
@@ -340,11 +360,115 @@ def _names(sentence: str) -> set[str]:
 
 
 def _details(sentence: str, family: str) -> set[str]:
-    """The words in a claim that must be found in the evidence: the named things, plus any noun that is not the family's own."""
+    """The words in a claim that must be found in the evidence: the named things, plus any noun that is not the family's own.
+    Numbers are not details here: "seven" is checked against a result's 7 by _counts_ok, not against its spelling."""
     nouns = _FAMILY_NOUNS.get(family, frozenset())
     low = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9&+-]*", sentence)]
-    extra = {w for w in low if len(w) >= 5 and w not in _STOPWORDS and w not in nouns and w not in _CLAIM_VERBS}
+    extra = {w for w in low if len(w) >= 5 and w not in _STOPWORDS and w not in nouns
+             and w not in _CLAIM_VERBS and w not in _WORD_NUMBERS}
     return _names(sentence) | extra
+
+
+def _tokens(sentence: str) -> list[str]:
+    text = re.sub(r"\b\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\b|\b\d{1,2}[:.]\d{2}(?::\d{2})?\b", " ", (sentence or "").lower())
+    return re.findall(r"[a-z]+|\d+(?:[.,]\d+)*", text)      # a clock time or a date is never a count
+
+
+def _read_number(tokens: list[str], i: int) -> tuple[int | None, int]:
+    """The count starting at token i ("7", "seven", "twenty seven", "a dozen") and the token after it."""
+    first = tokens[i]
+    if first[0].isdigit():
+        try:
+            return int(first.replace(",", "").split(".")[0]), i + 1
+        except ValueError:
+            return None, i + 1
+    if first not in _WORD_NUMBERS:
+        return None, i + 1
+    total, part, k = 0, 0, i
+    while k < len(tokens) and tokens[k] in _WORD_NUMBERS and k - i < 4:
+        n = _WORD_NUMBERS[tokens[k]]
+        if n >= 100:
+            total += max(part, 1) * n
+            part = 0
+        else:
+            part += n
+        k += 1
+    return total + part, k
+
+
+def _counts(sentence: str) -> list[dict]:
+    """The numbers a sentence states, each with the word on either side that says whether it counts something."""
+    tokens = _tokens(sentence)
+    out, i = [], 0
+    while i < len(tokens):
+        value, end = _read_number(tokens, i)
+        if value is None:
+            i += 1
+            continue
+        out.append({"value": value, "words": tuple(tokens[i:end]), "prev": tokens[i - 1] if i else "",
+                    "prev2": tokens[i - 2] if i > 1 else "", "next": tokens[end] if end < len(tokens) else ""})
+        i = end
+    return out
+
+
+def _numbers(text: str) -> set[int]:
+    """Every count a piece of text names: "seven windows" and "7 windows" name the same one."""
+    return {c["value"] for c in _counts(text)}
+
+
+def _counts_in(data) -> set[int]:
+    """Every count tool data carries: each number it reports, and the length of each list it returns."""
+    if isinstance(data, bool) or data is None:
+        return set()
+    if isinstance(data, (int, float)):
+        return {int(data)}
+    if isinstance(data, str):
+        return _numbers(data)
+    if isinstance(data, dict):
+        return {n for v in data.values() for n in _counts_in(v)}
+    if isinstance(data, (list, tuple)):
+        return {len(data)} | {n for v in data for n in _counts_in(v)}
+    return set()
+
+
+def _result_numbers(results: list[dict]) -> set[int]:
+    """The counts a set of tool results carries, whatever the tool called them: closed: 7, count: 7, a list of seven."""
+    found: set[int] = set()
+    for r in results:
+        found |= _numbers(f"{r.get('name') or ''} {json.dumps(r.get('args') or {}, ensure_ascii=False)} "
+                          f"{r.get('result') or ''}")
+        try:
+            found |= _counts_in(json.loads(r.get("result") or ""))
+        except (TypeError, ValueError):
+            pass
+    return found
+
+
+def _constraining(number: dict) -> bool:
+    """True when a number in a claim counts the things the action was on ("7 windows"), not a time or a setting."""
+    prev, prev2, nxt, words = number["prev"], number["prev2"], number["next"], number["words"]
+    if prev in _CONTEXT or nxt in _UNITS or (prev == "the" and prev2 == "of"):
+        return False                      # "7 of the 12 tabs", "at 18:20", "in 2 minutes": a setting, not a count
+    if prev in ("the", "this", "that", "which", "only") and words == ("one",):
+        return False                      # "the one on the right" points at a thing, it does not count it
+    return True
+
+
+def _counts_evidence(numbers: set[int], request: str) -> set[int]:
+    """The counts a call itself reported; the person's own words stand in only when the call reported none at all
+    ("open three tabs" -> {"status": "opened"}), never to top up or replace a count the call did report."""
+    return numbers or _numbers(request)
+
+
+def _counts_ok(claim: dict, evidence: set[int]) -> bool:
+    """Every count a claim states is a count the evidence itself carries: "seven", "all seven" and "7" all need a 7.
+    A count of one needs nothing beyond the call succeeding (it closed at least the one it was asked for); "seven",
+    "eight" or "two" need a result that reports that same number, however the tool spells it."""
+    for number in claim["numbers"]:
+        if number["value"] <= 1 or not _constraining(number) or number["value"] in evidence:
+            continue
+        return False
+    return True
 
 
 def claims(text: str) -> list[dict]:
@@ -367,7 +491,8 @@ def claims(text: str) -> list[dict]:
             if any(n in _NEGATIONS or n.endswith("n't") for n in words[max(0, i - 3):i]):
                 continue                                  # "I didn't play anything" claims no action
             family = _CLAIM_VERBS[w]
-            out.append({"text": sentence.strip(), "family": family, "details": _details(sentence, family)})
+            out.append({"text": sentence.strip(), "family": family, "details": _details(sentence, family),
+                        "numbers": _counts(sentence)})
             break
     return out
 
@@ -394,9 +519,13 @@ def unsupported_claims(reply: str, results: list[dict], history: list[str] = (),
         def trace(r: dict) -> str:                        # everything a call itself records: its name, its arguments, its result
             return f"{r.get('name') or ''} {json.dumps(r.get('args') or {}, ensure_ascii=False)} {r.get('result') or ''}"
 
-        # 1. a call of this family succeeded: it may be reported, as long as every detail comes from the evidence
-        if any(same(r) and succeeded(r) for r in results):
-            if _grounded(claim, " ".join(trace(r) for r in results if succeeded(r)) + " " + request + " " + " ".join(said)):
+        # 1. a call of this family succeeded: it may be reported, as long as every detail and every count comes from the
+        #    evidence. Counts are read from the results themselves (so "seven" is backed by closed: 7), and the person's
+        #    own words may supply a count a silent result never reports ("open three tabs" -> {"status": "opened"}).
+        done = [r for r in results if same(r) and succeeded(r)]
+        if done:
+            if _grounded(claim, " ".join(trace(r) for r in done) + " " + request + " " + " ".join(said)) \
+                    and _counts_ok(claim, _counts_evidence(_result_numbers(done), request)):
                 continue
             bad.append(claim["text"])
             continue
@@ -406,11 +535,13 @@ def unsupported_claims(reply: str, results: list[dict], history: list[str] = (),
             bad.append(claim["text"])
             continue
         # 3. an action (never a read: a read is data, not proof of anything) recorded the same thing
-        if any(succeeded(r) and not (specs or {}).get(r.get("name"), {}).get("readonly", False) and _grounded(claim, trace(r))
+        if any(succeeded(r) and not (specs or {}).get(r.get("name"), {}).get("readonly", False)
+               and _grounded(claim, trace(r)) and _counts_ok(claim, _counts_evidence(_result_numbers([r]), request))
                for r in results):
             continue
         # 4. an earlier reply in this conversation already recorded it as done
-        if any(any(w in line.lower() for w in family) and _grounded(claim, line) for line in said):
+        if any(any(w in line.lower() for w in family) and _grounded(claim, line)
+               and _counts_ok(claim, _counts_evidence(_numbers(line), request)) for line in said):
             continue
         bad.append(claim["text"])
     return bad
