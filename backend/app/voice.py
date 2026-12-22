@@ -15,7 +15,7 @@ from collections import Counter
 import httpx
 from openai import AsyncOpenAI, OpenAIError
 
-from . import lang, memory, names
+from . import lang, memory, names, vocab
 from .config import settings
 from .persona import STT_PROMPT, TTS_STYLE
 
@@ -69,14 +69,16 @@ def configured() -> bool:
 
 
 # Words this assistant hears all day. STT confuses short ones ("mails" heard as "minutes"), so they always go in as hints.
-ASSISTANT_TERMS = ["mails", "emails", "my last 5 mails", "inbox", "Gmail", "Hey Line", "Line", "YouTube", "GitHub", "Maps", "Calculator", "Groww",
-                   "Zomato", "WhatsApp", "calendar", "reminder", "latest video", "world news", "summarize"]
+# The full list (sites, launchable apps, instant.py's words, the owner's names) is built in vocab.py.
+ASSISTANT_TERMS = list(vocab.ASSISTANT_TERMS)
 
 
-def keyterms(limit: int = 30) -> list[str]:
-    """Hints for the speech recognizer: the assistant's own words only. Contact names were tried and removed: with hints the
-    recognizer invents text on silence (measured: 3 of 6 silent clips), and a long list of names came back as a "message"."""
-    return (list(ASSISTANT_TERMS) + list(settings.speech_names))[:limit]
+def keyterms(limit: int = vocab.MAX_TERMS) -> list[str]:
+    """Hints for the speech recognizer: every word Line has to hear right -- its own nouns, the sites it opens, the
+    apps it launches, instant.py's command words and the owner's names (vocab.py). The bar asked for no hints at all
+    until 22 Dec, which is why "YouTube" arrived as "the tube" and "Gmail" as "G means": the recogniser had never been
+    told those words exist. Kept to Sarvam's 50 terms of <= 64 characters."""
+    return vocab.terms(limit)
 
 
 def wav_stats(audio: bytes) -> tuple[float, float] | None:
@@ -131,6 +133,12 @@ async def transcribe(audio: bytes, filename: str, content_type: str, language: s
     "Hey Line" always pass; a clear command never waits for a model."""
     out = await _transcribe(audio, filename, content_type, language, use_keyterms, correct, timeout)
     if out.get("text"):
+        from . import speech_fix
+        heard = out["text"]
+        fixed, fixed_by = await speech_fix.repair(heard)
+        if fixed_by and fixed != heard:                  # keep what was heard, for the bar and the log
+            out["text"], out["fixed_from"], out["fixed_by"] = fixed, heard, fixed_by
+            log.info("speech fix (%s): %r -> %r", fixed_by, heard[:60], fixed[:60])
         from . import speech_gate
         verdict = await speech_gate.judge(out["text"], talk_key=talk_key, followup=followup)
         out.update(verdict.as_dict())

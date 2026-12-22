@@ -61,6 +61,12 @@ def warm() -> None:
         threading.Thread(target=_load, name="start-apps", daemon=True).start()
 
 
+def cached_names() -> list[str]:
+    """The Start-menu names already read at startup (empty before the background load finishes). Used as
+    recognition hints, so this must never block: warming is what reads the list."""
+    return [a["name"] for a in _apps]
+
+
 def _norm(s: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9+ ]", " ", s.lower()).split())
 

@@ -611,10 +611,12 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
     try:
         timeout = 10 if request.headers.get("x-equal-surface") == "line" else 45
         if keyterms is None:
-            # Off by default (18 Dec test, same audio): with hints, "a bit" became "Sabitha", "art of" became "Haritha"
-            # (contact names) and "my GitHub" grew "my Latha 5 mails"; with none, all six demo lines came out right,
-            # the channel name included. Ask for them explicitly (keyterms=true) only where they help.
-            keyterms = False
+            # On by default since 22 Dec, with a list of words rather than of names: the 18 Dec failure (with hints,
+            # "a bit" became "Sabitha" and "art of" became "Haritha") was a list of contact names, and the bar was then
+            # left with no hints at all -- which is why "YouTube" arrived as "the tube". vocab.py keeps the hints to
+            # app names, sites, command words and the owner's own names; a recogniser that knows the word does not
+            # have to be corrected afterwards.
+            keyterms = True
         result = await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
                                         language, use_keyterms=keyterms, timeout=timeout,
                                         talk_key=request.headers.get("x-equal-talk-key") == "1",
