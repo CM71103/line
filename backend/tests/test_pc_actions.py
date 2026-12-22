@@ -3,6 +3,7 @@ app whose window Windows does not title (22 Dec: "record the screen" launched no
 "No open calculator windows to close" with the Calculator on screen)."""
 import asyncio
 import os
+import time
 
 import pytest
 
@@ -203,6 +204,29 @@ def test_close_the_calculator_closes_the_window_it_found(pc, monkeypatch):
     monkeypatch.setattr(windows_layout, "close_windows",
                         lambda name, count=0: {"status": "closed", "app": "Calculator", "closed": 1, "still_open": 0})
     assert asyncio.run(pc.try_handle("Close the calculator.", "desktop")) == "Closed 1 Calculator window."
+
+
+def test_closing_right_after_opening_waits_for_its_window(pc, monkeypatch):
+    # "open the calculator", then "close the calculator" 60 ms later: the window is still drawing (22 Dec)
+    monkeypatch.setattr(app_launch, "_last_opened", {"name": "Calculator", "at": time.time()})
+    asked = []
+
+    def app_windows(name):
+        asked.append(name)
+        return ("Calculator", [5] if len(asked) > 1 else [])
+    monkeypatch.setattr(windows_layout, "app_windows", app_windows)
+    monkeypatch.setattr(windows_layout, "close_windows",
+                        lambda name, count=0: {"status": "closed", "app": "Calculator", "closed": 1, "still_open": 0})
+    assert asyncio.run(pc.try_handle("Close the calculator.", "desktop")) == "Closed 1 Calculator window."
+    assert len(asked) >= 2
+
+
+def test_an_app_Line_did_not_open_gets_no_wait(pc, monkeypatch):
+    monkeypatch.setattr(app_launch, "_last_opened", {"name": "", "at": 0.0})
+    monkeypatch.setattr(windows_layout, "app_windows", lambda name: ("firefox", []))
+    started = time.monotonic()
+    assert asyncio.run(pc.try_handle("Close Firefox.", "desktop")) is None      # the agent may know better
+    assert time.monotonic() - started < 1.0
 
 
 def test_close_says_what_the_window_list_shows():

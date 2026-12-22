@@ -128,6 +128,12 @@ def parse(text: str) -> str | None:
     return name if 0 < len(name) <= 40 else None
 
 
+def just_opened(app: str, within: float = 15.0) -> bool:
+    """True when Line itself opened this app seconds ago, so its window may only just be appearing."""
+    return (bool(_last_opened["name"]) and _norm(_last_opened["name"]) == _norm(app)
+            and time.time() - _last_opened["at"] < within)
+
+
 def _where_short(where: str) -> str:
     """"C:\\Users\\chand\\Videos\\Captures" -> "your Videos\\Captures folder", the way a person says it."""
     where = (where or "").rstrip("\\/")
@@ -345,6 +351,11 @@ async def try_handle(text: str, device: str) -> str | None:
         from . import windows_layout
         name = closing.group(1).strip()
         _pretty, windows = await asyncio.to_thread(windows_layout.app_windows, name)
+        if not windows and just_opened(name):              # "open the calculator" and "close it" 60 ms later: its
+            end = time.monotonic() + 3.0                   # window is still drawing, so give it the moment it needs
+            while not windows and time.monotonic() < end:
+                await asyncio.sleep(0.15)
+                _pretty, windows = await asyncio.to_thread(windows_layout.app_windows, name)
         if windows:                                        # only an app that has a window open: never a guess
             out = await asyncio.to_thread(windows_layout.close_windows, name)
             return close_said(out)
