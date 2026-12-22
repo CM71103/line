@@ -7,18 +7,23 @@ from types import SimpleNamespace
 from app import mcp_hub
 
 
-def test_changes_to_the_system_need_approval():
-    assert mcp_hub.needs_approval("PowerShell", {"command": "dir"})
-    assert mcp_hub.needs_approval("FileSystem", {"mode": "delete", "path": "C:/x"})
-    assert mcp_hub.needs_approval("FileSystem", {"mode": "move"})
-    assert mcp_hub.needs_approval("Registry", {"mode": "set"})
-    assert mcp_hub.needs_approval("Process", {"mode": "kill"})
-    assert not mcp_hub.needs_approval("FileSystem", {"mode": "read"})
-    assert not mcp_hub.needs_approval("Registry", {"mode": "get"})
+def test_pc_control_does_not_need_an_approval():
+    """This is the owner's own PC: record the screen, close the calculator and type in a box act (see the policy
+    rules in tests/test_approval_policy.py, which own the knob and the sensitive families)."""
+    assert not mcp_hub.needs_approval("PowerShell", {"command": "dir"})
+    assert not mcp_hub.needs_approval("FileSystem", {"mode": "delete", "path": "C:/x"})
+    assert not mcp_hub.needs_approval("Registry", {"mode": "set"})
+    assert not mcp_hub.needs_approval("Process", {"mode": "kill"})
     assert not mcp_hub.needs_approval("Click", {"label": 3})
-    assert not mcp_hub.needs_approval("App", {"mode": "launch", "name": "Camera"})
-    # launch_executable takes a program, its arguments and a working directory: PowerShell under another name
-    assert mcp_hub.needs_approval("App", {"mode": "launch_executable", "executable": "cmd.exe", "args": ["/c", "x"]})
+    assert not mcp_hub.needs_approval("Type", {"text": "hello"})
+    assert not mcp_hub.needs_approval("App", {"mode": "launch_executable", "executable": "cmd.exe", "args": ["/c", "x"]})
+
+
+def test_a_tightened_policy_puts_the_card_back(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "auto_allow", "")
+    assert mcp_hub.needs_approval("Process", {"mode": "kill"})
+    assert mcp_hub.needs_approval("PowerShell", {"command": "dir"})
 
 
 def test_start_does_nothing_under_tests():
@@ -48,6 +53,9 @@ def _with_fake_server(monkeypatch):
 
 
 def test_declined_change_never_reaches_the_pc(monkeypatch):
+    """A card only exists when the owner tightened AUTO_ALLOW; if they then say no, nothing runs."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "auto_allow", "")
     loop, session = _with_fake_server(monkeypatch)
 
     async def no(*a):

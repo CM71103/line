@@ -289,12 +289,8 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                     first = hits[0].get("snippet") if hits else ""
                 replies.append(first or "I couldn't find anything on that.")
             elif route == "tool:answer_approval":
-                pend = db.query("SELECT id, title FROM approvals WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1")
-                if pend:
-                    approvals.decide(pend[0]["id"], c["intent"] == "approve", note=f"said: {c['text']}")
-                    replies.append(("Done — approved: " if c["intent"] == "approve" else "Okay, not doing: ") + pend[0]["title"])
-                else:
-                    replies.append("There's nothing waiting for your OK right now.")
+                # The card in front of the person is the one their words resolve ("I approved it", "always approve").
+                replies.append(approvals.answer_latest(c["intent"] == "approve", c["text"]))
             elif route == "tool:world_news":
                 from .tools_ext import world_news
                 news = json.loads(await world_news("major world news today"))

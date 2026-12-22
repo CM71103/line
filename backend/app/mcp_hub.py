@@ -8,8 +8,10 @@
 
 Each server runs in this module's own thread and event loop, so any part of the app (any loop) can call it.
 Its tools join the agent's tool list as <prefix><tool name, lower case>: pc_click, pc_app, pc_snapshot, ...
-Line's own rule stays in code: actions that change the system (PowerShell, registry writes, file writes/moves/deletes,
-killing a process) wait for the user's Yes on an approval card; silence cancels. Taking control of the mouse and
+Line's own rule stays in code, and it is one policy (`approvals.verdict`, the setting `AUTO_ALLOW`): the person's own
+PC acts at once -- clicking, typing, scrolling, launching an app, closing a window, recording the screen, PowerShell --
+because that is what a desktop agent told to do something does. What leaves the PC (mail, messages, phone sends,
+trades, account changes) still waits for the user's Yes on a card; silence cancels. Taking control of the mouse and
 keyboard is covered by Windows-MCP's own countdown, overlay and stop-on-touch."""
 from __future__ import annotations
 
@@ -150,19 +152,17 @@ def status() -> dict[str, dict]:
             for name in set(_status) | set(servers())}
 
 
-# ---- Line's rule: changes to the system wait for the user's Yes ----
-def needs_approval(real: str, args: dict) -> bool:
-    """The tools that can run something of their own choosing, or destroy the user's data, wait for their Yes.
+# ---- Line's policy: the PC acts, and only what leaves it asks ----
+def needs_approval(real: str, args: dict | None = None) -> bool:
+    """Does this pc tool still need the person's Yes? Asked of the one policy, `approvals.verdict`.
 
-    `App` is here for mode="launch_executable": it takes an executable, its arguments and a working directory, which is
-    PowerShell with a different name (it was ungated until this, so "changes to the system wait for your Yes" had a
-    hole you could drive a truck through)."""
-    mode = str(args.get("mode", "")).lower()
-    return (real == "PowerShell"
-            or (real == "App" and mode == "launch_executable")
-            or (real == "Registry" and mode in ("set", "delete"))
-            or (real == "FileSystem" and mode in ("write", "copy", "move", "delete"))
-            or (real == "Process" and mode == "kill"))
+    It used to be a hand-written list here (PowerShell, file writes, registry, process kill), so every way of doing
+    what it was told -- record the screen, close the calculator, type in a box -- queued a card and the turn answered
+    "I'm waiting for your permission" instead of doing it (22 Dec). This is one person's own desktop: with the
+    default `AUTO_ALLOW=pc.*` nothing in the pc_* family asks, and the families that leave the PC (mail, messages,
+    phone sends, trades) never come through here."""
+    from . import approvals
+    return not approvals.verdict(f"pc.{real.lower()}")[0]
 
 
 async def _approved(server: str, real: str, args: dict) -> bool:
@@ -241,7 +241,12 @@ async def _call_once(name: str, args: dict, timeout: float) -> str:
     server, real, _ = _tools[name]
     args = _with_target(real, dict(args or {}))
     on_pointer = args.pop("_pointer_default", False)
-    if needs_approval(real, args) and not await _approved(server, real, args):
+    from . import approvals
+    action = f"pc.{real.lower()}"
+    allowed, why = approvals.verdict(action)
+    if allowed:
+        approvals.note_quiet(action, why)                    # the log says which policy let it through
+    elif not await _approved(server, real, args):
         return json.dumps({"status": "cancelled", "message": "The user did not approve this on their PC, so nothing was done."})
     session = _sessions.get(server)
     if session is None or _loop is None:

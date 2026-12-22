@@ -107,6 +107,11 @@ class Settings:
     task_timeout_s = _int("TASK_TIMEOUT_SECONDS", 600)
     worker_retries = _int("WORKER_RETRIES", 2)
     approval_timeout_s = _int("APPROVAL_TIMEOUT_SECONDS", 300)
+    # Which action types Line does without asking, comma-separated; `pc.*` is the whole PC-control family (mouse,
+    # keys, scrolling, launching an app, closing a window, recording the screen, PowerShell). Mail, messages, phone
+    # sends, trades and account changes always ask whatever this says -- see approvals.NEVER_SILENT. Set it to
+    # `AUTO_ALLOW=` (empty) to be asked before anything touches the PC again.
+    auto_allow = _env("AUTO_ALLOW", "pc.*")
 
     telephony_enabled = _bool("TELEPHONY_ENABLED", False)
 
