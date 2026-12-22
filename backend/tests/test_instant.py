@@ -19,7 +19,14 @@ def test_longer_requests_fall_through_to_the_agent():
     assert label("scroll a bit and open the first video") is None
     assert label("open youtube") is None
     assert label("close the tabs i don't need") is None
-    assert label("stop") is None
+
+
+def test_stop_is_answered_from_what_is_actually_running():
+    """22 Dec: "Okay stop." reached the model, which answered "Stopped, boss." with nothing running."""
+    assert label("stop") == "Stopping"
+    assert label("Okay stop.") == "Stopping"
+    assert instant.match("stop")[1] == ("stop", None)
+    assert label("stop the video now") is None          # a video, not a task: the pause rule does not cover "stop"
 
 
 def test_close_commands_act_on_the_window_in_front():

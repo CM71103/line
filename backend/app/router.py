@@ -303,11 +303,8 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                     f"{item['source']} reports: {item['title']}." for item in items[:3]
                 ) or "I couldn't retrieve current headlines. Try again in a moment.")
             elif route == "tool:cancel":
-                act = db.query("SELECT id FROM tasks WHERE status IN ('CREATED','PLANNING','RUNNING','SYNTHESIZING') "
-                               "ORDER BY created_at DESC LIMIT 1")
-                if act:
-                    supervisor.cancel(act[0]["id"])
-                replies.append("Stopped." if act else "Nothing is running.")
+                from . import instant
+                replies.append(await instant.stop_running())    # says "Stopped" only when a task really stopped
             elif route == "tool:run_pending":
                 replies.append(run_pending(c["device"] or device or devices.active() or "desktop"))
             elif route == "tool:list_pending":

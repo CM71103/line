@@ -13,6 +13,7 @@ import asyncio
 import logging
 import re
 import sys
+import time
 from urllib.parse import quote_plus
 
 log = logging.getLogger("line.chain")
@@ -277,23 +278,59 @@ def _same_site_window(url: str) -> int:
     return 0
 
 
-async def _web(urls: list[str], reuse: bool = True) -> str:
+def _page_of(win_title: str) -> str:
+    """The page's own title, without the ' - Google Chrome' the window adds."""
+    t = (win_title or "").strip()
+    head, sep, tail = t.rpartition(" - ")
+    return head if sep and tail.lower() in ("google chrome", "brave", "microsoft edge", "mozilla firefox", "opera",
+                                            "vivaldi", "arc") else t
+
+
+def showing(url: str, hwnd: int, wait: float = 2.0) -> bool:
+    """True once that window's title carries this site (a state read: the page is really up, not just handed to a
+    browser). 22 Dec: "Go to YouTube." was answered "Opened YouTube." whether or not anything had opened. A browser's
+    own error page is titled with the bare host ("youtube.com"), so a title that is only the host does not count."""
+    from urllib.parse import urlsplit
+    from . import windows_layout
+    from .win_input import title as win_title
+    hints = windows_layout._title_hints(url)
+    hint = (hints[-1] if hints else "").lower()          # the site's own name, the last hint
+    host = (urlsplit(url if "://" in url else "https://" + url).hostname or "").removeprefix("www.").lower()
+    end = time.monotonic() + wait
+    while True:
+        page = _page_of(win_title(hwnd)).strip().lower()
+        if hint and hint in page and page not in (host, f"www.{host}"):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+
+
+async def _web(urls: list[str], reuse: bool = True) -> dict:
+    """Open the sites and read the windows back: {"shown": [urls on screen], "problem": one sentence or ""}."""
     from . import windows_layout
     if len(urls) == 1:
         hwnd = await asyncio.to_thread(_same_site_window, urls[0])
         if hwnd:
             done = _step("open_site", {"url": urls[0]})
             ok = await asyncio.to_thread(windows_layout.navigate, hwnd, urls[0])
+            ok = ok and await asyncio.to_thread(showing, urls[0], hwnd, 3.0)
             done(ok)
             log.info("CHAIN same window for %s: %s", urls[0], "ok" if ok else "FAILED")
             if ok:
-                return ""
+                return {"shown": [urls[0]], "problem": ""}
+            return {"shown": [], "problem": "the window didn't load it"}
     steps = [_step("open_site", {"url": u}) for u in urls]
     out = await asyncio.to_thread(windows_layout.open_tiled, len(urls), urls, "", 12.0, reuse)
-    ok = out.get("status") != "failed"
+    if out.get("status") == "failed":
+        for d in steps:
+            d(False)
+        return {"shown": [], "problem": out.get("error", "the browser didn't open")}
+    hwnds = list(windows_layout.LAST_TILED)[:len(urls)]
+    shown = [u for u, h in zip(urls, hwnds) if await asyncio.to_thread(showing, u, h, 3.0)]
     for d in steps:
-        d(ok)
-    return "" if ok else out.get("error", "")
+        d(bool(shown))                       # the bar's light: did the reading show it, not merely did the call return
+    return {"shown": shown, "problem": "" if len(shown) == len(urls) else "the window didn't finish loading it"}
 
 
 async def _apps(items: list[dict], device: str) -> list[str]:
@@ -340,7 +377,8 @@ async def try_handle(text: str, device: str) -> str | None:
         return None                                                              # one plain action: the normal router already does it
                                                                                  # (a site search is done here: ~1 s, no model)
     from . import windows_layout
-    web = [u for p in parsed if p["kind"] == "web" for u in p["urls"]][:6]
+    web_pairs = [(u, p["label"]) for p in parsed if p["kind"] == "web" for u in p["urls"]][:6]
+    web = [u for u, _label in web_pairs]
     apps = [p for p in parsed if p["kind"] == "app"]
     phones = [p for p in parsed if p["kind"] == "phone"]
     moves = [p for p in parsed if p["kind"] == "move"]
@@ -354,10 +392,19 @@ async def try_handle(text: str, device: str) -> str | None:
     results = list(await asyncio.wait_for(asyncio.gather(*jobs, return_exceptions=True), timeout=25)) if jobs else []
     said = []
     web_hwnds = list(windows_layout.LAST_TILED) if web else []
+    web_shown: list[str] = []
     if web:
-        err = results.pop(0)
-        ok = not err or (not isinstance(err, Exception) and not err)
-        said.append(("Opened " + _join([p["label"] for p in parsed if p["kind"] == "web"])) if ok else f"Couldn't open the sites: {err}")
+        res = results.pop(0)
+        if isinstance(res, Exception):
+            said.append(f"Couldn't open the sites: {res}")
+        else:
+            shown = set(res.get("shown") or [])
+            web_shown = _uniq([label for url, label in web_pairs if url in shown])
+            missing = _uniq([label for url, label in web_pairs if url not in shown])
+            if web_shown:
+                said.append("Opened " + _join(web_shown))       # only the sites a window is really showing
+            if missing:
+                said.append(f"Couldn't open {_join(missing)}" + (f": {res['problem']}" if res.get("problem") else ""))
     app_res = []
     if apps:
         res = results.pop(0)
@@ -398,14 +445,27 @@ async def try_handle(text: str, device: str) -> str | None:
             step(False)
     problems = [s for s in said if s and re.match(r"(?i)(couldn|i couldn|no |say )", s)]
     # the bar shows each step with its logo; the spoken answer stays short
-    opened = [p["label"] for p in parsed if p["kind"] in ("web", "app")]
+    opened = web_shown + [p["label"] for p in parsed if p["kind"] == "app"]
     moved = [s for s in said if s.startswith("moved ")]
     done = ("Opened " + _join(opened) if opened else "") + ("; " if opened and moved else "") + "; ".join(moved)
-    reply = ((done or "Done") + "." if not problems else "; ".join(problems) + ".") if any(said) else "I couldn't do any of that."
+    if problems and done:
+        reply = done + "; " + "; ".join(problems) + "."       # what did happen, then what did not
+    elif problems:
+        reply = "; ".join(problems) + "."
+    else:
+        reply = (done or "Done") + "."
     if skipped:
         reply += " I didn't understand: " + "; ".join(skipped) + "."
-    return reply
+    return reply if any(said) else "I couldn't do any of that."
 
 
 def _join(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _uniq(names: list[str]) -> list[str]:
+    out: list[str] = []
+    for n in names:
+        if n not in out:
+            out.append(n)
+    return out
