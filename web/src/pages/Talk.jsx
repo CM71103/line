@@ -232,10 +232,15 @@ export default function Talk({ visible }) {
       const j = await transcribe(blob, followup ? { "X-Equal-Followup": "1" } : {});
       trace("stt.result", { ms: Math.round(performance.now() - t0), chars: (j.text || "").length, lang: j.language_code, text: (j.text || "").slice(0, 40) });
       if (j.error) throw new Error(j.error);
-      if (j.heard) {                                     // the backend heard the room, not you: say so, act on nothing
-        trace("wake.ignored", { text: j.heard.slice(0, 40), reason: j.addressed_by || "not meant for Line" });
-        setStatus("Heard “" + j.heard.slice(0, 30) + "” · not meant for Line");
-        setTimeout(() => { if (convoOn.current && !busy.current) setStatus("Listening for “Hey Friday”…"); }, 4000);
+      if (j.heard) {                                     // the backend heard it but did not act on it: say why
+        trace("wake.ignored", { text: j.heard.slice(0, 40), reason: j.addressed_by || "not meant for Line", offer: !!j.offer });
+        if (j.offer) {                                   // Line could not tell: put the words in the box, one send away
+          setText(j.heard);
+          setStatus("Heard “" + j.heard.slice(0, 30) + "” · was that for me? Press send, or keep talking");
+        } else {
+          setStatus("Heard “" + j.heard.slice(0, 30) + "” · " + (j.addressed_by || "not meant for Line"));
+        }
+        setTimeout(() => { if (convoOn.current && !busy.current) setStatus("Listening for “Hey Friday”…"); }, j.offer ? 12000 : 4000);
         setMood("listening");
         return;
       }

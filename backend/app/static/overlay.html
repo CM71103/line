@@ -30,6 +30,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #ask button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid #e0e0e4; background: #fff; font-size: 13px; flex: none; }
 #ask .askmark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 #ask button.yes { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
+/* what the gate heard but did not act on: never silence, always the words and a way to run them */
+#heard { box-sizing: border-box; min-height: 46px; margin-top: 8px; border-radius: 12px; padding: 6px 6px 6px 14px; display: flex; align-items: center; gap: 8px; background: #fff; border: 1px dashed #c6c6cf; font-size: 13px; }
+#heardText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#heardText b { font-weight: 600; }
+#heardText em { font-style: normal; color: #6b6b75; }
+#heard button { height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid #e0e0e4; background: #fff; font-size: 12px; flex: none; }
+#heard button.run { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
+#heard button.no { padding: 0 9px; color: #8a8a92; border-color: transparent; }
 #message { border: 0; outline: 0; background: transparent; color: inherit; font: inherit; flex: 1; min-width: 0; }
 #answer { box-sizing: border-box; position: relative; margin-top: 8px; padding: 10px 34px 10px 14px; border: 1px solid #dedee4; border-radius: 12px; background: #fff; max-height: 220px; overflow: auto; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 #answer .close { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: transparent; color: #8a8a92; font-size: 16px; line-height: 1; cursor: pointer; }
@@ -95,6 +103,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <button type="button" class="icon" id="hideLine" aria-label="Hide Line bar" title="Hide Line bar">×</button>
 </div>
 <div id="ask" role="alertdialog" aria-live="assertive" hidden></div>
+<div id="heard" role="status" aria-live="polite" hidden>
+  <span id="heardText"></span>
+  <button type="button" class="run" id="heardRun">Run it</button>
+  <button type="button" class="no" id="heardNo" aria-label="Not for Line" title="Not for Line">×</button>
+</div>
 <form id="keyboardForm" hidden>
   <input id="message" aria-label="Message to Line" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
 </form>
@@ -254,7 +267,7 @@ addEventListener("mouseup", () => { down = null; });
 let asking = null;
 const clip = (text, n) => (text && text.length > n ? text.slice(0, n - 1) + "…" : text || "");
 function sizeBar() {
-  const sections = ["#ask", "#keyboardForm", "#answer", "#work"].map($).filter((el) => !el.hidden).map((el) => {
+  const sections = ["#ask", "#heard", "#keyboardForm", "#answer", "#work"].map($).filter((el) => !el.hidden).map((el) => {
     const rect = el.getBoundingClientRect();
     return [Math.round(rect.top), Math.round(rect.bottom)];
   });
@@ -822,9 +835,42 @@ function hasRequestWord(text) {
   const words = (text || "").toLowerCase().split(/[^\p{L}\p{M}\p{N}']+/u).filter(Boolean);
   return words.some((w) => CMD_WORDS.has(w)) || REQUEST_WORDS.test(text || "");
 }
-function ignoredBecause(heard, why) {
-  tr("wake.ignored", { text: heard.slice(0, 40), reason: why });
-  status("Heard “" + clip(heard, 30) + "” · not meant for Line", micOn ? "listening" : "idle");
+// The gate heard something it did not act on. Silence was the defect: show the words, say why in plain English, and
+// when Line simply could not tell, keep a "Run it" one click away.
+let heardTimer = null;
+function showHeard(heard, why, offer) {
+  const box = $("#heard");
+  const text = $("#heardText");
+  text.replaceChildren();
+  const said = document.createElement("b"); said.textContent = "“" + clip(heard, 46) + "”";
+  const reason = document.createElement("em"); reason.textContent = " — " + (why || "not sure it was for me");
+  text.append(said, reason);
+  box.title = heard + (why ? " — " + why : "");
+  $("#heardRun").hidden = !offer;                          // only an undecided sentence may be run as it stands
+  box.dataset.text = offer ? heard : "";
+  if (asking) return;                                      // an approval you have to decide stays in front
+  box.hidden = false;
+  sizeBar();
+}
+function hideHeard() {
+  clearTimeout(heardTimer);
+  const box = $("#heard");
+  if (box.hidden) return;
+  box.hidden = true; box.dataset.text = "";
+  sizeBar();
+}
+$("#heardRun").addEventListener("click", () => {
+  const said = $("#heard").dataset.text;
+  hideHeard();
+  if (said) void runTurn(said, false);                     // you said it was for Line: run it as a typed request
+});
+$("#heardNo").addEventListener("click", hideHeard);
+function ignoredBecause(heard, why, offer) {
+  tr("wake.ignored", { text: heard.slice(0, 40), reason: why, offer: !!offer });
+  status(offer ? "Was that for me?" : "Heard “" + clip(heard, 30) + "”", micOn ? "listening" : "idle");
+  showHeard(heard, why, offer);
+  clearTimeout(heardTimer);
+  heardTimer = setTimeout(hideHeard, offer ? 20000 : 7000);
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Line”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
 }
@@ -832,6 +878,7 @@ async function runTurn(input, spoken) {
   const turn = ++turnNumber;
   if (turnTask) oldTasks.add(turnTask);
   turnTask = null;
+  hideHeard();                                            // the last "was that for me?" belongs to the old turn
   showAnswer("");
   playback?.stop();                                      // a newer request cuts off the old answer
   if (asking) {                                          // a new request answers an old question with "not now"
@@ -860,8 +907,8 @@ async function runTurn(input, spoken) {
       text = transcript.text?.trim();
       language = transcript.language_code;
       tr("stt.result", { ms: Math.round(performance.now() - t0), chars: (text || "").length, lang: language, text: (text || "").slice(0, 40) });
-      if (!text && transcript.heard) {                   // Line heard the room, not you: say so, and do nothing
-        ignoredBecause(transcript.heard, transcript.addressed_by || "it was not meant for Line");
+      if (!text && transcript.heard) {                   // heard, but not acted on: show the words, say why
+        ignoredBecause(transcript.heard, transcript.addressed_by || "it was not meant for Line", transcript.offer === true);
         return;
       }
       if (!text) { tr("stt.empty", {}); status("Didn't catch that", "idle"); return; }
