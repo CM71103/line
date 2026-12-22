@@ -105,6 +105,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <button type="button" class="icon" id="keyboard" aria-label="Type a message" aria-expanded="false" aria-controls="keyboardForm" title="Type a message">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h2m2 0h2m2 0h2m2 0h1M6 12h2m2 0h2m2 0h2m2 0h1M8 16h8"/></svg>
   </button>
+  <button type="button" class="icon" id="lineMenuButton" aria-haspopup="menu" aria-expanded="false" aria-label="Line menu: hide or quit" title="Hide or quit Line">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg>
+  </button>
   <button type="button" class="icon" id="hideLine" aria-label="Hide Line bar" title="Hide Line bar">×</button>
 </div>
 <div id="lineMenu" role="menu" aria-label="Line" hidden>
@@ -1249,8 +1252,10 @@ let menuOpen = false;
 function showMenu(open) {
   menuOpen = open;
   lineMenu.hidden = !open;
+  $("#lineMenuButton").setAttribute("aria-expanded", open ? "true" : "false");
   sizeBar();                                             // the window grows to hold the menu, then clips back
 }
+$("#lineMenuButton").onclick = (event) => { event.stopPropagation(); showMenu(!menuOpen); };
 $("#pill").addEventListener("contextmenu", (event) => { event.preventDefault(); showMenu(!menuOpen); });
 addEventListener("mousedown", (event) => {
   if (menuOpen && !event.target.closest("#lineMenu") && !event.target.closest("#pill")) showMenu(false);
