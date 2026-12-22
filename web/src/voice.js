@@ -159,6 +159,31 @@ export async function transcribe(blob, extra = {}) {
   return r.json();
 }
 
+// ---- speaking before the turn is over --------------------------------------------------------------
+// A spoken request can produce its first sentence long before the whole turn finishes (the backend publishes them on
+// /api/v1/voice/live while the model and tools are still working). Each one is spoken as it arrives, in order, and the
+// final reply then only speaks what has not been said yet -- so the first sound comes after the first sentence, not
+// after the last tool call.
+let earlyChain = Promise.resolve();
+export function whenSaid() {
+  return earlyChain;
+}
+
+export function speakSoon(text, onLevel, lang = "en-IN") {
+  const said = (text || "").trim();
+  if (!said) return earlyChain;
+  const mine = generation;
+  earlyChain = earlyChain.then(async () => {
+    if (mine !== generation) return;                 // stopped (new request / the user talked over it)
+    chaining = true;                                 // nothing else starts listening while an answer is playing
+    try {
+      await ctx().resume().catch(() => {});
+      await play(await clip(said, lang), onLevel);
+    } catch { /* the final reply still says it */ }
+  }).catch(() => {});
+  return earlyChain;
+}
+
 let playing = null, generation = 0;
 export function stopSpeaking() {                 // a new request or the mic cuts the answer off
   generation++;

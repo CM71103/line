@@ -10,7 +10,7 @@ import re
 import base64
 import json
 import logging
-from collections import Counter
+from collections import Counter, OrderedDict
 
 import httpx
 from openai import AsyncOpenAI, OpenAIError
@@ -323,10 +323,68 @@ def _transcript(raw: str, language: str, probability: float | None, terms: int, 
     return out
 
 
+SPOKEN_LIMIT = 90           # what is said out loud: one short sentence. A 122-character reply cost the person 7.5 s of audio.
+
+
+def spoken_short(text: str, limit: int = SPOKEN_LIMIT) -> str:
+    """The one short sentence that gets spoken. The whole answer stays on screen (the client shows the session turn).
+
+    Speech is the slow channel: ~17 characters a second. A long answer is cut at its first sentence, or at a semicolon
+    or dash when the model wrote one long sentence, so the person hears the point and reads the detail."""
+    said = " ".join((text or "").split())
+    if len(said) <= limit:
+        return said
+    for piece in re.split(r"(?<=[.!?।])\s+|(?<=;)\s+|\s+[—–]\s+", said):
+        piece = piece.strip()
+        if piece and len(piece) <= limit:
+            return piece.rstrip(" ;,:") + ("." if piece[-1] in ";," else "")
+    return said[:limit].rsplit(" ", 1)[0].rstrip(",;:")
+
+
+_speech_cache: "OrderedDict[str, bytes]" = OrderedDict()
+SPEECH_CACHE = 48          # short clips, a few hundred KB each: the sentences of the last few answers
+
+
+def _cache_key(text: str, language: str | None) -> str:
+    return f"{settings.voice_provider}|{language or ''}|{text}"
+
+
+def cached(text: str, language: str | None) -> bytes | None:
+    hit = _speech_cache.get(_cache_key(text, language))
+    if hit is not None:
+        _speech_cache.move_to_end(_cache_key(text, language))
+    return hit
+
+
+async def warm(text: str, language: str | None) -> bytes | None:
+    """Synthesize in the background so the client's own /voice/speak for that sentence is answered from the cache at once.
+    Used the moment a sentence of the answer exists, while the rest of the turn is still running."""
+    text = (text or "").strip()
+    if not text or not configured():
+        return None
+    try:
+        return await speak(text, language)
+    except VoiceUnavailable:
+        return None
+
+
 async def speak(text: str, language: str | None, *, timeout: float = 45) -> bytes:
     """Return WAV audio in the language of the supplied text."""
     if not configured():
         raise VoiceUnavailable(f"Voice provider {settings.voice_provider} is not configured")
+    if (hit := cached(text, language)) is not None:
+        log.info("tts out: cache hit, %d chars", len(text))
+        return hit
+    audio = await _speak_uncached(text, language, timeout=timeout)
+    _speech_cache[_cache_key(text, language)] = audio
+    while len(_speech_cache) > SPEECH_CACHE:
+        _speech_cache.popitem(last=False)
+    seconds = (wav_stats(audio) or (0.0, 0.0))[0]
+    log.info("tts out: %d chars -> %.1f s of audio", len(text), seconds)
+    return audio
+
+
+async def _speak_uncached(text: str, language: str | None, *, timeout: float = 45) -> bytes:
     from .textutil import speakable
     text = (speakable(text.strip()[:2400]) or text.strip())[:2400]     # say it, don't read the punctuation out
     if settings.voice_provider == "openai":

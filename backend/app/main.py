@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, guard, keystore, line, memory, seed, voice
+from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, guard, keystore, line, memory, seed, turntime, voice
 from .config import REPO_DIR, settings
 from .events import bus, task_events
 from .llm import llm
@@ -287,11 +287,50 @@ async def create_task(body: TaskIn, request: Request):
     device = request.headers.get("x-equal-device") or ("phone" if "native=1" in (request.headers.get("referer") or "") else "")
     surface = request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")
     started = perf_counter()
-    task = await _run_task(body, device, surface)
+    turn = turntime.start(surface, body.source)
+    turn.note(capture_ms=_capture_ms(request))
+    speech = turntime.begin_speech(None)
+    if (clip := turntime.take_transcription(None)):
+        turn.ms.update({k: v for k, v in clip.items() if k in ("stt", "audio_ms")})
+        turn.note(stt_model=clip.get("stt_model") or None)
+    try:
+        task = await _run_task(body, device, surface)
+    finally:
+        turntime.end_speech(None)
     bus.publish("turn.timing", {"surface": surface, "status": task["status"],
                                 "ms": round((perf_counter() - started) * 1000)},
                 task_id=task["id"], session_id=task["session_id"], actor="api")
+    stages = turn.summary()
+    stages["status"] = task["status"]
+    result = task.get("result") or {}
+    stages["spoken_chars"] = len(result.get("spoken") or "")
+    stages["audio_s"] = result.get("audio_s") or 0
+    bus.publish("voice.timing", stages, task_id=task["id"], session_id=task["session_id"], actor="api")
+    log.info("  TURN  " + _stage_line(stages))
     return task
+
+
+def _capture_ms(request: Request) -> int | None:
+    """How long the client's microphone took to hear and close the sentence. The client knows; the server can only be told."""
+    try:
+        return int(request.headers.get("x-equal-capture-ms") or 0) or None
+    except ValueError:
+        return None
+
+
+_STAGE_ORDER = ("capture_ms", "audio_ms", "stt", "routing", "model", "ttft", "tools", "answer", "tts", "first_audio", "total")
+
+
+def _stage_line(stages: dict) -> str:
+    """One line per request in line.log: every stage of the round trip, in the order it happens."""
+    parts = [f"{k.removesuffix('_ms') if k.endswith('_ms') and k != 'ttft' else k}={int(stages[k])}ms"
+             for k in _STAGE_ORDER if stages.get(k)]
+    if stages.get("answered_by"):
+        parts.append(f"answered_by={stages['answered_by']}")
+    if stages.get("spoken_chars"):
+        parts.append(f"spoken={stages['spoken_chars']}ch"
+                     + (f"/{stages['audio_s']}s" if stages.get("audio_s") else ""))
+    return " ".join(parts)
 
 
 async def _run_task(body: TaskIn, device: str, surface: str):
@@ -314,8 +353,12 @@ async def _run_task(body: TaskIn, device: str, surface: str):
                                  attachments=body.attachments, origin_device=device or None,
                                  session_id=session_id, record_reply=True)
     from . import router
-    out = await router.handle(body.instruction, device=device, source=body.source, language=language,
-                              session_id=session_id, desktop_links_on_client=device == "desktop" and surface == "line")
+    with turntime.span("routing"):
+        out = await router.handle(body.instruction, device=device, source=body.source, language=language,
+                                  session_id=session_id, desktop_links_on_client=device == "desktop" and surface == "line")
+    if (agent_out := out.get("agent")) and isinstance(agent_out, dict):
+        turntime.note(answered_by=agent_out.get("timing", {}).get("answered_by") or "model",
+                      steps=agent_out.get("steps"), halted=agent_out.get("halted") or None)
     links = {"desktop_urls": out["desktop_urls"]} if out["desktop_urls"] else {}
     if out["plan_task"]:
         return {**out["plan_task"], **links}
@@ -326,7 +369,8 @@ async def _run_task(body: TaskIn, device: str, surface: str):
     if body.source == "voice" and not demo and (out.get("agent") is None or language == "en-IN"):
         reply = await voice.localize_reply(reply, body.instruction, language)
     task = router.record_quick_task(body.instruction, reply, out["understood"], device,
-                                    session_id=session_id, language=language)
+                                    session_id=session_id, language=language, source=body.source,
+                                    speech=(out.get("agent") or {}).get("speech") if isinstance(out.get("agent"), dict) else None)
     if surface != "live-call":
         sessions.add_turn("assistant", reply, device, {"task_id": task["id"], "surface": surface}, session_id=session_id)
     return {**task, **links}
@@ -626,7 +670,11 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
     except voice.VoiceUnavailable as e:
         raise HTTPException(503, str(e))
     finally:
-        bus.publish("voice.timing", {**trace, "ms": round((perf_counter() - started) * 1000)},
+        ms = round((perf_counter() - started) * 1000)
+        audio_ms = round((voice.wav_stats(data) or (0.0, 0.0))[0] * 1000)
+        turntime.note_transcription(session_id, ms, audio_ms, chars=len((locals().get("result") or {}).get("text") or ""),
+                                    model=str(trace.get("model") or ""))
+        bus.publish("voice.timing", {**trace, "ms": ms, "audio_ms": audio_ms, "chars": trace.get("chars") or 0},
                     actor="voice", session_id=session_id)
 
 
@@ -642,11 +690,24 @@ async def speak(body: SpeakIn, request: Request):
         raise HTTPException(503, str(e))
     finally:
         model = settings.sarvam_tts_model if settings.voice_provider == "sarvam" else settings.openai_tts_model
+        audio_s = (voice.wav_stats(wav) or (0.0, 0.0))[0] if ok else 0
         bus.publish("voice.timing", {"stage": "Speech synthesis", "provider": settings.voice_provider,
                                     "surface": request.headers.get("x-equal-surface", ""),
-                                    "model": model, "language": body.language, "ok": ok,
+                                    "model": model, "language": body.language, "ok": ok, "chars": len(body.text),
+                                    "audio_s": round(audio_s, 2),
                                     "ms": round((perf_counter() - started) * 1000)}, actor="voice")
     return Response(wav, media_type="audio/wav")
+
+
+@app.get(f"{API}/voice/live", dependencies=[Depends(auth)])
+async def voice_live():
+    """The sentences of the answer that already exist, for a client that speaks while the turn is still running.
+
+    The reply to POST /api/v1/tasks only arrives at the end, so a spoken turn used to be silent until every model and tool
+    call had finished. Sentences that are finished and backed by the turn's own tool results appear here first; the client
+    speaks them and speaks only the rest of the final reply. Empty outside a turn."""
+    from . import sessions
+    return turntime.partial_speech(None)
 
 
 @app.get(f"{API}/voice/token", dependencies=[Depends(auth)])

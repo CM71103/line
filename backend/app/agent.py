@@ -38,15 +38,19 @@ import re
 
 import jsonschema
 
-from . import context, devices, lang, sessions
+from . import context, devices, lang, sessions, turntime
 from . import numbers
 from .config import settings
 from .events import bus
 
 log = logging.getLogger("equal.agent")
 MAX_STEPS = 6
-WALL_S = 45.0
+WALL_S = 45.0              # a typed request: enough for two tool rounds and the answer
+SPOKEN_WALL_S = 20.0       # a spoken one: the person is standing there waiting, so it stops sooner and says what it got
 TOOL_DEADLINE_S = 25.0
+SPOKEN_TOOL_S = 12.0       # the same, per tool call inside a spoken turn
+SPOKEN_CHARS = 120         # one short sentence is what gets spoken: the rest is left on screen
+EARLY_SENTENCES = 2        # how many sentences may leave before the whole answer is written
 MAX_CORRECTIONS = 2
 RETRY_BACKOFF = (0.4, 0.8)
 RESULT_CHARS = 3500
@@ -432,6 +436,47 @@ def honest_reply(results: list[dict], asked: dict | None = None) -> str:
     return "I haven't done that yet."
 
 
+_DONE_STATUSES = frozenset({"opened", "done", "completed", "saved", "added", "scheduled", "sent", "queued", "played",
+                            "set", "created", "updated", "closed", "started"})
+_PRETTY = {"youtube": "YouTube", "yt": "YouTube", "gmail": "Gmail", "mail": "Gmail", "whatsapp": "WhatsApp",
+           "spotify": "Spotify", "maps": "Google Maps", "googlemaps": "Google Maps", "instagram": "Instagram",
+           "netflix": "Netflix", "chrome": "Chrome", "google": "Google", "linkedin": "LinkedIn", "github": "GitHub",
+           "groww": "Groww", "zomato": "Zomato", "swiggy": "Swiggy", "amazon": "Amazon", "flipkart": "Flipkart"}
+
+
+def _pretty(value: str) -> str:
+    """A name the person would recognise ("youtube.com" -> YouTube): only ever from what the call itself carried."""
+    word = re.sub(r"^https?://", "", str(value or "").strip().lower()).split("/")[0]
+    word = word[4:] if word.startswith("www.") else word
+    core = word.rsplit(".", 1)[0] if "." in word else word
+    return _PRETTY.get(word) or _PRETTY.get(core) or (core[:1].upper() + core[1:] if core else "")
+
+
+def quick_answer(results: list[dict], specs: dict[str, dict], history: list[str] = (), request: str = "") -> str:
+    """A spoken turn that did exactly one thing and is finished: say the tool's own outcome at once, instead of paying
+    for another model round trip to hear what the tool already wrote. "" when the model still has something to say
+    (a read's data, a failure, a question, several steps)."""
+    if len(results) != 1:
+        return ""
+    r = results[0]
+    if specs.get(r.get("name") or "", {}).get("readonly", True) or not succeeded(r):
+        return ""
+    status = result_status(r.get("result") or "")
+    if status not in _DONE_STATUSES:                 # drafting, waiting, asked: the model still has to say what is going on
+        return ""
+    said = []
+    if (msg := result_message(r.get("result") or "")):
+        said.append(msg if msg.endswith((".", "!", "?")) else msg.rstrip(".") + ".")
+    if status == "opened":
+        label = _pretty((r.get("args") or {}).get("site") or (r.get("args") or {}).get("app") or "")
+        if label:
+            said.append(f"Opened {label}, boss.")
+    for text in said:
+        if len(text) <= SPOKEN_CHARS and not unsupported_claims(text, results, list(history), specs, request):
+            return text
+    return ""
+
+
 def ledger(results: list[dict]) -> str:
     """What this turn's tools actually did, in one line each: the only facts the answer may report."""
     lines = []
@@ -481,7 +526,7 @@ def placeholder_in(args) -> str | None:
 
 
 async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str, int],
-                  ask: "AskWatch | None" = None) -> dict:
+                  ask: "AskWatch | None" = None, deadline: float = TOOL_DEADLINE_S) -> dict:
     """One tool call under the failure policy. Returns {name, args, ok, result, ms, failure}. `ask` cuts the wait the moment
     the call asks the person something: their question must reach them now, not after a 25 s deadline."""
     spec = specs.get(name)
@@ -513,7 +558,7 @@ async def execute(name: str, args: dict, specs: dict[str, dict], seen: dict[str,
         job = asyncio.ensure_future(_invoke(name, args))
         stop = asyncio.ensure_future(ask.event.wait()) if ask is not None else None
         try:
-            finished, _ = await asyncio.wait({job} | ({stop} if stop is not None else set()), timeout=TOOL_DEADLINE_S,
+            finished, _ = await asyncio.wait({job} | ({stop} if stop is not None else set()), timeout=deadline,
                                              return_when=asyncio.FIRST_COMPLETED)
             if job not in finished and stop is not None and stop in finished:
                 _continue(job)                       # it asked the person: it carries on and finishes when they answer
@@ -570,8 +615,16 @@ def available() -> bool:
 
 async def _chat(p, messages: list[dict], tools: list[dict] | None, *, spoken: bool = False):
     """One model call, logged: which model, how long, and which tools it asked for (or the start of its answer)."""
-    import time
+    from . import turntime
     t0 = time.perf_counter()
+    try:
+        return await _chat_logged(p, messages, tools, spoken=spoken, t0=t0)
+    finally:
+        turntime.add("model", (time.perf_counter() - t0) * 1000)
+
+
+async def _chat_logged(p, messages: list[dict], tools: list[dict] | None, *, spoken: bool, t0: float):
+    import time
     try:
         r = await _chat_raw(p, messages, tools, spoken=spoken)
     except Exception as e:
@@ -585,6 +638,49 @@ async def _chat(p, messages: list[dict], tools: list[dict] | None, *, spoken: bo
     except Exception:
         pass
     return r
+
+
+_SENTENCE_END = re.compile(r"[.!?।](?=\s|$)")
+
+
+def sentences_in(buf: str) -> tuple[list[str], str]:
+    """The complete sentences in an answer that is still being written, and the unfinished rest."""
+    out, start = [], 0
+    for m in _SENTENCE_END.finditer(buf):
+        piece = buf[start:m.end()].strip()
+        if len(piece) > 2:
+            out.append(piece)
+        start = m.end()
+    return out, buf[start:]
+
+
+async def _chat_stream(p, messages: list[dict], *, spoken: bool = False):
+    """The answering call, written out as it is generated: the caller can speak the first sentence before the last one
+    exists. Same model choice and token budget as _chat_raw; `turntime` records the wait for the first token."""
+    from . import turntime
+    t0 = time.perf_counter()
+    kwargs: dict = {"model": p._fast if spoken else p._smart, "messages": messages,
+                    "max_completion_tokens": 450 if spoken else 1500, "stream": True}
+    if p.name == "openai" and not getattr(p, "_effort_unsupported", False):
+        kwargs["reasoning_effort"] = getattr(p, "_effort_ok", None) or "none"
+    stream = await p._get().chat.completions.create(**kwargs)
+    first = None
+    try:
+        async for chunk in stream:
+            for choice in chunk.choices or ():
+                piece = getattr(getattr(choice, "delta", None), "content", None)
+                if not piece:
+                    continue
+                if first is None:
+                    first = time.perf_counter()
+                    turntime.mark("ttft", (first - t0) * 1000)
+                yield piece
+    finally:
+        turntime.add("model", (time.perf_counter() - t0) * 1000)
+        try:
+            await stream.close()
+        except Exception:
+            pass
 
 
 async def _chat_raw(p, messages: list[dict], tools: list[dict] | None, *, spoken: bool = False):
@@ -694,14 +790,62 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
     asked: dict | None = None
     corrections, halted, t_start = 0, "", time.perf_counter()
     base_system = messages[0]["content"]                   # the ledger is re-stated on it every step, never stacked
+    budget = SPOKEN_WALL_S if spoken else WALL_S
+    heard = [h["content"] for h in history]
+    early: list[str] = []                                   # sentences that left before the answer was finished
+    stream_answers = chat is None and p is not None          # a real provider: the answer can be written out loud
+
+    async def write():
+        """The model's answer, streamed. A sentence that the turn's own tool results back is handed out the moment it
+        exists (so speech starts), and every sentence is checked exactly as the finished answer would be."""
+        from . import turntime
+        parts: list[str] = []
+        buffer = ""
+        async for piece in _chat_stream(p, messages, spoken=spoken):
+            buffer += piece
+            ready, buffer = sentences_in(buffer)
+            for sentence in ready:
+                parts.append(sentence)
+                if not spoken or len(early) >= EARLY_SENTENCES:
+                    continue
+                if unsupported_claims(sentence, calls, heard, specs, text):
+                    continue                            # holds it back: the finished answer gets rewritten instead
+                early.append(sentence)
+                turntime.mark("answer", (time.perf_counter() - t_start) * 1000)
+                await offer(sentence)
+        if buffer.strip():
+            parts.append(buffer.strip())
+        return " ".join(parts).strip()
+
+    async def warm_one(sentence: str) -> None:
+        """Make this sentence's audio now, so the client's own /voice/speak for it is answered from the cache."""
+        from . import turntime, voice
+        if not voice.configured():
+            return
+        started = time.perf_counter()
+        made = await voice.warm(sentence, lang.primary())
+        turntime.add("tts", (time.perf_counter() - started) * 1000)
+        if made and turntime.current() is not None:
+            turntime.mark("first_audio", (time.perf_counter() - t_start) * 1000)
+
+    async def offer(sentence: str) -> None:
+        """Hand one finished sentence to whatever will speak it: it is published for the client at once, and its audio is
+        made in the background while the rest of the answer is still being written."""
+        from . import turntime
+        turntime.note_sentence(None, sentence)          # the one live turn this server is speaking
+        bus.publish("answer.partial", {"sentence": sentence, "chars": len(sentence)},
+                    task_id=task_id, session_id=session_id, actor="agent")
+        asyncio.ensure_future(warm_one(sentence))
 
     async def answer(draft: str | None) -> str:
         """The spoken/shown answer, and the only place it leaves this function: verified against the turn's own results."""
         said = draft
         if said is None:
-            resp = await send(messages, None)
-            said = (resp.choices[0].message.content or "").strip()
-        bad = unsupported_claims(said, calls, [h["content"] for h in history], specs, text)
+            said = await write() if stream_answers else (await send(messages, None)).choices[0].message.content or ""
+            said = said.strip()
+        if not early:
+            turntime.mark("answer", (time.perf_counter() - t_start) * 1000)
+        bad = unsupported_claims(said, calls, heard, specs, text)
         if not bad:
             return said
         log.warning("  ANSWER claimed %s with nothing behind it", bad[:2])
@@ -716,12 +860,19 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
         log.warning("  ANSWER still unbacked after the correction: %r", again[:160])
         return _keep_grounded(again, calls, [h["content"] for h in history], specs, text) or honest_reply(calls, asked)
 
+    deadline = SPOKEN_TOOL_S if spoken else TOOL_DEADLINE_S
     for step in range(1, MAX_STEPS + 1):
-        if time.perf_counter() - t_start > WALL_S:
+        if time.perf_counter() - t_start > budget:
             halted = "time"
             break
         if calls:                                      # what the tools did, restated on every round: the answer's only evidence
             messages[0]["content"] = base_system + _LEDGER_RULES.format(lines=ledger(calls))
+        if spoken and calls and all(not specs.get(c["name"], {}).get("readonly", False) for c in calls):
+            # A spoken turn that has already acted has nothing left to look at: answer now, streamed, so the first
+            # sentence can be spoken while the rest is still being written.
+            turntime.note(answered_by="model")
+            return {"reply": await answer(None), "tools": used, "steps": step - 1, "halted": "",
+                    "speech": early, "timing": turntime.summary()}
         model_started = time.perf_counter()
         try:
             resp = await send(messages, tools)
@@ -733,7 +884,8 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
         if not msg.tool_calls:
             bus.publish("agent.step", {"step": step, "final": True, "tools": [u["name"] for u in used]},
                         actor="agent", task_id=task_id, session_id=session_id)
-            return {"reply": await answer((msg.content or "").strip()), "tools": used, "steps": step, "halted": ""}
+            return {"reply": await answer((msg.content or "").strip()), "tools": used, "steps": step, "halted": "",
+                    "speech": early, "timing": turntime.summary()}
         messages.append({"role": "assistant", "content": msg.content, "tool_calls": [
             # model_extra carries Gemini's thought_signature (extra_content); without it the next call is a 400
             {**(getattr(c, "model_extra", None) or {}),
@@ -749,7 +901,7 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
                 return c.id, {"name": c.function.name, "args": {}, "ok": False, "failure": "schema_violation", "ms": 0,
                               "result": json.dumps({"error": "arguments were not valid JSON"})}
             with devices.request_device(device or "desktop", allow_phone=allow_phone):
-                return c.id, await execute(c.function.name, args, specs, seen, watch)
+                return c.id, await execute(c.function.name, args, specs, seen, watch, deadline=deadline)
         try:
             results = await asyncio.gather(*[one(c) for c in msg.tool_calls])
         finally:
@@ -763,6 +915,12 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
             used.append({k: r[k] for k in ("name", "args", "ok", "failure", "ms")})
             calls.append(r)
             messages.append({"role": "tool", "tool_call_id": cid, "content": r["result"]})
+        if spoken and not watch.event.is_set() and (quick := quick_answer(calls, specs, heard, text)):
+            log.info("  ANSWER from the tool itself, no model round trip: %r", quick[:120])
+            turntime.note(answered_by="tool")
+            turntime.mark("answer", (time.perf_counter() - t_start) * 1000)
+            return {"reply": quick, "tools": used, "steps": len(used), "halted": "", "speech": early,
+                    "timing": turntime.summary()}
         if any(r["failure"] == "loop" and seen.get(r["name"] + json.dumps(r["args"], sort_keys=True, default=str), 0) >= 3
                for _, r in results):
             halted = "loop"
@@ -777,4 +935,5 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
     # a limit was hit: stop acting, answer honestly from what we have
     messages.append({"role": "user", "content": f"Stop using tools (limit: {halted}). Tell the user briefly what was "
                                                 f"done and what wasn't."})
-    return {"reply": await answer(None), "tools": used, "steps": len(used), "halted": halted}
+    return {"reply": await answer(None), "tools": used, "steps": len(used), "halted": halted, "speech": early,
+            "timing": turntime.summary()}

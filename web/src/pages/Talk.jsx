@@ -7,7 +7,7 @@ import Chats from "../Chats.jsx";
 import Target from "../Target.jsx";
 import { addressed, wakeReason } from "../wake.js";
 import { trace } from "../trace.js";
-import { isSpeaking, speak, startConversation, startRecording, stopSpeaking, transcribe } from "../voice.js";
+import { isSpeaking, speak, speakSoon, startConversation, startRecording, stopSpeaking, transcribe, whenSaid } from "../voice.js";
 
 const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -154,6 +154,23 @@ export default function Talk({ visible }) {
     setMood("thinking");
     setStatus("Working…");
     setState({});
+    const saidEarly = [];                        // sentences already spoken while this request was still running
+    let watching = byVoice && !lineOwnsMic.current;
+    const watchEarly = (async () => {
+      while (watching) {
+        try {
+          const live = await api("/api/v1/voice/live");
+          if (live.done) { await delay(120); continue; }   // not started yet, or over: the reply covers it
+          for (const line of live.sentences || []) {
+            if (saidEarly.includes(line)) continue;
+            saidEarly.push(line);
+            if (id === reqId.current) { setMood("speaking"); setStatus("Speaking…"); }
+            speakSoon(line, (l) => (level.current = l), language);
+          }
+        } catch { /* older backend, or the turn is over */ break; }
+        await delay(120);
+      }
+    })();
     try {
       let task = await api("/api/v1/tasks", { method: "POST",
         body: JSON.stringify({ instruction: v, source: byVoice ? "voice" : "text", language }) });
@@ -175,7 +192,11 @@ export default function Talk({ visible }) {
       }
       await syncTurns();
       if (id !== reqId.current) return;
-      const reply = task.result?.spoken || task.error;
+      watching = false;
+      let reply = task.result?.spoken || task.error;
+      const said = saidEarly.join(" ");
+      if (said && reply && reply.startsWith(said)) reply = reply.slice(said.length).trim();   // only the part not said yet
+      await whenSaid();                                                    // the sentences already queued finish first
       if (byVoice && !lineOwnsMic.current && reply && task.source !== "background") {
         setMood("speaking");
         setStatus("Speaking…");
@@ -191,6 +212,7 @@ export default function Talk({ visible }) {
       setMood("idle");
       setStatus("Line couldn’t finish the request — " + e.message);
     } finally {
+      watching = false;
       if (id === reqId.current) {
         busy.current = false;
         setWorking(false);

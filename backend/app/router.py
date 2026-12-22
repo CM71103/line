@@ -394,13 +394,23 @@ def engage(device: str) -> str:
 
 
 def record_quick_task(text: str, reply: str, u: dict, device: str, *, session_id: str | None = None,
-                      language: str | None = None) -> dict:
-    """Fast-path requests still appear in Activity/trace as a completed task."""
+                      language: str | None = None, source: str = "text", speech: list[str] | None = None) -> dict:
+    """Fast-path requests still appear in Activity/trace as a completed task.
+
+    A spoken request gets one short sentence to say out loud (`spoken`) and the whole answer on screen (`details`); the
+    sentences that already left while the turn was running are listed too, so the client speaks only the rest."""
     ts = db.now()
+    from .voice import spoken_short
+    said = spoken_short(reply) if source == "voice" else reply
+    result = {"spoken": said, "details_markdown": reply, "agents": [], "artifacts": [], "follow_ups": [],
+              "routed": [{k: c[k] for k in ("intent", "route", "device")} for c in u["clauses"]]}
+    if speech:
+        result["speech"] = [p for p in speech if p in said]
+    if source == "voice" and said != reply:
+        result["details"] = reply
     t = {"id": db.new_id("task"), "instruction": text, "language": language or "en-IN", "source": "quick", "status": "COMPLETED",
          "plan": {"intent": [c["intent"] for c in u["clauses"]]}, "error": None, "created_at": ts, "updated_at": ts,
-         "result": {"spoken": reply, "details_markdown": reply, "agents": [], "artifacts": [], "follow_ups": [],
-                    "routed": [{k: c[k] for k in ("intent", "route", "device")} for c in u["clauses"]]},
+         "result": result,
          "session_id": session_id or sessions.current_id(), "origin_device": device or None, "target_device": None}
     db.insert("tasks", t)
     bus.publish("task.completed", t["result"], task_id=t["id"])
