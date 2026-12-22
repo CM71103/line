@@ -641,17 +641,27 @@ async def _chat_logged(p, messages: list[dict], tools: list[dict] | None, *, spo
 
 
 _SENTENCE_END = re.compile(r"[.!?।](?=\s|$)")
+_PAUSE = re.compile(r"(?<=[,;])\s+|\s+[—–]\s+")
+FIRST_CLAUSE = 24          # a spoken answer may start at its first pause once this much of it exists
 
 
-def sentences_in(buf: str) -> tuple[list[str], str]:
-    """The complete sentences in an answer that is still being written, and the unfinished rest."""
+def sentences_in(buf: str, soft: bool = False) -> tuple[list[str], str]:
+    """The complete sentences in an answer that is still being written, and the unfinished rest. `soft` also releases the
+    first clause at its first comma or dash: speech starts sooner, and a pause there is where a voice pauses anyway."""
     out, start = [], 0
     for m in _SENTENCE_END.finditer(buf):
         piece = buf[start:m.end()].strip()
         if len(piece) > 2:
             out.append(piece)
         start = m.end()
-    return out, buf[start:]
+    rest = buf[start:]
+    if soft and not out:
+        for m in _PAUSE.finditer(rest):
+            if m.start() >= FIRST_CLAUSE:
+                out.append(rest[:m.end()].strip().rstrip(",;"))
+                rest = rest[m.end():]
+                break
+    return out, rest
 
 
 async def _chat_stream(p, messages: list[dict], *, spoken: bool = False):
@@ -803,7 +813,7 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
         buffer = ""
         async for piece in _chat_stream(p, messages, spoken=spoken):
             buffer += piece
-            ready, buffer = sentences_in(buffer)
+            ready, buffer = sentences_in(buffer, soft=spoken and not early)
             for sentence in ready:
                 parts.append(sentence)
                 if not spoken or len(early) >= EARLY_SENTENCES:

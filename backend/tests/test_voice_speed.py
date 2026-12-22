@@ -201,3 +201,10 @@ def test_out_of_time_says_what_was_done_and_what_was_not():
     row = db.get("tasks", "id", task["id"])
     said = (row["result"] or {}).get("spoken") or ""
     assert row["status"] == "COMPLETED" and "Drafted the email to Raj" in said and "did not finish" in said
+
+
+def test_a_long_sentence_starts_speaking_at_its_first_pause():
+    ready, rest = agent.sentences_in("I have drafted an email to Raj, letting him know you will be late", soft=True)
+    assert ready == ["I have drafted an email to Raj"] and rest.lstrip().startswith("letting him")
+    ready, rest = agent.sentences_in("Short, no", soft=True)          # too short to be worth a pause
+    assert ready == []
