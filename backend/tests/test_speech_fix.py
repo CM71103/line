@@ -7,7 +7,7 @@ Three promises, and the tests hold each one:
   * the repairs that fire are the mishearings that were actually measured (backend/data/line.log and the
     TTS -> STT battery), they touch only the word that was wrong, and the corrected sentence still has to pass
     speech_gate before anything acts on it;
-  * the model's proposal is accepted only when it is a repair of one word into Word's own vocabulary -- a
+  * the model's proposal is accepted only when it is a repair of one word into Line's own vocabulary -- a
     model that invents ("open the king account" -> "open the bank account") must be refused.
 
 The vocabulary itself is checked for Sarvam's limits (50 terms, 64 characters) and for the word that started this
