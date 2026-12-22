@@ -40,9 +40,18 @@ _CLOSE_TABS = (r"close (?:all |every )(?:of )?(?:the |my |these |those |open )?(
 _BROWSERS_TO_CLOSE = (("chrome.exe", r"chrome|google chrome", "Chrome"), ("msedge.exe", r"edge|microsoft edge", "Edge"),
                       ("brave.exe", r"brave", "Brave"), ("firefox.exe", r"firefox", "Firefox"))
 
+# "close yourself", "quit", "shut down": Line itself goes, not a window on screen (22 Dec: it only hid the bar and the
+# server kept listening). Never "close the app"/"close the window" - those belong to the window in front - and never
+# "shut down the computer", which is the PC's own power command.
+_QUIT = (r"(?:close|quit|exit)\s+(?:down\s+)?(?:yourself|line|the line|the line app|line app)"
+         r"|quit|exit"
+         r"|shut\s+down(?:\s+(?:yourself|line|the line|the app))?"
+         r"|shut\s+(?:yourself|line)\s+down")
+
 # phrase -> (label shown in the bar, action)
 _FILL = r"(?:please |can you |could you |just |now |ok |okay |and |then )*"
 _RULES: list[tuple[str, str, tuple]] = [
+    (_QUIT, "Closing Line", ("quit_line", None)),
     (r"(?:stop|cancel|halt|enough|that'?s enough)"
      r"(?: (?:it|that|this|everything|all|the (?:task|job|request|work)|now|please))*", "Stopping", ("stop", None)),
     (r"skip(?: (?:that|this|it|the ad|ad|the ads|ads|the intro|ahead|forward|now|please))*", "Skipping", ("skip", None)),
@@ -648,6 +657,14 @@ async def try_handle(text: str) -> str | None:
     if sys.platform != "win32":
         return None
     m = match(text)
+    if m and m[1][0] == "quit_line":                  # Line itself: no window to look at, nothing to check first
+        from . import line as line_state
+        from .chain import _step
+        done = _step("instant_command", {"label": m[0]})
+        out = line_state.request_quit("Closing Line.")
+        done(True)
+        log.info("INSTANT %s -> stopping Line", m[0])
+        return out
     if m and m[1][0] == "stop":                       # nothing to look at: the running task is the state that changes
         from .chain import _step
         done = _step("instant_command", {"label": m[0]})

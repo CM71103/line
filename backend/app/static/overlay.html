@@ -22,6 +22,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .icon svg { width: 16px; height: 16px; }
 #hideLine { border-color: transparent; font-size: 22px; line-height: 1; }
 #hideLine:hover { background: #f0f0f3; }
+/* right-click anywhere on the bar: Hide (what × does) or Quit Line (a real stop, not another hide) */
+#lineMenu { box-sizing: border-box; position: absolute; top: 46px; left: 0; right: 0; margin-top: 8px; padding: 5px; background: #fff; border: 1px solid #e0e0e4; border-radius: 12px; box-shadow: 0 8px 20px #0a0a0a1f; }
+#lineMenu button { display: flex; align-items: center; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; text-align: left; }
+#lineMenu button:hover, #lineMenu button:focus-visible { background: #f0f0f3; outline: 0; }
+#lineMenu .hint { margin-left: auto; color: #8a8a92; font-size: 12px; }
 .icon[aria-pressed="true"], .icon[aria-expanded="true"] { color: #fff; background: #111; border-color: #111; }
 #keyboardForm { height: 46px; margin-top: 8px; border-radius: 12px; padding: 0 7px 0 14px; }
 #ask { box-sizing: border-box; height: 46px; margin-top: 8px; border-radius: 12px; padding: 0 6px 0 16px; display: flex; align-items: center; gap: 8px; background: #fff; border: 1.5px solid #0a0a0a; }
@@ -88,7 +93,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 </style>
 </head>
 <body>
-<div id="pill" title="Drag to move">
+<div id="pill" title="Drag to move · right-click for Hide / Quit Line">
   <button type="button" id="target" title="Where Line acts: click to switch between PC and Phone" aria-label="Act on PC or phone"><i class="tdot"></i><span id="targetName">PC</span></button>
   <canvas id="thread" width="156" height="56" aria-hidden="true"></canvas>
   <span id="stepMark" hidden><i class="light running"></i><img class="logo" alt="" hidden></span>
@@ -101,6 +106,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h2m2 0h2m2 0h2m2 0h1M6 12h2m2 0h2m2 0h2m2 0h1M8 16h8"/></svg>
   </button>
   <button type="button" class="icon" id="hideLine" aria-label="Hide Line bar" title="Hide Line bar">×</button>
+</div>
+<div id="lineMenu" role="menu" aria-label="Line" hidden>
+  <button type="button" role="menuitem" id="menuHide">Hide<span class="hint">Line keeps running</span></button>
+  <button type="button" role="menuitem" id="menuQuit">Quit Line<span class="hint">stops everything</span></button>
 </div>
 <div id="ask" role="alertdialog" aria-live="assertive" hidden></div>
 <div id="heard" role="status" aria-live="polite" hidden>
@@ -250,7 +259,7 @@ async function moveBar() {
   if (dragX || dragY) requestAnimationFrame(moveBar);
 }
 $("#pill").addEventListener("mousedown", (event) => {
-  if (!event.target.closest("button")) down = { x: event.screenX, y: event.screenY };
+  if (event.button === 0 && !event.target.closest("button")) down = { x: event.screenX, y: event.screenY };
 });
 addEventListener("mousemove", (event) => {
   if (!down) return;
@@ -267,7 +276,7 @@ addEventListener("mouseup", () => { down = null; });
 let asking = null;
 const clip = (text, n) => (text && text.length > n ? text.slice(0, n - 1) + "…" : text || "");
 function sizeBar() {
-  const sections = ["#ask", "#heard", "#keyboardForm", "#answer", "#work"].map($).filter((el) => !el.hidden).map((el) => {
+  const sections = ["#ask", "#heard", "#keyboardForm", "#answer", "#work", "#lineMenu"].map($).filter((el) => !el.hidden).map((el) => {
     const rect = el.getBoundingClientRect();
     return [Math.round(rect.top), Math.round(rect.bottom)];
   });
@@ -1231,6 +1240,33 @@ $("#hideLine").onclick = async (event) => {
     status(error.message, "idle");
   } finally {
     button.disabled = false;
+  }
+};
+
+// ---- right-click on the bar: Hide (what × does) or Quit Line (stops the bar, the server, PC control and the voice agent) ----
+const lineMenu = $("#lineMenu");
+let menuOpen = false;
+function showMenu(open) {
+  menuOpen = open;
+  lineMenu.hidden = !open;
+  sizeBar();                                             // the window grows to hold the menu, then clips back
+}
+$("#pill").addEventListener("contextmenu", (event) => { event.preventDefault(); showMenu(!menuOpen); });
+addEventListener("mousedown", (event) => {
+  if (menuOpen && !event.target.closest("#lineMenu") && !event.target.closest("#pill")) showMenu(false);
+});
+addEventListener("keydown", (event) => { if (event.key === "Escape" && menuOpen) showMenu(false); });
+window.showLineMenu = () => showMenu(true);               // the circle's right-click opens the bar straight into this
+if (IN_BUBBLE) $("#menuQuit").hidden = true;              // the phone's panel has no Line on it to quit
+$("#menuHide").onclick = () => { showMenu(false); $("#hideLine").click(); };
+$("#menuQuit").onclick = async () => {
+  showMenu(false);
+  status("Closing Line…", "idle");
+  if (native()?.quit_line) { void native().quit_line(); return; }        // the bar stops everything, then itself
+  try {
+    await api("/api/v1/line/quit", { method: "POST" }, 5000);            // the same page opened in a browser
+  } catch (error) {
+    status(error.message, "idle");
   }
 };
 

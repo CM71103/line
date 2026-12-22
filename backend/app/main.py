@@ -231,6 +231,22 @@ async def line_visibility(request: Request, body: LineVisibility):
     return {"available": True, "visible": body.visible, "style": line.style()}
 
 
+@app.post(f"{API}/line/quit", dependencies=[Depends(auth)])
+def line_quit(request: Request, by: str = ""):
+    """Quit Line: nothing it started keeps running - the bar, this server, PC control and the voice agent.
+
+    A graceful request first, so this server finishes what it is serving and closes voice, agents and MCP the tidy way;
+    a forced stop is only the timeout fallback. `by=bar` means the bar is running that stop and will end this process
+    itself, so the fallback waits longer; anything else (the web app) leaves this server to finish the job."""
+    if not (line_local(request) or line_remote()):
+        raise HTTPException(403, "Line bar runs on this computer.")
+    said = line.request_quit("Closing Line.")
+    from_bar = by == "bar"
+    line.stop_serving(force_after=line.SERVER_FORCE_BAR if from_bar else line.SERVER_FORCE)
+    log.info("QUIT asked by %s: stopping the server and everything Line started", "the bar" if from_bar else by or "the app")
+    return {"quitting": True, "said": said}
+
+
 @app.get(f"{API}/agents/load", dependencies=[Depends(auth)])
 def agents_load():
     """Agents working now (out of the limit) and memory: shown under the Line bar."""
@@ -1390,7 +1406,12 @@ def run() -> None:
         print(f"\nLine did not start.\n\n{exc}\n", file=sys.stderr, flush=True)
         raise SystemExit(2)
     # loop="none": keep asyncio's default loop (Proactor on Windows) so Playwright can spawn the browser.
-    server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets"))
+    # timeout_graceful_shutdown: a stop closes idle connections and gives live ones 4 s, then finishes. Without it
+    # uvicorn waits on an open connection forever (22 Dec: quitting Line left the server alive with its port already
+    # closed, and the next start refused to run).
+    server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets",
+                                           timeout_graceful_shutdown=4))
+    line.attach_server(server)       # quitting Line stops this server the tidy way, not with a kill
     guard.redact_tokens()            # after uvicorn builds its loggers: no `token=` in the access log, ever
     os.environ["LINE_SERVING"] = "1"
     if sys.platform == "win32":
@@ -1469,6 +1490,9 @@ def _loop_watchdog(loop) -> None:
                 faulthandler.dump_traceback(file=f, all_threads=True)
         except OSError:
             pass
+        if line.quit_requested():                 # quitting: a "frozen" loop is the stop in progress, not a fault
+            hlog.info("not restarting: Line is being quit")
+            return
         hlog.error("SERVER FROZE: the main loop did not answer for 10 s; stacks saved to %s; restarting", path)
         for h in logging.getLogger().handlers:
             try:
@@ -1499,6 +1523,9 @@ def _listen_watchdog() -> None:
         except OSError:
             misses += 1
         if misses >= 3:
+            if line.quit_requested():             # the port closing is the quit, not a fault: never bring Line back by itself
+                logging.getLogger("equal").info("not restarting: Line is being quit")
+                return
             logging.getLogger("equal").error("server stopped accepting connections; restarting it")
             subprocess.Popen([sys.executable, "-m", "app.main"], cwd=str(Path(__file__).resolve().parent.parent),
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL,
